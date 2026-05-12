@@ -15,7 +15,7 @@ export function MetricTile({
   return (
     <div
       className={cn(
-        "rounded-xl border border-border bg-muted/30 px-3 py-2.5 shadow-sm",
+        "rounded-xl border border-border/50 bg-muted/10 px-3 py-2.5 shadow-none",
         className,
       )}
       title={hint}

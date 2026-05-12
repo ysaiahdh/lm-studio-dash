@@ -26,7 +26,11 @@ import {
   type ActivityFilterPreset,
 } from "../lib/uiPrefs";
 
-const PATH_PREFIX_QUICK = ["/v1/chat/completions", "/api/v0/chat/completions", "/v1/embeddings"];
+const PATH_PREFIX_QUICK = [
+  "/v1/chat/completions",
+  "/api/v0/chat/completions",
+  "/v1/embeddings",
+];
 
 type Tab = "summary" | "throughput" | "models" | "leaderboards" | "patterns";
 
@@ -36,12 +40,10 @@ type SummaryRow = {
   completion_tokens: number;
   total_tokens?: number;
   avg_tps: number;
-  avg_tps_nonempty?: number;
   max_tps?: number;
   tps_samples?: number;
   http_errors: number;
   unique_models: number;
-  median_tps?: number | null;
   unique_conversations?: number;
   n_with_thread_id?: number;
   avg_completion_tokens_per_thread?: number | null;
@@ -56,7 +58,7 @@ type TsRow = {
   completion_tokens: number;
   avg_tps: number;
   max_tps: number;
-  completion_n: number;
+  observation_n: number;
 };
 
 type ModelRow = {
@@ -79,32 +81,74 @@ type CalRow = {
 
 type CalMetricKey = keyof Pick<
   CalRow,
-  "completion_tokens" | "n" | "uniq_conversations" | "uniq_models" | "uniq_lm_studio_sessions"
+  | "completion_tokens"
+  | "n"
+  | "uniq_conversations"
+  | "uniq_models"
+  | "uniq_lm_studio_sessions"
 >;
 
 type Boards = {
-  topByCompletionTokens: { model: string; completion_tokens: number; n: number }[];
+  topByCompletionTokens: {
+    model: string;
+    completion_tokens: number;
+    n: number;
+  }[];
   topByPromptTokens: { model: string; prompt_tokens: number; n: number }[];
   topByTotalTokens: { model: string; total_tokens: number; n: number }[];
   topByAvgTps: { model: string; avg_tps: number; n: number }[];
 };
 
-type DailyRow = { day: string; n: number; prompt_tokens: number; completion_tokens: number };
+type DailyRow = {
+  day: string;
+  n: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+};
 
-const CAL_METRIC_OPTIONS: { key: CalMetricKey; label: string; unit: string; accent: string }[] = [
-  { key: "completion_tokens", label: "Output tokens", unit: "completion tokens", accent: "var(--accent)" },
-  { key: "n", label: "Runs", unit: "runs", accent: "var(--ok)" },
-  { key: "uniq_lm_studio_sessions", label: "LM session ids", unit: "LM sessions", accent: "#38bdf8" },
-  { key: "uniq_conversations", label: "Threads", unit: "threads", accent: "var(--warn)" },
-  { key: "uniq_models", label: "Model diversity", unit: "distinct models", accent: "#c084fc" },
+const CAL_METRIC_OPTIONS: {
+  key: CalMetricKey;
+  label: string;
+  unit: string;
+  accent: string;
+}[] = [
+  {
+    key: "completion_tokens",
+    label: "Output tokens",
+    unit: "completion tokens",
+    accent: "var(--accent)",
+  },
+  { key: "n", label: "Rows", unit: "rows", accent: "var(--ok)" },
+  {
+    key: "uniq_lm_studio_sessions",
+    label: "LM session ids",
+    unit: "LM sessions",
+    accent: "#38bdf8",
+  },
+  {
+    key: "uniq_conversations",
+    label: "Threads",
+    unit: "threads",
+    accent: "var(--warn)",
+  },
+  {
+    key: "uniq_models",
+    label: "Model diversity",
+    unit: "distinct models",
+    accent: "#c084fc",
+  },
 ];
 
-function hourProfileFromCal(rows: CalRow[], key: CalMetricKey): { hour: string; v: number }[] {
+function hourProfileFromCal(
+  rows: CalRow[],
+  key: CalMetricKey,
+): { hour: string; v: number }[] {
   const sums = Array.from({ length: 24 }, () => 0);
   for (const r of rows) {
     if (r.hour >= 0 && r.hour < 24) {
       const raw = r[key];
-      sums[r.hour] += raw != null && Number.isFinite(Number(raw)) ? Number(raw) : 0;
+      sums[r.hour] +=
+        raw != null && Number.isFinite(Number(raw)) ? Number(raw) : 0;
     }
   }
   return sums.map((v, h) => ({ hour: `${h}`, v }));
@@ -112,8 +156,13 @@ function hourProfileFromCal(rows: CalRow[], key: CalMetricKey): { hour: string; 
 
 const DOW_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 
-function buildCalGrid(rows: CalRow[], key: CalMetricKey): { grid: number[][]; max: number } {
-  const grid: number[][] = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0));
+function buildCalGrid(
+  rows: CalRow[],
+  key: CalMetricKey,
+): { grid: number[][]; max: number } {
+  const grid: number[][] = Array.from({ length: 7 }, () =>
+    Array.from({ length: 24 }, () => 0),
+  );
   for (const r of rows) {
     if (r.hour >= 0 && r.hour < 24 && r.dow >= 0 && r.dow < 7) {
       const raw = r[key];
@@ -139,7 +188,10 @@ function peakSlotFromGrid(grid: number[][]): { value: number; label: string } {
       }
     }
   }
-  return { value: peakV, label: peakV > 0 ? `${DOW_LABELS[peakD]} · ${peakH}:00` : "—" };
+  return {
+    value: peakV,
+    label: peakV > 0 ? `${DOW_LABELS[peakD]} · ${peakH}:00` : "—",
+  };
 }
 
 function formatHeatCell(v: number): string {
@@ -192,7 +244,9 @@ function ActivityKpi({
   wide?: boolean;
 }) {
   return (
-    <div className={"activity-kpi-tile" + (wide ? " activity-kpi-tile--wide" : "")}>
+    <div
+      className={"activity-kpi-tile" + (wide ? " activity-kpi-tile--wide" : "")}
+    >
       <span className="activity-kpi-label">{label}</span>
       <span className="activity-kpi-value">{value}</span>
       {hint ? <span className="activity-kpi-hint">{hint}</span> : null}
@@ -219,12 +273,21 @@ function ActivityCalendarHeatmap({
   metric: CalMetricKey;
   accentVar: string;
 }) {
-  const { grid, max } = useMemo(() => buildCalGrid(rows, metric), [rows, metric]);
+  const { grid, max } = useMemo(
+    () => buildCalGrid(rows, metric),
+    [rows, metric],
+  );
   const peak = useMemo(() => peakSlotFromGrid(grid), [grid]);
   return (
-    <div className="card activity-cal-card" style={{ borderLeftColor: accentVar }}>
+    <div
+      className="surface-quiet activity-cal-card"
+      style={{ borderLeftColor: accentVar }}
+    >
       <div className="chart-title-row">
-        <h3 className="activity-card-title" style={{ margin: 0, fontSize: "1rem" }}>
+        <h3
+          className="activity-card-title"
+          style={{ margin: 0, fontSize: "1rem" }}
+        >
           {title}
         </h3>
         <PanelHelp content={helpContent} label={helpLabel} />
@@ -238,10 +301,12 @@ function ActivityCalendarHeatmap({
             Busiest slot: <strong>{peak.label}</strong>
           </span>
           <span>
-            Peak volume: <strong>{peak.value.toLocaleString()}</strong> {unitLabel}
+            Peak volume: <strong>{peak.value.toLocaleString()}</strong>{" "}
+            {unitLabel}
           </span>
           <span>
-            Intensity scaled to max cell <strong>{max.toLocaleString()}</strong> {unitLabel}
+            Intensity scaled to max cell <strong>{max.toLocaleString()}</strong>{" "}
+            {unitLabel}
           </span>
         </div>
       ) : null}
@@ -287,9 +352,18 @@ function ActivityCalendarHeatmap({
 
 type LbTab = "total" | "prompt" | "completion" | "tps";
 
-function ActivityLeaderboardList({ boards, tab }: { boards: Boards; tab: LbTab }) {
+function ActivityLeaderboardList({
+  boards,
+  tab,
+}: {
+  boards: Boards;
+  tab: LbTab;
+}) {
   if (tab === "completion") {
-    const barMax = Math.max(1, boards.topByCompletionTokens[0]?.completion_tokens ?? 0);
+    const barMax = Math.max(
+      1,
+      boards.topByCompletionTokens[0]?.completion_tokens ?? 0,
+    );
     return (
       <ul className="activity-leader-list">
         {boards.topByCompletionTokens.map((r, i) => (
@@ -305,8 +379,12 @@ function ActivityLeaderboardList({ boards, tab }: { boards: Boards; tab: LbTab }
               />
             </div>
             <div className="activity-leader-stat">
-              <span className="activity-leader-stat-val">{r.completion_tokens.toLocaleString()} out</span>
-              <span className="activity-leader-stat-sub">{r.n.toLocaleString()} runs</span>
+              <span className="activity-leader-stat-val">
+                {r.completion_tokens.toLocaleString()} out
+              </span>
+              <span className="activity-leader-stat-sub">
+                {r.n.toLocaleString()} rows
+              </span>
             </div>
           </li>
         ))}
@@ -330,8 +408,12 @@ function ActivityLeaderboardList({ boards, tab }: { boards: Boards; tab: LbTab }
               />
             </div>
             <div className="activity-leader-stat">
-              <span className="activity-leader-stat-val">{r.prompt_tokens.toLocaleString()} in</span>
-              <span className="activity-leader-stat-sub">{r.n.toLocaleString()} runs</span>
+              <span className="activity-leader-stat-val">
+                {r.prompt_tokens.toLocaleString()} in
+              </span>
+              <span className="activity-leader-stat-sub">
+                {r.n.toLocaleString()} rows
+              </span>
             </div>
           </li>
         ))}
@@ -355,8 +437,12 @@ function ActivityLeaderboardList({ boards, tab }: { boards: Boards; tab: LbTab }
               />
             </div>
             <div className="activity-leader-stat">
-              <span className="activity-leader-stat-val">{r.total_tokens.toLocaleString()} total</span>
-              <span className="activity-leader-stat-sub">{r.n.toLocaleString()} runs</span>
+              <span className="activity-leader-stat-val">
+                {r.total_tokens.toLocaleString()} total
+              </span>
+              <span className="activity-leader-stat-sub">
+                {r.n.toLocaleString()} rows
+              </span>
             </div>
           </li>
         ))}
@@ -379,8 +465,12 @@ function ActivityLeaderboardList({ boards, tab }: { boards: Boards; tab: LbTab }
             />
           </div>
           <div className="activity-leader-stat">
-            <span className="activity-leader-stat-val">{Number(r.avg_tps).toFixed(1)} TPS</span>
-            <span className="activity-leader-stat-sub">{r.n.toLocaleString()} runs</span>
+            <span className="activity-leader-stat-val">
+              {Number(r.avg_tps).toFixed(1)} TPS
+            </span>
+            <span className="activity-leader-stat-sub">
+              {r.n.toLocaleString()} rows
+            </span>
           </div>
         </li>
       ))}
@@ -395,7 +485,7 @@ function rowsToChartData(rows: TsRow[]) {
     completion: r.completion_tokens,
     avgTps: Number(r.avg_tps) || 0,
     maxTps: Number(r.max_tps) || 0,
-    runs: r.completion_n,
+    runs: r.observation_n,
   }));
 }
 
@@ -409,7 +499,9 @@ export default function Activity() {
   const [tab, setTab] = useState<Tab>("summary");
   const [loadPending, setLoadPending] = useState(true);
   const [catalog, setCatalog] = useState<string[]>([]);
-  const [filterPresets, setFilterPresets] = useState<ActivityFilterPreset[]>(prefs0.filterPresets);
+  const [filterPresets, setFilterPresets] = useState<ActivityFilterPreset[]>(
+    prefs0.filterPresets,
+  );
 
   const [summary, setSummary] = useState<SummaryRow | null>(null);
 
@@ -423,7 +515,9 @@ export default function Activity() {
 
   const [dailyRows, setDailyRows] = useState<DailyRow[]>([]);
   const [calMetric, setCalMetric] = useState<CalMetricKey>("completion_tokens");
-  const [patternsView, setPatternsView] = useState<"heatmap" | "profile">("heatmap");
+  const [patternsView, setPatternsView] = useState<"heatmap" | "profile">(
+    "heatmap",
+  );
   const [throughputModelPick, setThroughputModelPick] = useState("");
   const [tsPerModel, setTsPerModel] = useState<TsRow[]>([]);
   const [tsPerModelPending, setTsPerModelPending] = useState(false);
@@ -454,11 +548,20 @@ export default function Activity() {
         tsQ.set("maxPoints", "220");
         const [s, t, m, b, c, d] = await Promise.all([
           apiFetch<SummaryRow>(`/api/analytics/summary?${baseQs}`, { signal }),
-          apiFetch<{ bucketMs: number; rows: TsRow[] }>(`/api/analytics/timeseries?${tsQ}`, { signal }),
-          apiFetch<{ rows: ModelRow[] }>(`/api/analytics/models?${baseQs}`, { signal }),
+          apiFetch<{ bucketMs: number; rows: TsRow[] }>(
+            `/api/analytics/timeseries?${tsQ}`,
+            { signal },
+          ),
+          apiFetch<{ rows: ModelRow[] }>(`/api/analytics/models?${baseQs}`, {
+            signal,
+          }),
           apiFetch<Boards>(`/api/analytics/leaderboards?${baseQs}`, { signal }),
-          apiFetch<{ rows: CalRow[] }>(`/api/analytics/calendar?${baseQs}`, { signal }),
-          apiFetch<{ rows: DailyRow[] }>(`/api/analytics/daily?${baseQs}`, { signal }),
+          apiFetch<{ rows: CalRow[] }>(`/api/analytics/calendar?${baseQs}`, {
+            signal,
+          }),
+          apiFetch<{ rows: DailyRow[] }>(`/api/analytics/daily?${baseQs}`, {
+            signal,
+          }),
         ]);
         setSummary(s);
         setTs(t.rows);
@@ -479,7 +582,7 @@ export default function Activity() {
         setLoadPending(false);
       }
     },
-    [baseQs, reportError]
+    [baseQs, reportError],
   );
 
   useEffect(() => {
@@ -500,7 +603,10 @@ export default function Activity() {
     const tsQ = new URLSearchParams(baseQs);
     tsQ.set("maxPoints", "220");
     tsQ.set("throughputModel", m);
-    void apiFetch<{ bucketMs: number; rows: TsRow[] }>(`/api/analytics/timeseries?${tsQ}`, { signal: ac.signal })
+    void apiFetch<{ bucketMs: number; rows: TsRow[] }>(
+      `/api/analytics/timeseries?${tsQ}`,
+      { signal: ac.signal },
+    )
       .then((res) => {
         if (!ac.signal.aborted) setTsPerModel(res.rows);
       })
@@ -519,7 +625,7 @@ export default function Activity() {
 
   const throughputChartData = useMemo(
     () => rowsToChartData(throughputModelPick.trim() ? tsPerModel : ts),
-    [ts, tsPerModel, throughputModelPick]
+    [ts, tsPerModel, throughputModelPick],
   );
 
   const heat = useMemo(() => buildCalGrid(cal, "completion_tokens"), [cal]);
@@ -535,16 +641,19 @@ export default function Activity() {
     const httpErr = Number(summary.http_errors) || 0;
     const uniq = Number(summary.unique_models) || 0;
     const avgTps = Number(summary.avg_tps) || 0;
-    const avgTpsNe = Number(summary.avg_tps_nonempty);
-    const avgTpsNonempty = Number.isFinite(avgTpsNe) ? avgTpsNe : avgTps;
     const maxTpsDb = Number(summary.max_tps);
     const tpsSamples = Number(summary.tps_samples);
-    const peakFromBuckets = ts.reduce((m, r) => Math.max(m, Number(r.max_tps) || 0), 0);
+    const peakFromBuckets = ts.reduce(
+      (m, r) => Math.max(m, Number(r.max_tps) || 0),
+      0,
+    );
     const maxTps =
       Number.isFinite(maxTpsDb) && maxTpsDb > 0
         ? Math.max(maxTpsDb, peakFromBuckets)
         : Math.max(peakFromBuckets, maxTpsDb || 0);
-    const activeBuckets = ts.filter((r) => (Number(r.completion_n) || 0) > 0).length;
+    const activeBuckets = ts.filter(
+      (r) => (Number(r.observation_n) || 0) > 0,
+    ).length;
     let peakV = 0;
     let peakD = 0;
     let peakH = 0;
@@ -559,18 +668,19 @@ export default function Activity() {
       }
     }
     const uniqueConversations =
-      summary.unique_conversations != null && Number.isFinite(Number(summary.unique_conversations))
+      summary.unique_conversations != null &&
+      Number.isFinite(Number(summary.unique_conversations))
         ? Number(summary.unique_conversations)
         : 0;
     const nWithThreadId =
-      summary.n_with_thread_id != null && Number.isFinite(Number(summary.n_with_thread_id))
+      summary.n_with_thread_id != null &&
+      Number.isFinite(Number(summary.n_with_thread_id))
         ? Number(summary.n_with_thread_id)
         : 0;
     const acpt = summary.avg_completion_tokens_per_thread;
     const avgCompTokPerThread =
       acpt != null && Number.isFinite(Number(acpt)) ? Number(acpt) : null;
     const threadIdSharePct = n > 0 ? (100 * nWithThreadId) / n : 0;
-    const httpErrorRatePct = n > 0 ? (100 * httpErr) / n : 0;
     const uniqueLmStudioSessions =
       summary.unique_lm_studio_sessions != null &&
       Number.isFinite(Number(summary.unique_lm_studio_sessions))
@@ -595,7 +705,6 @@ export default function Activity() {
       httpErr,
       uniq,
       avgTps,
-      avgTpsNonempty,
       maxTps,
       tpsSamples: Number.isFinite(tpsSamples) ? tpsSamples : 0,
       tokPerRun: n > 0 ? tt / n : 0,
@@ -610,7 +719,6 @@ export default function Activity() {
       nWithThreadId,
       avgCompTokPerThread,
       threadIdSharePct,
-      httpErrorRatePct,
       uniqueLmStudioSessions,
       nWithLmSessionId,
       avgCompTokPerLmSession,
@@ -620,7 +728,7 @@ export default function Activity() {
 
   const modelsOutTokTotal = useMemo(
     () => models.reduce((s, r) => s + (Number(r.completion_tokens) || 0), 0),
-    [models]
+    [models],
   );
 
   useEffect(() => {
@@ -631,7 +739,10 @@ export default function Activity() {
       to: String(Date.now()),
       viaProxy: "any",
     });
-    void apiFetch<{ rows: { model: string }[] }>(`/api/analytics/models?${qs}`, { signal: ac.signal })
+    void apiFetch<{ rows: { model: string }[] }>(
+      `/api/analytics/models?${qs}`,
+      { signal: ac.signal },
+    )
       .then((r) => setCatalog(r.rows.map((x) => x.model).filter(Boolean)))
       .catch(() => {});
     return () => ac.abort();
@@ -677,14 +788,19 @@ export default function Activity() {
         completion: d.completion_tokens,
         n: d.n,
       })),
-    [dailyRows]
+    [dailyRows],
   );
 
-  const hourProfileData = useMemo(() => hourProfileFromCal(cal, calMetric), [cal, calMetric]);
+  const hourProfileData = useMemo(
+    () => hourProfileFromCal(cal, calMetric),
+    [cal, calMetric],
+  );
 
   const calMetricMeta = useMemo(
-    () => CAL_METRIC_OPTIONS.find((o) => o.key === calMetric) ?? CAL_METRIC_OPTIONS[0],
-    [calMetric]
+    () =>
+      CAL_METRIC_OPTIONS.find((o) => o.key === calMetric) ??
+      CAL_METRIC_OPTIONS[0],
+    [calMetric],
   );
 
   const setTabTo = (t: Tab) => () => setTab(t);
@@ -696,26 +812,37 @@ export default function Activity() {
           <p className="activity-hero-kicker">Analytics</p>
           <h1 className="activity-hero-title">Activity</h1>
           <p className="activity-hero-sub">
-            Completion traffic, token economics, and model mix for the LM Studio proxy. The strip below mirrors
-            the same filter window before you narrow scope in the card under it.
+            Token traffic and model mix from completion rows this dashboard records
+            (HTTP 2xx with parsed usage).{" "}
+            <strong>At a glance</strong> and <strong>Scope for charts</strong>{" "}
+            use the same window; set scope below, then open tabs for summary,
+            throughput, models, leaderboards, and patterns.
           </p>
-          <span className="activity-hero-window">{formatActivityWindow(range.from, range.to)}</span>
+          <span className="activity-hero-window">
+            {formatActivityWindow(range.from, range.to)}
+          </span>
         </div>
       </header>
 
       <section className="activity-glance-section" aria-label="At a glance">
-        <div className="chart-title-row" style={{ marginBottom: "0.35rem" }}>
-          <h2 className="activity-card-title" style={{ margin: 0, fontSize: "1rem" }}>
-            At a glance
-          </h2>
-          <span className="muted" style={{ fontSize: "0.72rem" }}>
-            Same window as filters
-          </span>
-        </div>
+        <header className="activity-glance-head">
+          <p className="activity-glance-kicker">Snapshot</p>
+          <div className="activity-glance-title-row">
+            <h2 className="activity-glance-title">At a glance</h2>
+            <span className="activity-glance-meta">Live roll-up</span>
+          </div>
+          <p className="activity-glance-lede">
+            Same roll-up as <strong>Window summary</strong> and every chart tab.
+            Change scope below to reslice history.
+          </p>
+        </header>
         {loadPending && !activityDerived ? (
           <div className="activity-glance-row">
             {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="activity-kpi-tile activity-kpi-tile--glance">
+              <div
+                key={i}
+                className="activity-kpi-tile activity-kpi-tile--glance"
+              >
                 <span className="activity-kpi-label">…</span>
                 <span className="activity-kpi-value muted">Loading</span>
               </div>
@@ -724,9 +851,9 @@ export default function Activity() {
         ) : activityDerived ? (
           <div className="activity-glance-row">
             <ActivityKpi
-              label="Completions"
+              label="Recorded rows"
               value={activityDerived.n.toLocaleString()}
-              hint={`${activityDerived.runsPerHour.toFixed(1)} / hour`}
+              hint={`${activityDerived.runsPerHour.toFixed(1)} / hour · completion_observations`}
             />
             <ActivityKpi
               label="Total tokens"
@@ -742,23 +869,25 @@ export default function Activity() {
               label="Peak / avg TPS"
               value={`${activityDerived.maxTps.toFixed(1)} / ${activityDerived.avgTps.toFixed(2)}`}
               hint={
-                activityDerived.tpsSamples > 0
-                  ? `Nonempty avg ${activityDerived.avgTpsNonempty.toFixed(2)} (${activityDerived.tpsSamples} runs)`
-                  : "Including null TPS rows"
+                activityDerived.tpsSamples > 0 && activityDerived.tpsSamples < activityDerived.n
+                  ? `Avg excludes ${activityDerived.n - activityDerived.tpsSamples} runs with no TPS sample`
+                  : activityDerived.tpsSamples > 0
+                    ? `Mean over ${activityDerived.tpsSamples} runs with non-null TPS`
+                    : "No TPS samples in window"
               }
             />
             <ActivityKpi
-              label="HTTP errors"
+              label="HTTP error events"
               value={String(activityDerived.httpErr)}
-              hint={
-                activityDerived.n > 0
-                  ? `${activityDerived.httpErrorRatePct.toFixed(2)}% of completions`
-                  : "Event log (not per-completion)"
-              }
+              hint="events table · same wall window · ignores model/path filters"
             />
             <ActivityKpi
               label="Calendar peak"
-              value={activityDerived.heatPeakTok > 0 ? activityDerived.heatPeakTok.toLocaleString() : "—"}
+              value={
+                activityDerived.heatPeakTok > 0
+                  ? activityDerived.heatPeakTok.toLocaleString()
+                  : "—"
+              }
               hint={
                 activityDerived.heatPeakTok > 0
                   ? `${activityDerived.heatPeakLabel} · completion tok`
@@ -773,13 +902,19 @@ export default function Activity() {
         )}
       </section>
 
-      <div className="card activity-filter-card">
-        <div className="chart-title-row">
-          <h3 className="activity-card-title" style={{ margin: 0 }}>
-            Filters
-          </h3>
-          <PanelHelp content={help.activityFilters} label="About analytics filters" />
-        </div>
+      <div className="activity-filter-panel">
+        <header className="activity-filter-head">
+          <div>
+            <h3 className="activity-filter-main-title">Scope for charts</h3>
+            <p className="activity-filter-cue">
+              Time, proxy, path, and models apply to summary and all tabs below.
+            </p>
+          </div>
+          <PanelHelp
+            content={help.activityFilters}
+            label="About analytics filters"
+          />
+        </header>
         <div className="activity-filter-fields">
           <div className="activity-field">
             <label htmlFor="activity-window">Window</label>
@@ -815,12 +950,18 @@ export default function Activity() {
               onChange={(e) => setPathPrefix(e.target.value)}
               placeholder="/v1/chat/completions"
             />
-            <div className="path-prefix-chips" role="group" aria-label="Quick path prefixes">
+            <div
+              className="path-prefix-chips"
+              role="group"
+              aria-label="Quick path prefixes"
+            >
               {PATH_PREFIX_QUICK.map((pfx) => (
                 <button
                   key={pfx}
                   type="button"
-                  className={"segment" + (pathPrefix === pfx ? " segment-active" : "")}
+                  className={
+                    "segment" + (pathPrefix === pfx ? " segment-active" : "")
+                  }
                   onClick={() => setPathPrefix(pathPrefix === pfx ? "" : pfx)}
                 >
                   {pfx}
@@ -831,8 +972,11 @@ export default function Activity() {
         </div>
         <details className="activity-model-pick">
           <summary>
-            Models filter · {selectedModelSet.size ? `${selectedModelSet.size} in CSV` : "all models"} ·{" "}
-            {modelOptions.length} known names
+            Models filter ·{" "}
+            {selectedModelSet.size
+              ? `${selectedModelSet.size} in CSV`
+              : "all models"}{" "}
+            · {modelOptions.length} known names
           </summary>
           <label style={{ display: "block", marginBottom: "0.45rem" }}>
             <span className="muted" style={{ fontSize: "0.72rem" }}>
@@ -894,7 +1038,13 @@ export default function Activity() {
             onClick={() => {
               const name = window.prompt("Name for this filter set");
               if (!name?.trim()) return;
-              appendFilterPreset({ name: name.trim(), hours, viaProxy, modelsCsv, pathPrefix });
+              appendFilterPreset({
+                name: name.trim(),
+                hours,
+                viaProxy,
+                modelsCsv,
+                pathPrefix,
+              });
               setFilterPresets(readUiPrefs().filterPresets);
             }}
           >
@@ -903,12 +1053,21 @@ export default function Activity() {
         </div>
       </div>
 
-      <section className="card activity-summary-section" aria-label="Window summary">
+      <section
+        className="surface-quiet activity-summary-section"
+        aria-label="Window summary"
+      >
         <div className="chart-title-row" style={{ marginBottom: 0 }}>
-          <h2 className="activity-card-title" style={{ margin: 0, fontSize: "1.05rem" }}>
+          <h2
+            className="activity-card-title"
+            style={{ margin: 0, fontSize: "1.05rem" }}
+          >
             Window summary
           </h2>
-          <PanelHelp content={help.activitySummary} label="About window summary" />
+          <PanelHelp
+            content={help.activitySummary}
+            label="About window summary"
+          />
         </div>
         {loadPending && !activityDerived ? (
           <p className="muted" style={{ marginTop: "0.75rem" }}>
@@ -940,7 +1099,7 @@ export default function Activity() {
                 <ActivityKpi
                   label="Chart buckets"
                   value={`${activityDerived.activeBuckets} / ${activityDerived.bucketCount}`}
-                  hint="Buckets with ≥1 completion"
+                  hint="Buckets with ≥1 observation row"
                 />
               </div>
               <div className="activity-summary-spark">
@@ -948,12 +1107,18 @@ export default function Activity() {
                   Prompt vs completion (time buckets)
                 </span>
                 {chartData.length === 0 ? (
-                  <p className="muted empty-hint" style={{ margin: "0.5rem 0 0" }}>
+                  <p
+                    className="muted empty-hint"
+                    style={{ margin: "0.5rem 0 0" }}
+                  >
                     No buckets yet.
                   </p>
                 ) : (
                   <ResponsiveContainer width="100%" height={120}>
-                    <ComposedChart data={chartData} margin={{ top: 6, right: 6, left: -18, bottom: 0 }}>
+                    <ComposedChart
+                      data={chartData}
+                      margin={{ top: 6, right: 6, left: -18, bottom: 0 }}
+                    >
                       <XAxis dataKey="label" hide />
                       <YAxis hide domain={[0, "auto"]} />
                       <Tooltip
@@ -1006,17 +1171,25 @@ export default function Activity() {
                     <tr>
                       <td>Prompt tokens</td>
                       <td>{activityDerived.pt.toLocaleString()}</td>
-                      <td className="muted">{activityDerived.promptShare.toFixed(0)}% of all tokens</td>
+                      <td className="muted">
+                        {activityDerived.promptShare.toFixed(0)}% of all tokens
+                      </td>
                     </tr>
                     <tr>
                       <td>Output tokens</td>
                       <td>{activityDerived.ct.toLocaleString()}</td>
-                      <td className="muted">{activityDerived.completionShare.toFixed(0)}% of all tokens</td>
+                      <td className="muted">
+                        {activityDerived.completionShare.toFixed(0)}% of all
+                        tokens
+                      </td>
                     </tr>
                     <tr>
-                      <td>Err / completions</td>
-                      <td>{activityDerived.n > 0 ? `${activityDerived.httpErrorRatePct.toFixed(2)}%` : "—"}</td>
-                      <td className="muted">HTTP error events ÷ completion rows</td>
+                      <td>HTTP error events</td>
+                      <td>{activityDerived.httpErr.toLocaleString()}</td>
+                      <td className="muted">
+                        From <code>events</code> (type http_error); wall window only
+                        — not filtered by model/path like the rows above
+                      </td>
                     </tr>
                     <tr>
                       <td>Avg out tok / thread</td>
@@ -1037,14 +1210,18 @@ export default function Activity() {
                       <td>Rows with thread id</td>
                       <td>{`${activityDerived.threadIdSharePct.toFixed(0)}%`}</td>
                       <td className="muted">
-                        {activityDerived.nWithThreadId.toLocaleString()} / {activityDerived.n.toLocaleString()}{" "}
-                        completions
+                        {activityDerived.nWithThreadId.toLocaleString()} /{" "}
+                        {activityDerived.n.toLocaleString()} rows
                       </td>
                     </tr>
                     <tr>
                       <td>LM Studio sessions</td>
-                      <td>{activityDerived.uniqueLmStudioSessions.toLocaleString()}</td>
-                      <td className="muted">Distinct LM response id / chatcmpl id</td>
+                      <td>
+                        {activityDerived.uniqueLmStudioSessions.toLocaleString()}
+                      </td>
+                      <td className="muted">
+                        Distinct LM response id / chatcmpl id
+                      </td>
                     </tr>
                     <tr>
                       <td>Avg out tok / LM session</td>
@@ -1065,8 +1242,8 @@ export default function Activity() {
                       <td>Rows with LM session id</td>
                       <td>{`${activityDerived.lmSessionSharePct.toFixed(0)}%`}</td>
                       <td className="muted">
-                        {activityDerived.nWithLmSessionId.toLocaleString()} / {activityDerived.n.toLocaleString()}{" "}
-                        completions
+                        {activityDerived.nWithLmSessionId.toLocaleString()} /{" "}
+                        {activityDerived.n.toLocaleString()} rows
                       </td>
                     </tr>
                   </tbody>
@@ -1081,125 +1258,220 @@ export default function Activity() {
         )}
       </section>
 
-      <section className="card chart-card activity-daily-card" aria-label="Daily token history">
-        <div className="chart-head">
-          <h3 className="activity-card-title">Daily tokens (in / out)</h3>
-          <PanelHelp content={help.activityDaily} label="About daily token history" />
-        </div>
-        <p className="muted" style={{ fontSize: "0.78rem", margin: "0 0 0.5rem" }}>
-          UTC calendar days from observation timestamps; respects filters. Label shows MM-DD (full date in
-          tooltip).
-        </p>
-        {dailyBars.length === 0 ? (
-          <p className="muted empty-hint">No completion rows in this window for the current filters.</p>
-        ) : (
-          <ResponsiveContainer width="100%" height={280}>
-            <BarChart data={dailyBars} margin={{ top: 8, right: 12, left: 4, bottom: 4 }}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} />
-              <XAxis
-                dataKey="day"
-                tick={{ fill: "var(--chart-axis)", fontSize: 10 }}
-                interval={dailyBars.length > 14 ? Math.floor(dailyBars.length / 12) : 0}
-              />
-              <YAxis tick={{ fill: "var(--chart-axis)", fontSize: 11 }} width={52} />
-              <Tooltip
-                contentStyle={{
-                  borderRadius: 12,
-                  border: "1px solid var(--chart-tooltip-border)",
-                  background: "var(--chart-tooltip-bg)",
-                }}
-                labelFormatter={(label, payload) =>
-                  String((payload?.[0]?.payload as { dayFull?: string } | undefined)?.dayFull ?? label ?? "")
-                }
-              />
-              <Legend wrapperStyle={{ fontSize: "0.78rem" }} />
-              <Bar dataKey="prompt" name="Prompt" stackId="d" fill="var(--accent)" isAnimationActive={false} />
-              <Bar
-                dataKey="completion"
-                name="Completion"
-                stackId="d"
-                fill="var(--ok)"
-                isAnimationActive={false}
-              />
-            </BarChart>
-          </ResponsiveContainer>
-        )}
-      </section>
-
       <div className="activity-tablist-wrap">
-        <div className="segmented" role="tablist" aria-label="Activity sections">
-          <TabButton active={tab === "summary"} label="Summary" onClick={setTabTo("summary")} />
-          <TabButton active={tab === "throughput"} label="Throughput" onClick={setTabTo("throughput")} />
-          <TabButton active={tab === "models"} label="Models" onClick={setTabTo("models")} />
-          <TabButton active={tab === "leaderboards"} label="Leaderboards" onClick={setTabTo("leaderboards")} />
-          <TabButton active={tab === "patterns"} label="Patterns" onClick={setTabTo("patterns")} />
+        <div
+          className="segmented"
+          role="tablist"
+          aria-label="Activity sections"
+        >
+          <TabButton
+            active={tab === "summary"}
+            label="Summary"
+            onClick={setTabTo("summary")}
+          />
+          <TabButton
+            active={tab === "throughput"}
+            label="Throughput"
+            onClick={setTabTo("throughput")}
+          />
+          <TabButton
+            active={tab === "models"}
+            label="Models"
+            onClick={setTabTo("models")}
+          />
+          <TabButton
+            active={tab === "leaderboards"}
+            label="Leaderboards"
+            onClick={setTabTo("leaderboards")}
+          />
+          <TabButton
+            active={tab === "patterns"}
+            label="Patterns"
+            onClick={setTabTo("patterns")}
+          />
         </div>
       </div>
 
       {tab === "summary" && (
-        <div className="card">
-          <div className="chart-title-row">
-            <h3 className="activity-card-title">Window insights</h3>
-            <PanelHelp content={help.activitySummary} label="About summary metrics" />
+        <>
+          <div className="surface-quiet">
+            <div className="chart-title-row">
+              <h3 className="activity-card-title">Window insights</h3>
+              <PanelHelp
+                content={help.activitySummary}
+                label="About summary metrics"
+              />
+            </div>
+            {!activityDerived && loadPending ? (
+              <p className="muted">Loading…</p>
+            ) : null}
+            {activityDerived && activityDerived.n > 0 ? (
+              <ul
+                style={{
+                  margin: "0.85rem 0 0",
+                  paddingLeft: "1.15rem",
+                  color: "var(--text-secondary)",
+                  fontSize: "0.88rem",
+                  lineHeight: 1.55,
+                }}
+              >
+                <li>
+                  Throughput sits at{" "}
+                  <strong style={{ color: "var(--text)" }}>
+                    {activityDerived.runsPerHour.toFixed(1)}
+                  </strong>{" "}
+                  recorded rows/hour with{" "}
+                  <strong style={{ color: "var(--text)" }}>
+                    {activityDerived.tokPerRun.toFixed(0)}
+                  </strong>{" "}
+                  tokens on average each row.
+                </li>
+                <li>
+                  Decode headroom peaks at{" "}
+                  <strong style={{ color: "var(--text)" }}>
+                    {activityDerived.maxTps.toFixed(1)}
+                  </strong>{" "}
+                  TPS; mean speed (non-null TPS only) is{" "}
+                  <strong style={{ color: "var(--text)" }}>
+                    {activityDerived.avgTps.toFixed(2)}
+                  </strong>{" "}
+                  over{" "}
+                  <strong style={{ color: "var(--text)" }}>
+                    {activityDerived.tpsSamples}
+                  </strong>{" "}
+                  runs
+                  {activityDerived.tpsSamples < activityDerived.n
+                    ? ` (${activityDerived.n - activityDerived.tpsSamples} runs had no TPS sample).`
+                    : "."}
+                </li>
+                <li>
+                  Calendar density peaks on{" "}
+                  <strong style={{ color: "var(--text)" }}>
+                    {activityDerived.heatPeakTok > 0
+                      ? activityDerived.heatPeakLabel
+                      : "quiet hours"}
+                  </strong>
+                  {activityDerived.heatPeakTok > 0
+                    ? ` with ${activityDerived.heatPeakTok.toLocaleString()} completion tokens logged in that slot.`
+                    : " — widen the window or keep collecting data."}
+                </li>
+              </ul>
+            ) : null}
+            {activityDerived && activityDerived.n === 0 ? (
+              <p className="muted empty-hint">
+                No recorded rows in this window for the current filters.
+              </p>
+            ) : null}
           </div>
-          {!activityDerived && loadPending ? <p className="muted">Loading…</p> : null}
-          {activityDerived && activityDerived.n > 0 ? (
-            <ul
-              style={{
-                margin: "0.85rem 0 0",
-                paddingLeft: "1.15rem",
-                color: "var(--text-secondary)",
-                fontSize: "0.88rem",
-                lineHeight: 1.55,
-              }}
+
+          <section
+            className="chart-surface activity-daily-card"
+            aria-label="Daily token history"
+          >
+            <div className="chart-head">
+              <h3 className="activity-card-title">Daily tokens (in / out)</h3>
+              <PanelHelp
+                content={help.activityDaily}
+                label="About daily token history"
+              />
+            </div>
+            <p
+              className="muted"
+              style={{ fontSize: "0.78rem", margin: "0 0 0.5rem" }}
             >
-              <li>
-                Throughput sits at{" "}
-                <strong style={{ color: "var(--text)" }}>{activityDerived.runsPerHour.toFixed(1)}</strong>{" "}
-                completions/hour with{" "}
-                <strong style={{ color: "var(--text)" }}>{activityDerived.tokPerRun.toFixed(0)}</strong>{" "}
-                tokens on average each run.
-              </li>
-              <li>
-                Decode headroom peaks at{" "}
-                <strong style={{ color: "var(--text)" }}>{activityDerived.maxTps.toFixed(1)}</strong> TPS; mean
-                stream speed is <strong style={{ color: "var(--text)" }}>{activityDerived.avgTps.toFixed(2)}</strong>{" "}
-                TPS overall
-                {activityDerived.tpsSamples > 0
-                  ? ` and ${activityDerived.avgTpsNonempty.toFixed(2)} when TPS was recorded (${activityDerived.tpsSamples} runs).`
-                  : "."}
-              </li>
-              <li>
-                Calendar density peaks on{" "}
-                <strong style={{ color: "var(--text)" }}>
-                  {activityDerived.heatPeakTok > 0 ? activityDerived.heatPeakLabel : "quiet hours"}
-                </strong>
-                {activityDerived.heatPeakTok > 0
-                  ? ` with ${activityDerived.heatPeakTok.toLocaleString()} completion tokens logged in that slot.`
-                  : " — widen the window or keep collecting data."}
-              </li>
-            </ul>
-          ) : null}
-          {activityDerived && activityDerived.n === 0 ? (
-            <p className="muted empty-hint">No completions in this window for the current filters.</p>
-          ) : null}
-        </div>
+              UTC calendar days from observation timestamps; respects filters.
+              Label shows MM-DD (full date in tooltip).
+            </p>
+            {dailyBars.length === 0 ? (
+              <p className="muted empty-hint">
+                No observation rows in this window for the current filters.
+              </p>
+            ) : (
+              <ResponsiveContainer width="100%" height={280}>
+                <BarChart
+                  data={dailyBars}
+                  margin={{ top: 8, right: 12, left: 4, bottom: 4 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                  <XAxis
+                    dataKey="day"
+                    tick={{ fill: "var(--chart-axis)", fontSize: 10 }}
+                    interval={
+                      dailyBars.length > 14
+                        ? Math.floor(dailyBars.length / 12)
+                        : 0
+                    }
+                  />
+                  <YAxis
+                    tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                    width={52}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      borderRadius: 12,
+                      border: "1px solid var(--chart-tooltip-border)",
+                      background: "var(--chart-tooltip-bg)",
+                    }}
+                    labelFormatter={(label, payload) =>
+                      String(
+                        (
+                          payload?.[0]?.payload as
+                            | { dayFull?: string }
+                            | undefined
+                        )?.dayFull ??
+                          label ??
+                          "",
+                      )
+                    }
+                  />
+                  <Legend wrapperStyle={{ fontSize: "0.78rem" }} />
+                  <Bar
+                    dataKey="prompt"
+                    name="Prompt"
+                    stackId="d"
+                    fill="var(--accent)"
+                    isAnimationActive={false}
+                  />
+                  <Bar
+                    dataKey="completion"
+                    name="Completion"
+                    stackId="d"
+                    fill="var(--ok)"
+                    isAnimationActive={false}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+          </section>
+        </>
       )}
 
       {tab === "throughput" && (
-        <div className="card chart-card">
+        <div className="chart-surface chart-card">
           <div className="chart-head">
             <div>
               <h3 className="activity-card-title">Tokens &amp; TPS</h3>
-              <p className="muted" style={{ fontSize: "0.78rem", margin: "0.25rem 0 0" }}>
-                Aggregate uses the filter bar (including multi-model CSV). Choosing one model issues a second
-                request with <code style={{ fontSize: "0.75rem" }}>throughputModel</code> so the series is unambiguous.
+              <p
+                className="muted"
+                style={{ fontSize: "0.78rem", margin: "0.25rem 0 0" }}
+              >
+                Aggregate uses the filter bar (including multi-model CSV).
+                Choosing one model issues a second request with{" "}
+                <code style={{ fontSize: "0.75rem" }}>throughputModel</code> so
+                the series is unambiguous.
               </p>
             </div>
-            <PanelHelp content={help.activityThroughput} label="About throughput chart" />
+            <PanelHelp
+              content={help.activityThroughput}
+              label="About throughput chart"
+            />
           </div>
           <div className="activity-throughput-toolbar">
-            <label htmlFor="activity-throughput-model" className="activity-field" style={{ marginBottom: 0 }}>
+            <label
+              htmlFor="activity-throughput-model"
+              className="activity-field"
+              style={{ marginBottom: 0 }}
+            >
               <span>Series</span>
               <select
                 id="activity-throughput-model"
@@ -1216,17 +1488,24 @@ export default function Activity() {
             </label>
             {throughputModelPick.trim() ? (
               <span className="muted" style={{ fontSize: "0.75rem" }}>
-                {tsPerModelPending ? "Loading model series…" : `${tsPerModel.length} buckets`}
+                {tsPerModelPending
+                  ? "Loading model series…"
+                  : `${tsPerModel.length} buckets`}
               </span>
             ) : null}
           </div>
-          {throughputModelPick.trim() && tsPerModelPending && throughputChartData.length === 0 ? (
+          {throughputModelPick.trim() &&
+          tsPerModelPending &&
+          throughputChartData.length === 0 ? (
             <p className="muted empty-hint">Loading…</p>
           ) : throughputChartData.length === 0 ? (
             <p className="muted empty-hint">No time buckets yet.</p>
           ) : (
             <ResponsiveContainer width="100%" height={340}>
-              <ComposedChart data={throughputChartData} margin={{ top: 12, right: 18, left: 4, bottom: 4 }}>
+              <ComposedChart
+                data={throughputChartData}
+                margin={{ top: 12, right: 18, left: 4, bottom: 4 }}
+              >
                 <CartesianGrid strokeDasharray="3 3" vertical={false} />
                 <XAxis
                   dataKey="label"
@@ -1234,7 +1513,11 @@ export default function Activity() {
                   interval="preserveStartEnd"
                   minTickGap={24}
                 />
-                <YAxis yAxisId="tok" tick={{ fill: "var(--chart-axis)", fontSize: 11 }} width={48} />
+                <YAxis
+                  yAxisId="tok"
+                  tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                  width={48}
+                />
                 <YAxis
                   yAxisId="tps"
                   orientation="right"
@@ -1304,10 +1587,13 @@ export default function Activity() {
       )}
 
       {tab === "models" && (
-        <div className="card">
+        <div className="surface-quiet">
           <div className="chart-title-row">
             <h3 className="activity-card-title">Models</h3>
-            <PanelHelp content={help.activityModelsTable} label="About models table" />
+            <PanelHelp
+              content={help.activityModelsTable}
+              label="About models table"
+            />
           </div>
           {models.length === 0 ? (
             <p className="muted empty-hint">No model rows for this window.</p>
@@ -1317,7 +1603,7 @@ export default function Activity() {
                 <thead>
                   <tr>
                     <th>Model</th>
-                    <th>Runs</th>
+                    <th>Rows</th>
                     <th>Prompt tok</th>
                     <th>Output tok</th>
                     <th>Share</th>
@@ -1328,7 +1614,10 @@ export default function Activity() {
                   {models.map((r) => {
                     const share =
                       modelsOutTokTotal > 0
-                        ? ((100 * r.completion_tokens) / modelsOutTokTotal).toFixed(1)
+                        ? (
+                            (100 * r.completion_tokens) /
+                            modelsOutTokTotal
+                          ).toFixed(1)
                         : "—";
                     return (
                       <tr key={r.model}>
@@ -1353,16 +1642,39 @@ export default function Activity() {
           {!boards ? (
             <p className="muted">Loading…</p>
           ) : (
-            <div className="card">
+            <div className="surface-quiet">
               <div className="chart-title-row">
                 <h3 className="activity-card-title">Top models</h3>
-                <PanelHelp content={help.activityLeaderboards} label="About leaderboards" />
+                <PanelHelp
+                  content={help.activityLeaderboards}
+                  label="About leaderboards"
+                />
               </div>
-              <div className="segmented activity-lb-tabs" role="tablist" aria-label="Leaderboard metric">
-                <TabButton active={lbTab === "total"} label="Total tok" onClick={() => setLbTab("total")} />
-                <TabButton active={lbTab === "prompt"} label="Prompt" onClick={() => setLbTab("prompt")} />
-                <TabButton active={lbTab === "completion"} label="Completion" onClick={() => setLbTab("completion")} />
-                <TabButton active={lbTab === "tps"} label="Avg TPS" onClick={() => setLbTab("tps")} />
+              <div
+                className="segmented activity-lb-tabs"
+                role="tablist"
+                aria-label="Leaderboard metric"
+              >
+                <TabButton
+                  active={lbTab === "total"}
+                  label="Total tok"
+                  onClick={() => setLbTab("total")}
+                />
+                <TabButton
+                  active={lbTab === "prompt"}
+                  label="Prompt"
+                  onClick={() => setLbTab("prompt")}
+                />
+                <TabButton
+                  active={lbTab === "completion"}
+                  label="Completion"
+                  onClick={() => setLbTab("completion")}
+                />
+                <TabButton
+                  active={lbTab === "tps"}
+                  label="Avg TPS"
+                  onClick={() => setLbTab("tps")}
+                />
               </div>
               <ActivityLeaderboardList boards={boards} tab={lbTab} />
             </div>
@@ -1371,14 +1683,18 @@ export default function Activity() {
       )}
 
       {tab === "patterns" && (
-        <div className="card activity-patterns-card">
+        <div className="surface-quiet activity-patterns-card">
           <div className="chart-title-row">
             <h3 className="activity-card-title">Hour × weekday patterns</h3>
             <PanelHelp content={help.activityPatterns} label="About patterns" />
           </div>
-          <p className="muted" style={{ fontSize: "0.78rem", margin: "0 0 0.65rem" }}>
-            Rows Sun–Sat, columns 0–23 (UTC via SQLite <code>strftime</code> on <code>unixepoch</code>). Pick a
-            metric, then switch between the heatmap and an hour-of-day profile (sums the selected metric across
+          <p
+            className="muted"
+            style={{ fontSize: "0.78rem", margin: "0 0 0.65rem" }}
+          >
+            Rows Sun–Sat, columns 0–23 (UTC via SQLite <code>strftime</code> on{" "}
+            <code>unixepoch</code>). Pick a metric, then switch between the
+            heatmap and an hour-of-day profile (sums the selected metric across
             weekdays in the window).
           </p>
           <div className="activity-patterns-toolbar">
@@ -1397,8 +1713,16 @@ export default function Activity() {
               </select>
             </label>
             <div className="segmented" role="tablist" aria-label="Pattern view">
-              <TabButton active={patternsView === "heatmap"} label="Heatmap" onClick={() => setPatternsView("heatmap")} />
-              <TabButton active={patternsView === "profile"} label="Hour profile" onClick={() => setPatternsView("profile")} />
+              <TabButton
+                active={patternsView === "heatmap"}
+                label="Heatmap"
+                onClick={() => setPatternsView("heatmap")}
+              />
+              <TabButton
+                active={patternsView === "profile"}
+                label="Hour profile"
+                onClick={() => setPatternsView("profile")}
+              />
             </div>
           </div>
           {patternsView === "heatmap" ? (
@@ -1406,7 +1730,7 @@ export default function Activity() {
               title={calMetricMeta.label}
               helpContent={help.activityCalendar}
               helpLabel="About calendar heatmap"
-              subtitle={`Per cell: ${calMetricMeta.unit}. Color scales to the busiest cell in this window.`}
+              subtitle={`${calMetricMeta.unit} per cell; color = relative peak in this window.`}
               unitLabel={calMetricMeta.unit}
               rows={cal}
               metric={calMetric}
@@ -1414,18 +1738,39 @@ export default function Activity() {
             />
           ) : (
             <div style={{ marginTop: "0.75rem" }}>
-              <p className="muted" style={{ fontSize: "0.75rem", marginBottom: "0.5rem" }}>
-                Sum of <strong>{calMetricMeta.unit}</strong> for each clock hour (0–23) across all rows returned for
-                the window (not divided by day count).
+              <p
+                className="muted"
+                style={{ fontSize: "0.75rem", marginBottom: "0.5rem" }}
+              >
+                Sum of <strong>{calMetricMeta.unit}</strong> per clock hour
+                (0–23) across the window (not normalized by weekday count).
               </p>
               {hourProfileData.every((d) => d.v === 0) ? (
-                <p className="muted empty-hint">No data for this metric in the window.</p>
+                <p className="muted empty-hint">
+                  No data for this metric in the window.
+                </p>
               ) : (
                 <ResponsiveContainer width="100%" height={260}>
-                  <BarChart data={hourProfileData} margin={{ top: 8, right: 12, left: 4, bottom: 4 }}>
+                  <BarChart
+                    data={hourProfileData}
+                    margin={{ top: 8, right: 12, left: 4, bottom: 4 }}
+                  >
                     <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                    <XAxis dataKey="hour" tick={{ fill: "var(--chart-axis)", fontSize: 10 }} label={{ value: "Hour (UTC)", position: "insideBottom", offset: -2, fill: "var(--chart-axis)", fontSize: 10 }} />
-                    <YAxis tick={{ fill: "var(--chart-axis)", fontSize: 11 }} width={52} />
+                    <XAxis
+                      dataKey="hour"
+                      tick={{ fill: "var(--chart-axis)", fontSize: 10 }}
+                      label={{
+                        value: "Hour (UTC)",
+                        position: "insideBottom",
+                        offset: -2,
+                        fill: "var(--chart-axis)",
+                        fontSize: 10,
+                      }}
+                    />
+                    <YAxis
+                      tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                      width={52}
+                    />
                     <Tooltip
                       contentStyle={{
                         borderRadius: 12,
@@ -1433,7 +1778,13 @@ export default function Activity() {
                         background: "var(--chart-tooltip-bg)",
                       }}
                     />
-                    <Bar dataKey="v" name={calMetricMeta.label} fill={calMetricMeta.accent} isAnimationActive={false} radius={[3, 3, 0, 0]} />
+                    <Bar
+                      dataKey="v"
+                      name={calMetricMeta.label}
+                      fill={calMetricMeta.accent}
+                      isAnimationActive={false}
+                      radius={[3, 3, 0, 0]}
+                    />
                   </BarChart>
                 </ResponsiveContainer>
               )}

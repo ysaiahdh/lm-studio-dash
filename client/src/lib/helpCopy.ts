@@ -3,16 +3,19 @@ import type { PanelHelpContent } from "../components/PanelHelp";
 export const help: Record<string, PanelHelpContent> = {
   overviewRuntime: {
     purpose:
-      "Shows whether LM Studio’s REST API responded at the last sampler tick, plus bind address and proxy mode.",
-    dataSource: "Latest row in SQLite `metric_samples` (`lm_api_ok`) and fields from `GET /api/overview/dashboard`.",
+      "LM Studio REST reachability at the last sampler tick, plus bind address and proxy mode.",
+    dataSource:
+      "Latest `metric_samples.lm_api_ok` row plus `GET /api/overview/dashboard`.",
     underTheHood: [
-      "On the LM poll cadence (defaults to at least 30s when `LM_POLL_INTERVAL_MS` is unset, independent of the hardware sample tick), the sampler calls `lms ps` and LM Studio at `{LM_BASE_URL}/api/v0/models`.",
-      "Reachability is a snapshot, not a continuous monitor.",
+      "Sampler polls LM on its own cadence (≥30s when `LM_POLL_INTERVAL_MS` is unset) with `lms ps` and `{LM_BASE_URL}/api/v0/models`.",
+      "Reachability is a point-in-time check, not continuous monitoring.",
     ],
-    caveats: "If the sampler is slow or stopped, this pill can lag real LM Studio state.",
+    caveats:
+      "If the sampler is slow or stopped, this pill can lag real LM Studio state.",
   },
   overviewThroughput: {
-    purpose: "Prompt and completion token volume and average throughput for recent windows.",
+    purpose:
+      "Prompt and completion token volume and average throughput for recent windows.",
     dataSource: "SQLite `completion_observations` via dashboard API.",
     underTheHood: [
       "Recorded when traffic uses the dashboard HTTP proxy or built-in chat test.",
@@ -20,8 +23,10 @@ export const help: Record<string, PanelHelpContent> = {
     ],
   },
   overviewPulse: {
-    purpose: "Single-glance counters for traffic, speed, errors, and live proxy buffer depth.",
-    dataSource: "`GET /api/overview/dashboard` plus `GET /api/live/activity` for stream rows.",
+    purpose:
+      "Single-glance counters for traffic, speed, errors, and live proxy buffer depth.",
+    dataSource:
+      "`GET /api/overview/dashboard` plus `GET /api/live/activity` for stream rows.",
     underTheHood: [
       "TPS averages are arithmetic mean over observations in the window (not weighted by tokens).",
       "Live rows = current proxy SSE ring buffer depth (server-capped).",
@@ -29,68 +34,85 @@ export const help: Record<string, PanelHelpContent> = {
     ],
   },
   overviewPower: {
-    purpose: "Latest system, CPU, and GPU power estimates when the OS or sidecar exposes them.",
+    purpose:
+      "Latest **platform** (IOReport / macmon / optional powermetrics), CPU package, and GPU watt estimates, plus **battery pack** charge/discharge from `ioreg` when available.",
     dataSource:
-      "`metric_samples` from the sampler (Apple Silicon: [`macmon`](https://github.com/vladkens/macmon) IOReport energy model, optional root `powermetrics`, laptop battery discharge rate).",
+      "`metric_samples` from the sampler: `power_platform_watts`, `power_cpu_watts`, `power_gpu_watts`, `batt_power_in_w`, `batt_power_out_w`.",
     underTheHood: [
-      "GPU / CPU / package watts on Apple Silicon come primarily from macmon (`cpu_power`, `gpu_power`, `sys_power` / `all_power`) — the same sudo-less path tools like Stats (mac-stats.com) use.",
-      "On macOS laptops, “system” from battery uses discharge only (negative rate); charging is omitted so it is not misread as drain.",
+      "GPU / CPU / platform watts on Apple Silicon come primarily from macmon (`cpu_power`, `gpu_power`, `sys_power` / `all_power`) — sudo-less IOReport, same class as Stats-style tools.",
+      "`power_platform_watts` is **not** the same physical quantity as pack discharge: the platform line can exceed, match, or sit below `batt_power_out_w` depending on display, storage, radios, and how Apple exposes `sys_power` vs pack current.",
+      "Pack in/out uses AppleSmartBattery voltage × instantaneous current from `ioreg` (`batt_power_*_w`).",
       "Root `powermetrics` can still supplement fields when macmon is off or returns null.",
     ],
     caveats: "Never inferred from utilization alone; null means unavailable.",
   },
   overviewLive: {
-    purpose: "Live completion activity seen through the dashboard proxy, privacy-filtered.",
-    dataSource: "In-memory ring buffer fed by `noteSseDataLine` in the proxy stream parser.",
+    purpose:
+      "Live completion activity seen through the dashboard proxy, privacy-filtered.",
+    dataSource:
+      "In-memory ring buffer fed by `noteSseDataLine` in the proxy stream parser.",
     underTheHood: [
       "HTTP proxy parses SSE `data:` lines on chat/completions paths.",
       "`GET /api/live/activity` returns the latest snapshot.",
     ],
-    caveats: "Respects live preview mode from Settings (metadata / redacted / full).",
+    caveats:
+      "Respects live preview mode from Settings (metadata / redacted / full).",
   },
   overviewTopModels: {
-    purpose: "Which models drove the most completion-token volume through the proxy in the last 24 hours.",
-    dataSource: "SQLite `completion_observations` grouped by `model`, top 5 by completion tokens.",
+    purpose:
+      "Which models drove the most completion-token volume through the proxy in the last 24 hours.",
+    dataSource:
+      "SQLite `completion_observations` grouped by `model`, top 5 by completion tokens.",
     underTheHood: [
       "Avg out / run = completion tokens ÷ run count for that model.",
       "Share % uses total 24h completion tokens from the dashboard aggregate (all models), not only the top five rows.",
     ],
   },
   overviewPsRaw: {
-    purpose: "Raw JSON from LM Studio for loaded models (advanced troubleshooting).",
-    dataSource: "`lms ps --json` via dashboard `GET /api/lms/ps` when you open this section.",
-    underTheHood: ["`lms ps --json`"],
+    purpose:
+      "Raw JSON from LM Studio for loaded models (advanced troubleshooting).",
+    dataSource:
+      "`lms ps --json` via `GET /api/lms/ps` when you open this section.",
+    underTheHood: [],
     caveats: "Shape depends on LM Studio version; collapse when not needed.",
   },
   activityFilters: {
-    purpose: "Narrow analytics to a time range, models, proxy path, or endpoint prefix.",
-    dataSource: "Query params on `GET /api/analytics/*`.",
+    purpose:
+      "Time range, models, proxy path, and HTTP prefix. Summary and every tab use the same filtered history.",
+    dataSource: "`GET /api/analytics/*` with your scope params.",
     underTheHood: [
-      "SQL aggregations over `completion_observations` and `events`.",
+      "Token and TPS aggregates read `completion_observations` with your model / `via_proxy` / `pathPrefix` clauses.",
+      "`http_errors` in the summary response counts `events` rows in the wall-clock window only — those counts intentionally ignore model/path filters so infra failures stay visible.",
     ],
   },
   hardwareCharts: {
-    purpose: "Host telemetry over time, optionally filtered to intervals where a model was loaded.",
-    dataSource: "`metric_samples` (+ `active_models_json` from parsed `lms ps --json`).",
+    purpose:
+      "Host telemetry over time, optionally filtered to intervals where a model was loaded.",
+    dataSource:
+      "`metric_samples` (+ `active_models_json` from parsed `lms ps --json`).",
     underTheHood: [
-      "Sampler runs `lms ps --json` each tick; Apple Silicon adds optional `macmon` (sudo-less, same IOReport/SMC class as menu apps like Stats from mac-stats.com) and optional root `powermetrics`.",
-      "`GET /api/metrics/hardware` with optional `modelKey` filter.",
+      "Each tick: `lms ps --json`; on Apple Silicon, optional `macmon` and root `powermetrics`.",
+      "`GET /api/metrics/hardware` with optional `modelKey`.",
     ],
   },
   hardwareCpu: {
-    purpose: "CPU utilization aggregated into time buckets for the selected window.",
-    dataSource: "`GET /api/metrics/hardware` → AVG(cpu_*) over `metric_samples`.",
+    purpose:
+      "CPU utilization aggregated into time buckets for the selected window.",
+    dataSource:
+      "`GET /api/metrics/hardware` → AVG(cpu_*) over `metric_samples`.",
     underTheHood: ["Node: systeminformation host load metrics."],
   },
   hardwareGpu: {
-    purpose: "GPU utilization from IOReport-style telemetry (not necessarily the same as a driver “GPU %” slider).",
+    purpose:
+      "GPU utilization from IOReport-style telemetry (not necessarily the same as a driver “GPU %” slider).",
     dataSource: "`metric_samples.gpu_util` (0–100).",
     underTheHood: [
       "Apple Silicon: [`macmon`](https://github.com/vladkens/macmon) `gpu_usage` tuple — second field is **load vs max frequency** (0–1), converted to percent; averaged across several `macmon pipe` lines per poll.",
       "The sampler **does not** use `systeminformation` `graphics.controllers[].utilizationGpu` on Apple Silicon, because it often disagrees with macmon/IOReport.",
       "Optional root `powermetrics` can still supply `gpu_util` from `idle_ratio` when macmon is off.",
     ],
-    caveats: "Install `macmon` (`brew install macmon`) for stable Apple Silicon GPU load; Intel / discrete GPUs may still use driver metrics when macmon is unavailable.",
+    caveats:
+      "Install `macmon` (`brew install macmon`) for stable Apple Silicon GPU load; Intel / discrete GPUs may still use driver metrics when macmon is unavailable.",
   },
   hardwareMem: {
     purpose: "Physical memory used by the host during each bucket.",
@@ -98,7 +120,8 @@ export const help: Record<string, PanelHelpContent> = {
     underTheHood: ["Node: systeminformation memory stats."],
   },
   hardwareNet: {
-    purpose: "Estimated network throughput on physical-style interfaces (loopback/tunnels/bridges excluded).",
+    purpose:
+      "Estimated network throughput on physical-style interfaces (loopback/tunnels/bridges excluded).",
     dataSource: "AVG(`net_rx_bps`, `net_tx_bps`) from `metric_samples`.",
     underTheHood: [
       "Node: systeminformation network interfaces; sampler sums only non-virtual iface names (e.g. skips utun, awdl, docker bridges).",
@@ -114,67 +137,83 @@ export const help: Record<string, PanelHelpContent> = {
     ],
   },
   hardwarePower: {
-    purpose: "System, CPU package, and GPU power when the OS/driver or sidecar exposes watt estimates; fan RPM on a second axis when available.",
-    dataSource: "AVG(`power_*_watts`), AVG(`gpu_fan_speed`) from `metric_samples`.",
+    purpose:
+      "Platform (IOReport), CPU package, and GPU power when exposed; SMC fan RPM on a second axis when available; battery pack in/out from `ioreg`.",
+    dataSource:
+      "AVG(`power_platform_watts`, `power_cpu_watts`, `power_gpu_watts`), AVG(`batt_power_in_w`, `batt_power_out_w`), AVG(`gpu_fan_speed`) from `metric_samples`.",
     underTheHood: [
       "Apple Silicon: primary source is [`macmon`](https://github.com/vladkens/macmon) (`cpu_power`, `gpu_power`, `sys_power` / `all_power`) — sudo-less IOReport, same class as Stats (mac-stats.com). Optional root `powermetrics` fills gaps when macmon is disabled.",
       "**Fan line:** `gpu_fan_speed` is the **maximum RPM** parsed from root `powermetrics -s smc` (`Fan: … rpm` lines) when `LM_DASH_POWERMETRICS_FAN` is not `off` — system SMC fans, not a GPU-only die sensor. macmon JSON does not include fans; `si.graphics` fan is not used on Apple Silicon to avoid PWM % masquerading as RPM.",
-      "When macmon reports `sys_power` as 0 (SMC PSTR missing) but `all_power` is non-zero, the sampler stores `all_power` as `power_system_watts`.",
-      "On macOS laptops, system watts can still fall back to battery discharge rate when package power is missing.",
+      "When macmon reports `sys_power` as 0 (SMC PSTR missing) but `all_power` is non-zero, the sampler stores `all_power` as `power_platform_watts`.",
+      "Battery pack flow is **only** from `ioreg` (voltage × current). It is not merged into `power_platform_watts` so the two lines stay comparable without silent double-counting.",
     ],
     caveats: "Often partially null; never derived from CPU/GPU percent alone.",
   },
   hardwareDieTemp: {
-    purpose: "Average CPU and GPU die temperature when Apple Silicon exposes them.",
+    purpose:
+      "Average CPU and GPU die temperature when Apple Silicon exposes them.",
     dataSource: "AVG(`hw_cpu_temp_c`, `hw_gpu_temp_c`) from `metric_samples`.",
     underTheHood: [
       "Populated from [`macmon`](https://github.com/vladkens/macmon) JSON (`temp.cpu_temp_avg`, `temp.gpu_temp_avg`) — same sudo-less SMC/HID path Stats-style apps use.",
     ],
-    caveats: "Sensor availability varies by chip and macOS version; null buckets are normal on Intel or without macmon.",
+    caveats:
+      "Sensor availability varies by chip and macOS version; null buckets are normal on Intel or without macmon.",
   },
   activitySummary: {
     purpose:
-      "Headline completion counts, tokens, TPS, error signals, and thread-level aggregates for the filter window.",
+      "Headline counts for **completion_observations** rows in the filter window: tokens, TPS, thread/session aggregates, plus HTTP error events from a separate log.",
     dataSource: "`GET /api/analytics/summary`.",
     underTheHood: [
-      "SQLite `completion_observations` + `events` counts.",
+      "Each row is one successful completion the proxy or chat path recorded (HTTP 2xx with parsable usage), not every LM Studio interaction.",
+      "`avg_tps` is SQLite `AVG(tps)` — null TPS values are skipped, so the mean is over runs that carried a speed sample unless every row is null.",
+      "`http_errors` counts `events` rows with `type = 'http_error'` in the same **wall-clock** window only; it does **not** apply the Activity model / path / `via_proxy` filters used on completion rows.",
       "`unique_conversations`, `n_with_thread_id`, and `avg_completion_tokens_per_thread` derive from `conversation_id`.",
-      "`unique_lm_studio_sessions`, `n_with_lm_studio_session_id`, and `avg_completion_tokens_per_lm_session` derive from `lm_studio_session_id` (LM `response_id` or `id`).",
+      "`unique_lm_studio_sessions`, `n_with_lm_studio_session_id`, and `avg_completion_tokens_per_lm_session` derive from `lm_studio_session_id` (LM `response_id` or root `id`).",
     ],
   },
   activityThroughput: {
-    purpose: "Bucketed prompt/completion tokens and TPS for charting; optional single-model decode line.",
-    dataSource: "`GET /api/analytics/timeseries` with `maxPoints`; optional `throughputModel` (exact model string).",
+    purpose:
+      "Bucketed prompt/output tokens and TPS; optional single-model line. `observation_n` = rows aggregated into each bucket.",
+    dataSource:
+      "`GET /api/analytics/timeseries` with `maxPoints`; optional `throughputModel` (exact model string).",
     underTheHood: [
       "Bucket size scales with span and `maxPoints`.",
       "When `throughputModel` is set, SQL adds `AND model = ?` and ignores the multi-value `models` CSV filter for that request so the series is unambiguous.",
     ],
   },
   activityDaily: {
-    purpose: "Per-calendar-day prompt and completion token totals that respect Activity filters.",
-    dataSource: "`GET /api/analytics/daily` (same `from` / `to` / `models` / `viaProxy` / `pathPrefix` as summary).",
+    purpose:
+      "Per-calendar-day prompt and completion token totals that respect Activity filters.",
+    dataSource:
+      "`GET /api/analytics/daily` (same `from` / `to` / `models` / `viaProxy` / `pathPrefix` as summary).",
     underTheHood: [
       "SQLite `strftime('%Y-%m-%d', datetime(ts/1000, 'unixepoch'))` groups rows into UTC days.",
     ],
-    caveats: "Same UTC caveat as calendar heatmaps; not mixed with sampler `rollups_daily` (unfiltered UTC rollups).",
+    caveats:
+      "Same UTC caveat as calendar heatmaps; not mixed with sampler `rollups_daily` (unfiltered UTC rollups).",
   },
   activityPatterns: {
-    purpose: "One heatmap for hour × weekday plus an hour-of-day profile for the selected calendar metric.",
-    dataSource: "`GET /api/analytics/calendar` rows aggregated client-side for the profile chart.",
+    purpose:
+      "One heatmap for hour × weekday plus an hour-of-day profile for the selected calendar metric.",
+    dataSource:
+      "`GET /api/analytics/calendar` rows aggregated client-side for the profile chart.",
     underTheHood: [
       "Profile bars sum the chosen metric for each clock hour across all returned calendar rows (all weekdays in the filter window).",
     ],
-    caveats: "Profile is not normalized by number of distinct weekdays; use it as a coarse clock-hour shape.",
+    caveats:
+      "Profile is not normalized by number of distinct weekdays; use it as a coarse clock-hour shape.",
   },
   activityModelsTable: {
-    purpose: "Per-model workload in the window (requests, tokens, average TPS).",
+    purpose:
+      "Per-model workload in the window (observation rows, tokens, average TPS).",
     dataSource: "`GET /api/analytics/models`.",
-    underTheHood: ["Grouped SQL on `completion_observations`."],
+    underTheHood: ["Grouped SQL on `completion_observations`; `n` counts rows."],
   },
   activityCalendar: {
     purpose:
       "Heatmap grid (Sun–Sat × hour) for a selectable metric: completion tokens, runs, LM session ids, threads, or model diversity.",
-    dataSource: "`GET /api/analytics/calendar` (same `from` / `to` / `models` / `viaProxy` / `pathPrefix` filters as summary).",
+    dataSource:
+      "`GET /api/analytics/calendar` (same `from` / `to` / `models` / `viaProxy` / `pathPrefix` filters as summary).",
     underTheHood: [
       "SQLite `strftime('%H')` and `strftime('%w')` on `completion_observations.ts` (UTC wall via `unixepoch`).",
       "`n` = row count; `uniq_conversations` = COUNT(DISTINCT) of non-empty `conversation_id`; `uniq_models` = COUNT(DISTINCT) of non-empty `model`.",
@@ -182,30 +221,38 @@ export const help: Record<string, PanelHelpContent> = {
     ],
   },
   activityCalLmSessions: {
-    purpose: "How many distinct LM-assigned completion/session identifiers appear in each hour × weekday cell.",
-    dataSource: "`GET /api/analytics/calendar` field `uniq_lm_studio_sessions`.",
+    purpose:
+      "How many distinct LM-assigned completion/session identifiers appear in each hour × weekday cell.",
+    dataSource:
+      "`GET /api/analytics/calendar` field `uniq_lm_studio_sessions`.",
     underTheHood: [
       "Parsed from streamed or JSON responses: prefers `response_id` (e.g. stateful `resp_…`), else OpenAI-compat root `id` (e.g. `chatcmpl-…`).",
       "Stored on each completion row as `lm_studio_session_id` when the dashboard proxy or chat-stream path records telemetry.",
     ],
   },
   activityCalRuns: {
-    purpose: "How many completion observations landed in each hour × weekday bucket.",
+    purpose:
+      "How many completion observation rows landed in each hour × weekday bucket.",
     dataSource: "`GET /api/analytics/calendar` field `n`.",
-    underTheHood: ["Same bucketing and filters as the completion-token heatmap."],
+    underTheHood: [],
   },
   activityCalThreads: {
-    purpose: "Distinct conversation threads (non-empty `conversation_id`) active in each slot — not a separate LM Studio “session” UUID.",
+    purpose:
+      "Distinct conversation threads (non-empty `conversation_id`) active in each slot — not a separate LM Studio “session” UUID.",
     dataSource: "`GET /api/analytics/calendar` field `uniq_conversations`.",
-    underTheHood: ["Populated when clients send `conversation_id` (dashboard Chat, proxy metadata)."],
+    underTheHood: [
+      "Populated when clients send `conversation_id` (dashboard Chat, proxy metadata).",
+    ],
   },
   activityCalModels: {
-    purpose: "How many different model identifiers appear in each slot (diversity / switching).",
+    purpose:
+      "How many different model identifiers appear in each slot (diversity / switching).",
     dataSource: "`GET /api/analytics/calendar` field `uniq_models`.",
     underTheHood: ["Distinct non-empty `model` values per bucket."],
   },
   activityLeaderboards: {
-    purpose: "Top models by total tokens, prompt tokens, completion tokens, or average TPS (min sample threshold).",
+    purpose:
+      "Top models by total tokens, prompt tokens, completion tokens, or average TPS (min sample threshold).",
     dataSource: "`GET /api/analytics/leaderboards`.",
     underTheHood: [
       "Four ranked queries over `completion_observations` with the same filter clauses as other Activity analytics.",
@@ -215,30 +262,41 @@ export const help: Record<string, PanelHelpContent> = {
   infoAbout: {
     purpose: "What this dashboard is for and how it relates to LM Studio.",
     dataSource: "Static copy; build metadata from `GET /api/meta`.",
-    underTheHood: ["Read-only documentation page in the client bundle."],
+    underTheHood: [],
   },
   infoSecurity: {
     purpose: "High-level security posture for self-hosted use.",
     dataSource: "Static guidance aligned with server env flags.",
-    underTheHood: ["`API_KEY`, `REQUIRE_API_KEY_FOR_READS`, `HOST`, proxy settings."],
+    underTheHood: [
+      "`API_KEY`, `REQUIRE_API_KEY_FOR_READS`, `HOST`, proxy settings.",
+    ],
   },
   infoRetention: {
     purpose: "Where telemetry is stored and how long it is kept.",
-    dataSource: "SQLite path from `DB_PATH`; retention from `METRICS_RETENTION_DAYS`.",
-    underTheHood: ["Sampler + proxy writers call `insertMetricSample` / `insertCompletion`."],
+    dataSource:
+      "SQLite path from `DB_PATH`; retention from `METRICS_RETENTION_DAYS`.",
+    underTheHood: [
+      "Sampler + proxy writers call `insertMetricSample` / `insertCompletion`.",
+    ],
   },
   infoMeta: {
     purpose: "Process and package versions for support and debugging.",
-    dataSource: "`GET /api/meta` reads `server/package.json` and `process.version`.",
+    dataSource:
+      "`GET /api/meta` reads `server/package.json` and `process.version`.",
     underTheHood: ["Fastify route in `server/src/routes/api.ts`."],
   },
   infoSnapshot: {
-    purpose: "Live bind address, LM base URL, proxy toggle, and retention window from the running server (no secrets).",
-    dataSource: "`GET /api/config` (same payload as Settings; API key presence is boolean only).",
-    underTheHood: ["Requires read auth when `REQUIRE_API_KEY_FOR_READS` or browser key is used."],
+    purpose:
+      "Live bind address, LM base URL, proxy toggle, and retention window from the running server (no secrets).",
+    dataSource:
+      "`GET /api/config` (same payload as Settings; API key presence is boolean only).",
+    underTheHood: [
+      "Requires read auth when `REQUIRE_API_KEY_FOR_READS` or browser key is used.",
+    ],
   },
   infoLocalUrl: {
-    purpose: "A stable URL on this machine plus LAN IPv4 URLs discovered from the host network interfaces.",
+    purpose:
+      "A stable URL on this machine plus LAN IPv4 URLs discovered from the host network interfaces.",
     dataSource:
       "`GET /api/config`: `dashboardLocalUrl` (bind-aware, often 127.0.0.1), `dashboardLanIpv4`, `dashboardLanUrls`.",
     underTheHood: [
@@ -248,17 +306,20 @@ export const help: Record<string, PanelHelpContent> = {
   },
   modelsInventory: {
     purpose: "Disk inventory and VRAM/runtime state from LM Studio CLI.",
-    dataSource: "`GET /api/lms/ls` and `GET /api/lms/ps`.",
-    underTheHood: ["`lms ls --json`", "`lms ps --json`"],
+    dataSource: "`GET /api/lms/ls` and `GET /api/lms/ps` (`lms ls` / `lms ps` JSON).",
+    underTheHood: [],
   },
   modelsLoad: {
-    purpose: "Load a model into LM Studio with optional GPU, context, parallel, TTL, identifier.",
+    purpose:
+      "Load a model into LM Studio with optional GPU, context, parallel, TTL, identifier.",
     dataSource: "Mutations require `X-API-Key` when configured.",
     underTheHood: ["`lms load …` (flags built server-side from JSON body)."],
   },
   modelsRemove: {
-    purpose: "Remove a downloaded model directory or file from the LM Studio models folder.",
-    dataSource: "`POST /api/models/remove-download` with strict path allowlisting.",
+    purpose:
+      "Remove a downloaded model directory or file from the LM Studio models folder.",
+    dataSource:
+      "`POST /api/models/remove-download` with strict path allowlisting.",
     underTheHood: [
       "Server resolves `LMSTUDIO_MODELS_ROOT` (or default `~/.lmstudio/models`).",
       "`fs.realpathSync` must prove the target is under that root.",
@@ -273,7 +334,9 @@ export const help: Record<string, PanelHelpContent> = {
   logsStream: {
     purpose: "Stream LM Studio logs for debugging.",
     dataSource: "SSE `GET /api/lms/logs/stream`.",
-    underTheHood: ["`lms log stream` with optional `--source`, `--filter`, `--json`."],
+    underTheHood: [
+      "`lms log stream` with optional `--source`, `--filter`, `--json`.",
+    ],
     caveats: "May include prompts; protect with API key and LAN settings.",
   },
   settingsNetwork: {
@@ -283,8 +346,11 @@ export const help: Record<string, PanelHelpContent> = {
   },
   settingsApiKey: {
     purpose: "Browser-stored key sent as X-API-Key on each API request.",
-    dataSource: "localStorage in this origin; server validates against `API_KEY`.",
-    underTheHood: ["Never logged by the dashboard client bundle intentionally."],
+    dataSource:
+      "localStorage in this origin; server validates against `API_KEY`.",
+    underTheHood: [
+      "Never logged by the dashboard client bundle intentionally.",
+    ],
   },
   settingsInterface: {
     purpose:
@@ -300,19 +366,25 @@ export const help: Record<string, PanelHelpContent> = {
     caveats: "Clear site data removes these preferences.",
   },
   settingsLivePreview: {
-    purpose: "How much live completion detail is retained for the Overview strip.",
-    dataSource: "`POST /api/settings/live-preview` → `server-prefs.json`; enforced in HTTP proxy.",
-    underTheHood: ["Modes: metadata, redacted snippets, opt-in full stream buffer."],
+    purpose:
+      "How much live completion detail is retained for the Overview strip.",
+    dataSource:
+      "`POST /api/settings/live-preview` → `server-prefs.json`; enforced in HTTP proxy.",
+    underTheHood: [
+      "Modes: metadata, redacted snippets, opt-in full stream buffer.",
+    ],
   },
   settingsModelDefaults: {
-    purpose: "Default `lms load` flags and recent model keys stored server-side.",
+    purpose:
+      "Default `lms load` flags and recent model keys stored server-side.",
     dataSource: "`POST /api/settings/model-defaults` → `server-prefs.json`.",
     underTheHood: ["Merged into load forms on the Models page."],
   },
   settingsLmConnectivity: {
     purpose:
       "Toggle the LM Studio HTTP proxy and set the LM Studio API Bearer token from the UI (stored in server preferences, layered on environment defaults).",
-    dataSource: "`POST /api/settings/proxy` and `POST /api/settings/lm-api-token`; preferences live in `server-prefs.json`. The API never returns the raw token.",
+    dataSource:
+      "`POST /api/settings/proxy` and `POST /api/settings/lm-api-token`; preferences live in `server-prefs.json`. The API never returns the raw token.",
     underTheHood: [
       "Effective values merge `runtime` prefs with `PROXY_*` and `LM_API_TOKEN` environment variables.",
       "Saving proxy settings restarts the proxy listener in the Node process.",
@@ -322,32 +394,39 @@ export const help: Record<string, PanelHelpContent> = {
   settingsTelemetry: {
     purpose:
       "Adjust sampler cadence, LM Studio polling, metrics retention, and optional macOS hardware collectors without editing `.env` on every machine.",
-    dataSource: "`GET /api/config` exposes effective values plus `telemetryEnvDefaults` and `telemetryPrefKeys`; `POST /api/settings/telemetry` updates `server-prefs.json`.",
+    dataSource:
+      "`GET /api/config` exposes effective values plus `telemetryEnvDefaults` and `telemetryPrefKeys`; `POST /api/settings/telemetry` updates `server-prefs.json`.",
     underTheHood: [
       "Each knob maps to an environment variable (for example `SAMPLE_INTERVAL_MS`, `LM_DASH_MACMON_INTERVAL_MS`); prefs override env for that process.",
       "Sample interval changes reschedule the sampler timer without restarting Node.",
       "Binary paths (`LM_DASH_MACMON_PATH`, `LM_DASH_POWERMETRICS_PATH`) remain env-only for security.",
     ],
-    caveats: "`lmPollIntervalMs` must stay greater than or equal to the effective sample interval.",
+    caveats:
+      "`lmPollIntervalMs` must stay greater than or equal to the effective sample interval.",
   },
   telemetryFieldSampleInterval: {
-    purpose: "How often the dashboard writes a new combined hardware + LM snapshot row to SQLite.",
-    dataSource: "`SAMPLE_INTERVAL_MS` in `.env`; optional `sampleIntervalMs` in `server-prefs.json` (this UI).",
+    purpose:
+      "How often the dashboard writes a new combined hardware + LM snapshot row to SQLite.",
+    dataSource:
+      "`SAMPLE_INTERVAL_MS` in `.env`; optional `sampleIntervalMs` in `server-prefs.json` (this UI).",
     underTheHood: [
       "Changing this value reschedules the sampler loop without restarting the Node process.",
       "Shorter intervals mean smoother charts but more CPU, subprocess spawns, and disk activity.",
     ],
   },
   telemetryFieldLmPoll: {
-    purpose: "Minimum time between LM Studio reachability checks and fresh `lms ps --json` runs inside the sampler.",
-    dataSource: "`LM_POLL_INTERVAL_MS` in `.env` (optional); merged with prefs. If unset in env, the server still enforces at least max(sample interval, 30s) for LM traffic.",
+    purpose:
+      "Minimum time between LM Studio reachability checks and fresh `lms ps --json` runs inside the sampler.",
+    dataSource:
+      "`LM_POLL_INTERVAL_MS` in `.env` (optional); merged with prefs. If unset in env, the server still enforces at least max(sample interval, 30s) for LM traffic.",
     underTheHood: [
       "Must be greater than or equal to the effective sample interval.",
       "Between polls, the last LM payloads are reused so hardware can still sample every tick without hammering LM Studio.",
     ],
   },
   telemetryFieldLmsPsCache: {
-    purpose: "How long to reuse the parsed result of `lms ps --json` before spawning the CLI again.",
+    purpose:
+      "How long to reuse the parsed result of `lms ps --json` before spawning the CLI again.",
     dataSource: "`LMS_PS_CACHE_MS` in `.env`; optional prefs override.",
     underTheHood: [
       "A short TTL reduces subprocess churn when the sampler runs often.",
@@ -355,7 +434,8 @@ export const help: Record<string, PanelHelpContent> = {
     ],
   },
   telemetryFieldMetricsJsonMax: {
-    purpose: "Maximum characters stored for embedded hardware / model JSON blobs on each metric row.",
+    purpose:
+      "Maximum characters stored for embedded hardware / model JSON blobs on each metric row.",
     dataSource: "`METRICS_JSON_MAX_CHARS` in `.env`; optional prefs override.",
     underTheHood: [
       "Very large payloads are truncated with a marker so SQLite rows stay bounded.",
@@ -363,83 +443,102 @@ export const help: Record<string, PanelHelpContent> = {
     ],
   },
   telemetryFieldRetention: {
-    purpose: "How long raw metric samples are intended to be retained before pruning.",
+    purpose:
+      "How long raw metric samples are intended to be retained before pruning.",
     dataSource: "`METRICS_RETENTION_DAYS` in `.env`; optional prefs override.",
     underTheHood: [
       "The server prunes old rows on a best-effort schedule; very high values grow the database.",
     ],
   },
   telemetryFieldPowermetrics: {
-    purpose: "Whether to spawn macOS `/usr/bin/powermetrics` (root) to supplement package power and related fields.",
-    dataSource: "`LM_DASH_POWERMETRICS` (`off` | `on` | `auto`); optional prefs override. Path stays env-only (`LM_DASH_POWERMETRICS_PATH`).",
+    purpose:
+      "Whether to spawn macOS `/usr/bin/powermetrics` (root) to supplement package power and related fields.",
+    dataSource:
+      "`LM_DASH_POWERMETRICS` (`off` | `on` | `auto`); optional prefs override. Path stays env-only (`LM_DASH_POWERMETRICS_PATH`).",
     underTheHood: [
       "`auto` attempts powermetrics on Apple Silicon when the binary is available; it still requires a privileged process.",
     ],
-    caveats: "Without sudo or passwordless sudo for powermetrics, `on` may produce no data.",
+    caveats:
+      "Without sudo or passwordless sudo for powermetrics, `on` may produce no data.",
   },
   telemetryFieldPowermetricsInterval: {
-    purpose: "Minimum spacing between powermetrics subprocess runs when that collector is active.",
-    dataSource: "`LM_DASH_POWERMETRICS_INTERVAL_MS` in `.env`; optional prefs override.",
+    purpose:
+      "Minimum spacing between powermetrics subprocess runs when that collector is active.",
+    dataSource:
+      "`LM_DASH_POWERMETRICS_INTERVAL_MS` in `.env`; optional prefs override.",
     underTheHood: [
       "Powermetrics is relatively heavy; this prevents overlapping root spawns.",
       "Defaults and minimums are conservative so privileged sampling does not run in tight loops.",
     ],
   },
   telemetryFieldPowermetricsFan: {
-    purpose: "Whether to run an extra powermetrics SMC pass aimed at fan RPM when other sources omit fans.",
-    dataSource: "`LM_DASH_POWERMETRICS_FAN` (`off` | `on` | `auto`); optional prefs override.",
+    purpose:
+      "Whether to run an extra powermetrics SMC pass aimed at fan RPM when other sources omit fans.",
+    dataSource:
+      "`LM_DASH_POWERMETRICS_FAN` (`off` | `on` | `auto`); optional prefs override.",
     underTheHood: [
       "`auto` enables the extra SMC read when powermetrics is already in use.",
     ],
     caveats: "Adds another privileged powermetrics invocation when enabled.",
   },
   telemetryFieldMacmon: {
-    purpose: "Whether to use the `macmon` CLI for sudo-less Apple Silicon power, GPU load, and thermals.",
-    dataSource: "`LM_DASH_MACMON` (`off` | `on` | `auto`); optional prefs override. Install path stays env-only (`LM_DASH_MACMON_PATH`).",
+    purpose:
+      "Whether to use the `macmon` CLI for sudo-less Apple Silicon power, GPU load, and thermals.",
+    dataSource:
+      "`LM_DASH_MACMON` (`off` | `on` | `auto`); optional prefs override. Install path stays env-only (`LM_DASH_MACMON_PATH`).",
     underTheHood: [
       "`auto` tries macmon when the host looks like Apple Silicon and the binary exists.",
     ],
   },
   telemetryFieldMacmonInterval: {
-    purpose: "How often to invoke macmon-related collection during the sampler tick.",
-    dataSource: "`LM_DASH_MACMON_INTERVAL_MS` in `.env`; optional prefs override.",
+    purpose:
+      "How often to invoke macmon-related collection during the sampler tick.",
+    dataSource:
+      "`LM_DASH_MACMON_INTERVAL_MS` in `.env`; optional prefs override.",
     underTheHood: [
       "Can be shorter or longer than the global sample interval depending on how aggressively you want macmon data refreshed.",
       "Out-of-the-box defaults space macmon runs so IOReport work stays light on laptops.",
     ],
   },
   telemetryFieldMacmonSample: {
-    purpose: "Wall-clock window passed to `macmon pipe` so each line aggregates recent activity.",
-    dataSource: "`LM_DASH_MACMON_SAMPLE_MS` in `.env`; optional prefs override.",
+    purpose:
+      "Wall-clock window passed to `macmon pipe` so each line aggregates recent activity.",
+    dataSource:
+      "`LM_DASH_MACMON_SAMPLE_MS` in `.env`; optional prefs override.",
     underTheHood: [
       "Longer windows smooth noisy power readings; shorter windows react faster to spikes.",
     ],
   },
   telemetryFieldMacmonPipeSamples: {
-    purpose: "How many consecutive `macmon pipe` lines to read and average per poll for stability.",
-    dataSource: "`LM_DASH_MACMON_PIPE_SAMPLES` in `.env`; optional prefs override.",
+    purpose:
+      "How many consecutive `macmon pipe` lines to read and average per poll for stability.",
+    dataSource:
+      "`LM_DASH_MACMON_PIPE_SAMPLES` in `.env`; optional prefs override.",
     underTheHood: [
       "More lines reduce jitter from a single snapshot at the cost of slightly more CLI work per tick.",
       "The default of one line minimizes subprocess and IOReport load per poll.",
     ],
   },
   telemetryFieldMacmonUrl: {
-    purpose: "Optional HTTP base URL for a `macmon serve` JSON endpoint instead of (or in addition to) the CLI.",
+    purpose:
+      "Optional HTTP base URL for a `macmon serve` JSON endpoint instead of (or in addition to) the CLI.",
     dataSource: "`LM_DASH_MACMON_URL` in `.env`; optional prefs override.",
-    underTheHood: [
-      "Leave empty to rely on the local `macmon` binary only.",
-    ],
-    caveats: "Must be a valid URL when set; the dashboard does not start `macmon serve` for you.",
+    underTheHood: ["Leave empty to rely on the local `macmon` binary only."],
+    caveats:
+      "Must be a valid URL when set; the dashboard does not start `macmon serve` for you.",
   },
   telemetryFieldResetAll: {
-    purpose: "Drop every telemetry-related key from server preferences so all knobs fall back to environment defaults.",
-    dataSource: "`POST /api/settings/telemetry` with `{ \"resetToEnvironment\": true }`.",
+    purpose:
+      "Drop every telemetry-related key from server preferences so all knobs fall back to environment defaults.",
+    dataSource:
+      '`POST /api/settings/telemetry` with `{ "resetToEnvironment": true }`.',
     underTheHood: [
       "Does not delete your `.env` file; it only clears the `telemetry` object in `server-prefs.json`.",
     ],
   },
   settingsProxyDoc: {
-    purpose: "How LAN access, LM base URL, and the optional accounting proxy relate.",
+    purpose:
+      "How LAN access, LM base URL, and the optional accounting proxy relate.",
     dataSource: "Static guidance; live values from `GET /api/config`.",
     underTheHood: [
       "`LM_BASE_URL` is where the dashboard calls LM Studio REST.",
@@ -448,12 +547,11 @@ export const help: Record<string, PanelHelpContent> = {
   },
   bottomBar: {
     purpose:
-      "Avg tok/s (1h and 24h mean over proxy completions), optional hardware line from the latest sampler, loaded-model shortcut, proxy, sampler interval, read-lock hint, and LMS on-demand status. On narrow viewports the leading block also shows sample age, bind, LM URL, and reachability.",
+      "Left: tok/s, latest host sample (CPU/GPU/RAM link), loaded models link; on small screens also sample age, bind, LM URL, reachability. Right: proxy, sampler interval, API read-lock. **LMS** (process) lives in the top bar.",
     dataSource:
-      "`GET /api/overview/dashboard` for hardware, loads, and tok/s; `GET /api/health` + `GET /api/config` for bind, LM reachability, proxy, sampler, and API lock.",
+      "`GET /api/overview/dashboard`; `GET /api/health` and `GET /api/config` for bind, LM URL, proxy, sampler, API lock.",
     underTheHood: [
-      "Throughput uses arithmetic mean TPS over observations in each window (not weighted by tokens).",
-      "Opening **LMS** runs `GET /api/lms/server/status` once (same auth rules as other reads).",
+      "TPS is an arithmetic mean over completion rows in each window (not token-weighted).",
     ],
   },
 };

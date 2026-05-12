@@ -104,14 +104,16 @@ export function PanelHelp({ content, label = "About this panel" }: { content: Pa
       <p className="panel-help-meta">
         <strong>Data:</strong> {content.dataSource}
       </p>
-      <div className="panel-help-uth">
-        <strong>Under the hood</strong>
-        <ul>
-          {content.underTheHood.map((line) => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
-      </div>
+      {content.underTheHood.length > 0 ? (
+        <div className="panel-help-uth">
+          <strong>How it works</strong>
+          <ul>
+            {content.underTheHood.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {content.caveats && (
         <p className="panel-help-caveat">
           <strong>Note:</strong> {content.caveats}

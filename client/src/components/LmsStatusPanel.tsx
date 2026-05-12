@@ -7,12 +7,19 @@ type Props = {
   summaryLabel?: string;
   className?: string;
   panelClassName?: string;
+  /** When true, summary inherits sizing from parent (e.g. `text-xs` on `details`). */
+  inheritSummarySize?: boolean;
 };
 
 /**
  * Lazy-loads `GET /api/lms/server/status` when the details panel opens.
  */
-export function LmsStatusPanel({ summaryLabel = "LMS", className = "", panelClassName = "" }: Props) {
+export function LmsStatusPanel({
+  summaryLabel = "LMS",
+  className = "",
+  panelClassName = "",
+  inheritSummarySize = false,
+}: Props) {
   const reportError = useReportError();
   const [text, setText] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -20,7 +27,9 @@ export function LmsStatusPanel({ summaryLabel = "LMS", className = "", panelClas
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const r = await apiFetch<{ text?: string; error?: string }>("/api/lms/server/status");
+      const r = await apiFetch<{ text?: string; error?: string }>(
+        "/api/lms/server/status",
+      );
       if (r.error) {
         reportError(r.error, { title: "LMS server status" });
         setText(null);
@@ -42,7 +51,9 @@ export function LmsStatusPanel({ summaryLabel = "LMS", className = "", panelClas
         void load();
       }}
     >
-      <summary className="cursor-pointer list-none text-sm font-semibold text-primary hover:text-primary/90 group-open:text-muted-foreground [&::-webkit-details-marker]:hidden">
+      <summary
+        className={`cursor-pointer list-none font-semibold text-primary hover:text-primary/90 group-open:text-muted-foreground [&::-webkit-details-marker]:hidden${inheritSummarySize ? " text-inherit" : " text-sm"}`}
+      >
         {summaryLabel}
       </summary>
       <div className={panelClassName || "mt-2"}>

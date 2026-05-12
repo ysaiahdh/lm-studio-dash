@@ -1,16 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { apiFetch } from "../lib/api";
-import { dedupeQuantVariantPaths, resolveBareModelKeyToQuantDiskPath } from "../lib/dedupeModelPaths";
+import {
+  dedupeQuantVariantPaths,
+  resolveBareModelKeyToQuantDiskPath,
+} from "../lib/dedupeModelPaths";
 import { clampContextTokens } from "../lib/contextClamp";
-import { dedupeLoadedModelKeys, resolveModelKeyFromLsCatalog } from "../lib/resolveLmsModelKey";
-import { guessHfRepoIdFromPath, guessHfRepoIdFromModelKey } from "../lib/guessHfRepoId";
+import {
+  dedupeLoadedModelKeys,
+  resolveModelKeyFromLsCatalog,
+} from "../lib/resolveLmsModelKey";
+import {
+  guessHfRepoIdFromPath,
+  guessHfRepoIdFromModelKey,
+} from "../lib/guessHfRepoId";
 import { parseLoadEstimateText } from "../lib/parseLoadEstimate";
 import { extractLoadedModelKeys } from "../lib/psKeys";
 import { copyToClipboard } from "../lib/clipboard";
-import { getLoadedModelContextFromPs } from "../lib/psLoadedDetails";
+import {
+  getLoadedModelContextFromPs,
+  getLoadedModelRunningConfigFromPs,
+} from "../lib/psLoadedDetails";
 import { DownloadModelsPanel } from "../components/DownloadModelsPanel";
-import { PanelHelp } from "../components/PanelHelp";
+import { PageSection, TonedPanel } from "../components/page-layout";
 import { help } from "../lib/helpCopy";
 import { useReportError, useReportSuccess } from "../context/ErrorToastContext";
 import { toErrMessage } from "../lib/errors";
@@ -59,7 +71,8 @@ function collectPaths(v: unknown, out: Set<string>, depth = 0): void {
     return;
   }
   if (v && typeof v === "object") {
-    for (const x of Object.values(v as Record<string, unknown>)) collectPaths(x, out, depth + 1);
+    for (const x of Object.values(v as Record<string, unknown>))
+      collectPaths(x, out, depth + 1);
   }
 }
 
@@ -82,7 +95,8 @@ function hfCardSummary(meta: unknown): {
   if ("error" in o) return null;
   const id = typeof o.id === "string" ? o.id : "";
   if (!id) return null;
-  const pipeline = typeof o.pipeline_tag === "string" ? o.pipeline_tag : undefined;
+  const pipeline =
+    typeof o.pipeline_tag === "string" ? o.pipeline_tag : undefined;
   const likes = typeof o.likes === "number" ? o.likes : undefined;
   const downloads =
     typeof o.downloads === "number" ? o.downloads.toLocaleString() : undefined;
@@ -98,7 +112,7 @@ function parseTab(raw: string | null): Tab {
 function mergeEstimateIntoForm(
   prev: LoadForm,
   parsed: ReturnType<typeof parseLoadEstimateText>,
-  hfClamp?: { min: number; max: number } | null
+  hfClamp?: { min: number; max: number } | null,
 ): LoadForm {
   const next = { ...prev };
   if (parsed.gpu?.trim()) next.gpu = parsed.gpu.trim();
@@ -149,10 +163,14 @@ export default function Models() {
         next.set("tab", "pull");
         return next;
       },
-      { replace: true }
+      { replace: true },
     );
     if (location.hash) {
-      window.history.replaceState(null, "", `${location.pathname}${location.search}`);
+      window.history.replaceState(
+        null,
+        "",
+        `${location.pathname}${location.search}`,
+      );
     }
   }, [location.hash, setSearch, tabRaw]);
 
@@ -192,10 +210,18 @@ export default function Models() {
         return {
           ...f,
           gpu: d.gpu ?? f.gpu,
-          contextLength: d.contextLength != null ? String(d.contextLength) : f.contextLength,
-          contextMin: d.contextLengthMin != null ? String(d.contextLengthMin) : f.contextMin,
-          contextMax: d.contextLengthMax != null ? String(d.contextLengthMax) : f.contextMax,
-          parallel: d.parallel != null ? String(d.parallel) : f.parallel.trim() || "1",
+          contextLength:
+            d.contextLength != null ? String(d.contextLength) : f.contextLength,
+          contextMin:
+            d.contextLengthMin != null
+              ? String(d.contextLengthMin)
+              : f.contextMin,
+          contextMax:
+            d.contextLengthMax != null
+              ? String(d.contextLengthMax)
+              : f.contextMax,
+          parallel:
+            d.parallel != null ? String(d.parallel) : f.parallel.trim() || "1",
           ttl: d.ttl != null ? String(d.ttl) : f.ttl,
           identifier: d.identifier ?? f.identifier,
         };
@@ -211,13 +237,21 @@ export default function Models() {
 
   const loadedKeys = useMemo(
     () => dedupeLoadedModelKeys(extractLoadedModelKeys(ps), ls),
-    [ps, ls]
+    [ps, ls],
   );
 
   const loadedContextByKey = useMemo(() => {
     const m = new Map<string, number | null>();
     for (const k of loadedKeys) {
       m.set(k, getLoadedModelContextFromPs(ps, k));
+    }
+    return m;
+  }, [ps, loadedKeys]);
+
+  const loadedRunningByKey = useMemo(() => {
+    const m = new Map<string, Record<string, unknown> | null>();
+    for (const k of loadedKeys) {
+      m.set(k, getLoadedModelRunningConfigFromPs(ps, k));
     }
     return m;
   }, [ps, loadedKeys]);
@@ -232,7 +266,7 @@ export default function Models() {
         reportError("Could not copy to clipboard.", { title: "Clipboard" });
       }
     },
-    [reportError, reportSuccess]
+    [reportError, reportSuccess],
   );
 
   const copyLoadedContext = useCallback(
@@ -241,12 +275,14 @@ export default function Models() {
       if (n == null) return;
       const ok = await copyToClipboard(String(n));
       if (ok) {
-        reportSuccess(`Copied context length ${n.toLocaleString()}.`, { title: "Clipboard" });
+        reportSuccess(`Copied context length ${n.toLocaleString()}.`, {
+          title: "Clipboard",
+        });
       } else {
         reportError("Could not copy to clipboard.", { title: "Clipboard" });
       }
     },
-    [loadedContextByKey, reportError, reportSuccess]
+    [loadedContextByKey, reportError, reportSuccess],
   );
 
   const copyLoadedModelIdAndContext = useCallback(
@@ -258,13 +294,13 @@ export default function Models() {
       if (ok) {
         reportSuccess(
           `Copied model id and context (${n.toLocaleString()} tokens). Two lines for tools like Codex.`,
-          { title: "Clipboard" }
+          { title: "Clipboard" },
         );
       } else {
         reportError("Could not copy to clipboard.", { title: "Clipboard" });
       }
     },
-    [loadedContextByKey, reportError, reportSuccess]
+    [loadedContextByKey, reportError, reportSuccess],
   );
 
   const diskPaths = useMemo(() => {
@@ -273,7 +309,18 @@ export default function Models() {
     return [...s].sort().slice(0, 128);
   }, [ls]);
 
-  const diskPathsDeduped = useMemo(() => dedupeQuantVariantPaths(diskPaths), [diskPaths]);
+  const diskPathsDeduped = useMemo(
+    () => dedupeQuantVariantPaths(diskPaths),
+    [diskPaths],
+  );
+
+  const hfRepoForLoadedKey = useCallback(
+    (k: string) => {
+      const disk = resolveBareModelKeyToQuantDiskPath(k.trim(), diskPaths);
+      return guessHfRepoIdFromPath(disk ?? "") ?? guessHfRepoIdFromModelKey(k);
+    },
+    [diskPaths],
+  );
 
   const effectiveModelKeyForLms = useCallback(
     (raw: string) => {
@@ -283,7 +330,7 @@ export default function Models() {
       if (fromCatalog) return fromCatalog;
       return resolveBareModelKeyToQuantDiskPath(t, diskPaths) ?? t;
     },
-    [ls, diskPaths]
+    [ls, diskPaths],
   );
 
   const resolvedLoadRepo = useMemo(() => {
@@ -292,7 +339,10 @@ export default function Models() {
     return guessHfRepoIdFromModelKey(effectiveModelKeyForLms(mk));
   }, [loadForm.modelKey, effectiveModelKeyForLms]);
 
-  const [loadCtxBounds, setLoadCtxBounds] = useState<{ min: number; max: number } | null>(null);
+  const [loadCtxBounds, setLoadCtxBounds] = useState<{
+    min: number;
+    max: number;
+  } | null>(null);
   const [loadCtxBoundsErr, setLoadCtxBoundsErr] = useState<string | null>(null);
   const latestResolvedLoadRepoRef = useRef<string | null>(null);
   const hfCtxBoundsRef = useRef<{ min: number; max: number } | null>(null);
@@ -326,10 +376,14 @@ export default function Models() {
 
     void (async () => {
       try {
-        const res = await apiFetch<{ bounds: { min: number; max: number } | null; error?: string }>(
-          "/api/hf/models/context-bounds",
-          { method: "POST", json: { id: fetchRepo }, signal: ac.signal }
-        );
+        const res = await apiFetch<{
+          bounds: { min: number; max: number } | null;
+          error?: string;
+        }>("/api/hf/models/context-bounds", {
+          method: "POST",
+          json: { id: fetchRepo },
+          signal: ac.signal,
+        });
         if (ac.signal.aborted) return;
         if (latestResolvedLoadRepoRef.current !== fetchRepo) return;
         if (res.error) {
@@ -343,7 +397,11 @@ export default function Models() {
           hfAppliedBoundsForRepo.current = fetchRepo;
           const b = res.bounds;
           setLoadForm((f) => {
-            const next = { ...f, contextMin: String(b.min), contextMax: String(b.max) };
+            const next = {
+              ...f,
+              contextMin: String(b.min),
+              contextMax: String(b.max),
+            };
             const t = next.contextLength.trim();
             if (t) {
               const n = Math.floor(Number(t.replace(/,/g, "")));
@@ -373,14 +431,14 @@ export default function Models() {
   }, [diskPathsDeduped, libQuery]);
 
   useEffect(() => {
-    if (tab !== "library") return;
+    if (tab !== "library" && tab !== "loaded") return;
     const ac = new AbortController();
+    const rawIds =
+      tab === "library"
+        ? filteredLibrary.map((p) => guessHfRepoIdFromPath(p))
+        : loadedKeys.map((k) => hfRepoForLoadedKey(k));
     const ids = [
-      ...new Set(
-        filteredLibrary
-          .map((p) => guessHfRepoIdFromPath(p))
-          .filter((x): x is string => Boolean(x))
-      ),
+      ...new Set(rawIds.filter((x): x is string => Boolean(x))),
     ].slice(0, 24);
     if (ids.length === 0) {
       setHfById({});
@@ -389,11 +447,14 @@ export default function Models() {
       setHfErr(null);
       void (async () => {
         try {
-          const res = await apiFetch<{ results: Record<string, unknown> }>("/api/hf/models/resolve", {
-            method: "POST",
-            json: { ids },
-            signal: ac.signal,
-          });
+          const res = await apiFetch<{ results: Record<string, unknown> }>(
+            "/api/hf/models/resolve",
+            {
+              method: "POST",
+              json: { ids },
+              signal: ac.signal,
+            },
+          );
           if (!ac.signal.aborted) setHfById(res.results);
         } catch (e) {
           if (ac.signal.aborted) return;
@@ -403,7 +464,7 @@ export default function Models() {
       })();
     }
     return () => ac.abort();
-  }, [tab, filteredLibrary]);
+  }, [tab, filteredLibrary, loadedKeys, hfRepoForLoadedKey]);
 
   const pretty = useMemo(() => JSON.stringify({ ls, ps }, null, 2), [ls, ps]);
 
@@ -427,15 +488,21 @@ export default function Models() {
             contextLength: loadForm.contextLength.trim()
               ? Number(loadForm.contextLength)
               : undefined,
-            contextLengthMin: loadForm.contextMin.trim() ? Number(loadForm.contextMin) : undefined,
-            contextLengthMax: loadForm.contextMax.trim() ? Number(loadForm.contextMax) : undefined,
+            contextLengthMin: loadForm.contextMin.trim()
+              ? Number(loadForm.contextMin)
+              : undefined,
+            contextLengthMax: loadForm.contextMax.trim()
+              ? Number(loadForm.contextMax)
+              : undefined,
             parallel: loadForm.parallel.trim() ? Number(loadForm.parallel) : 1,
             ttl: loadForm.ttl.trim() ? Number(loadForm.ttl) : undefined,
             identifier: loadForm.identifier.trim() || undefined,
           },
         },
       });
-      reportSuccess("Default load options saved to server.", { title: "Models" });
+      reportSuccess("Default load options saved to server.", {
+        title: "Models",
+      });
       await refresh();
     } catch (e) {
       reportError(toErrMessage(e), { title: "Models" });
@@ -455,29 +522,32 @@ export default function Models() {
       const ctx = clampContextTokens(
         loadForm.contextLength,
         loadForm.contextMin,
-        loadForm.contextMax
+        loadForm.contextMax,
       );
       if (ctx != null) body.contextLength = ctx;
       const parallelStr = loadForm.parallel.trim() || "1";
       const parallelNum = Number(parallelStr);
-      if (Number.isFinite(parallelNum) && parallelNum > 0) body.parallel = parallelNum;
+      if (Number.isFinite(parallelNum) && parallelNum > 0)
+        body.parallel = parallelNum;
       if (loadForm.ttl.trim()) body.ttl = Number(loadForm.ttl);
-      if (loadForm.identifier.trim()) body.identifier = loadForm.identifier.trim();
+      if (loadForm.identifier.trim())
+        body.identifier = loadForm.identifier.trim();
       const res = await apiFetch<{ code: number | null; stderr?: string }>(
         "/api/lms/load",
-        { method: "POST", json: body }
+        { method: "POST", json: body },
       );
       if (res.code != null && res.code !== 0) {
-        reportError(res.stderr?.trim() || `lms load exited with code ${res.code}`, {
-          title: loadForm.estimateOnly ? "Load estimate" : "Load model",
-        });
+        reportError(
+          res.stderr?.trim() || `lms load exited with code ${res.code}`,
+          {
+            title: loadForm.estimateOnly ? "Load estimate" : "Load model",
+          },
+        );
         return;
       }
       reportSuccess(
-        loadForm.estimateOnly
-          ? `Estimate ready for ${mk}.`
-          : `Loaded ${mk}.`,
-        { title: loadForm.estimateOnly ? "Load estimate" : "Load model" }
+        loadForm.estimateOnly ? `Estimate ready for ${mk}.` : `Loaded ${mk}.`,
+        { title: loadForm.estimateOnly ? "Load estimate" : "Load model" },
       );
       if (mk && !loadForm.estimateOnly) await pushRecent(mk);
       await refresh();
@@ -489,14 +559,20 @@ export default function Models() {
   const doUnloadOne = async (modelKey: string) => {
     setMsg(null);
     try {
-      const res = await apiFetch<{ code: number | null; stderr?: string }>("/api/lms/unload", {
-        method: "POST",
-        json: { modelKey },
-      });
+      const res = await apiFetch<{ code: number | null; stderr?: string }>(
+        "/api/lms/unload",
+        {
+          method: "POST",
+          json: { modelKey },
+        },
+      );
       if (res.code != null && res.code !== 0) {
-        reportError(res.stderr?.trim() || `lms unload exited with code ${res.code}`, {
-          title: "Unload model",
-        });
+        reportError(
+          res.stderr?.trim() || `lms unload exited with code ${res.code}`,
+          {
+            title: "Unload model",
+          },
+        );
         return;
       }
       reportSuccess(`Unloaded ${modelKey}.`, { title: "Unload model" });
@@ -510,14 +586,20 @@ export default function Models() {
     if (!window.confirm("Unload all models from LM Studio?")) return;
     setMsg(null);
     try {
-      const res = await apiFetch<{ code: number | null; stderr?: string }>("/api/lms/unload", {
-        method: "POST",
-        json: { all: true },
-      });
+      const res = await apiFetch<{ code: number | null; stderr?: string }>(
+        "/api/lms/unload",
+        {
+          method: "POST",
+          json: { all: true },
+        },
+      );
       if (res.code != null && res.code !== 0) {
-        reportError(res.stderr?.trim() || `lms unload exited with code ${res.code}`, {
-          title: "Unload all",
-        });
+        reportError(
+          res.stderr?.trim() || `lms unload exited with code ${res.code}`,
+          {
+            title: "Unload all",
+          },
+        );
         return;
       }
       reportSuccess("All models unloaded.", { title: "Unload all" });
@@ -540,16 +622,22 @@ export default function Models() {
         const resolved = effectiveModelKeyForLms(mk);
         const q = new URLSearchParams({ modelKey: resolved });
         const res = await apiFetch<{ stdout?: string; stderr?: string }>(
-          `/api/lms/load-estimate?${q.toString()}`
+          `/api/lms/load-estimate?${q.toString()}`,
         );
         const combined = (res.stdout || "") + (res.stderr || "");
-        setLoadForm((f) => mergeEstimateIntoForm(f, parseLoadEstimateText(combined), hfCtxBoundsRef.current));
+        setLoadForm((f) =>
+          mergeEstimateIntoForm(
+            f,
+            parseLoadEstimateText(combined),
+            hfCtxBoundsRef.current,
+          ),
+        );
         if (opts?.announce) {
           reportSuccess(
             resolved !== mk
               ? `Form updated from estimate (using disk path ${resolved}).`
               : "Form updated from load estimate (parsed where possible).",
-            { title: "Load estimate" }
+            { title: "Load estimate" },
           );
         }
       } catch (e) {
@@ -557,7 +645,7 @@ export default function Models() {
           reportError(toErrMessage(e), { title: "Load estimate" });
       }
     },
-    [loadForm.modelKey, reportError, reportSuccess, effectiveModelKeyForLms]
+    [loadForm.modelKey, reportError, reportSuccess, effectiveModelKeyForLms],
   );
 
   useEffect(() => {
@@ -573,11 +661,17 @@ export default function Models() {
           const q = new URLSearchParams({ modelKey: mk });
           const res = await apiFetch<{ stdout?: string; stderr?: string }>(
             `/api/lms/load-estimate?${q.toString()}`,
-            { signal: ac.signal }
+            { signal: ac.signal },
           );
           if (ac.signal.aborted) return;
           const combined = (res.stdout || "") + (res.stderr || "");
-          setLoadForm((f) => mergeEstimateIntoForm(f, parseLoadEstimateText(combined), hfCtxBoundsRef.current));
+          setLoadForm((f) =>
+            mergeEstimateIntoForm(
+              f,
+              parseLoadEstimateText(combined),
+              hfCtxBoundsRef.current,
+            ),
+          );
         } catch {
           /* silent autofill */
         }
@@ -597,13 +691,16 @@ export default function Models() {
         modelKey: mk,
       });
       const res = await apiFetch<{ stdout?: string; stderr?: string }>(
-        `/api/lms/load-estimate?${q.toString()}`
+        `/api/lms/load-estimate?${q.toString()}`,
       );
       const out = (res.stdout || "") + (res.stderr || "");
       setMsg(out.trim() ? out : "(empty estimate output)");
-      reportSuccess("Estimate finished. Full output is in the message area at the top of this tab.", {
-        title: "Load estimate",
-      });
+      reportSuccess(
+        "Estimate finished. Full output is in the message area at the top of this tab.",
+        {
+          title: "Load estimate",
+        },
+      );
     } catch (e) {
       reportError(toErrMessage(e), { title: "Load estimate" });
     }
@@ -627,15 +724,33 @@ export default function Models() {
   };
 
   return (
-    <div className="models-studio mx-auto flex min-h-[min(100vh,920px)] max-w-[1440px] flex-col border-x border-border/60 bg-gradient-to-b from-background via-background to-muted/20">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border/80 bg-card/40 px-4 py-3 backdrop-blur-sm md:px-5">
-        <div>
+    <div className="models-studio mx-auto flex min-h-[min(100vh,920px)] max-w-[1440px] flex-col border-x border-border/35 bg-gradient-to-b from-background via-background to-muted/[0.12]">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border/45 bg-muted/[0.06] px-4 py-3 md:px-5">
+        <div className="min-w-0 max-w-full flex-1">
           <p className="font-mono text-[0.65rem] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
             Model manager
           </p>
-          <h2 className="font-display text-lg font-bold tracking-tight text-foreground md:text-xl">Models</h2>
+          <h2 className="font-display text-lg font-bold tracking-tight text-foreground md:text-xl">
+            Models
+          </h2>
+          <p className="mt-1 w-full text-pretty text-sm leading-relaxed text-muted-foreground">
+            Loaded state, disk inventory, pulls, and load helpers from{" "}
+            <code className="rounded bg-muted px-1 py-0.5 text-[0.75rem]">
+              lms ps
+            </code>
+            ,{" "}
+            <code className="rounded bg-muted px-1 py-0.5 text-[0.75rem]">
+              lms ls
+            </code>
+            , and server-side scans.
+          </p>
         </div>
-        <Button type="button" size="sm" className="shrink-0 gap-1.5" onClick={() => void refresh()}>
+        <Button
+          type="button"
+          size="sm"
+          className="shrink-0 gap-1.5"
+          onClick={() => void refresh()}
+        >
           Refresh
         </Button>
       </header>
@@ -646,8 +761,8 @@ export default function Models() {
           onValueChange={(v) => setTab(v as Tab)}
           className="flex min-h-0 min-w-0 flex-1 flex-col"
         >
-          <div className="border-b border-border/50 bg-muted/30 px-3 py-2 md:px-4">
-            <TabsList className="h-auto w-full flex-wrap justify-start gap-1 rounded-lg bg-muted/60 p-1">
+          <div className="border-b border-border/40 bg-muted/[0.06] px-3 py-2 md:px-4">
+            <TabsList className="h-auto w-full flex-wrap justify-start gap-1 rounded-lg border border-border/30 bg-muted/25 p-1 shadow-none">
               <TabsTrigger value="loaded" className="text-xs sm:text-sm">
                 Loaded ({loadedKeys.length})
               </TabsTrigger>
@@ -667,44 +782,134 @@ export default function Models() {
             {msg && <p className="muted mb-3">{msg}</p>}
 
             <TabsContent value="loaded" className="mt-0 outline-none">
-              <div className="card">
+              <PageSection
+                heading="h3"
+                title="Loaded in LM Studio"
+                helpContent={invHelp}
+                helpLabel="About loaded models"
+                actions={
+                  loadedKeys.length > 0 ? (
+                    <button
+                      type="button"
+                      className="danger shrink-0"
+                      onClick={() => void doUnloadAll()}
+                    >
+                      Unload all
+                    </button>
+                  ) : null
+                }
+              >
                 <div className="flex flex-col gap-4">
-                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-3 border-b border-border/50 pb-3">
-                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                      <h3 className="m-0 text-base font-semibold leading-tight">Loaded in LM Studio</h3>
-                      <PanelHelp content={invHelp} label="About loaded models" />
-                    </div>
-                    {loadedKeys.length > 0 ? (
-                      <button type="button" className="danger shrink-0" onClick={() => void doUnloadAll()}>
-                        Unload all
-                      </button>
-                    ) : null}
-                  </div>
+                  {hfErr ? (
+                    <p className="muted mt-2 m-0 text-[0.82rem]">
+                      Hugging Face metadata: {hfErr}
+                    </p>
+                  ) : null}
                   {loadedKeys.length > 0 ? (
                     <p className="muted m-0 text-[0.78rem]">
-                      Use <strong>Copy id</strong> for Codex <code>/model</code>. Context length is taken from{" "}
-                      <code>lms ps</code> when the JSON includes it; otherwise context copy actions stay disabled.
+                      Use <strong>Copy id</strong> for Codex <code>/model</code>
+                      . Context length is taken from <code>lms ps</code> when
+                      the JSON includes it; otherwise context copy actions stay
+                      disabled. HF repo id is guessed from the model key and
+                      on-disk path; running configuration is the matching{" "}
+                      <code>lms ps</code> object when found.
                     </p>
                   ) : null}
                   {loadedKeys.length === 0 ? (
                     <p className="muted text-sm">
-                      Nothing reported from <code>lms ps</code>. Load a model from On disk or Advanced.
+                      Nothing reported from <code>lms ps</code>. Load a model
+                      from On disk or Advanced.
                     </p>
                   ) : (
                     <ul className="models-hub-list">
                       {loadedKeys.map((k) => {
                         const ctx = loadedContextByKey.get(k) ?? null;
+                        const repo = hfRepoForLoadedKey(k);
+                        const hf = repo ? hfById[repo] : undefined;
+                        const hfSum = hfCardSummary(hf);
+                        const running = loadedRunningByKey.get(k) ?? null;
+                        let runningJson = "";
+                        if (running) {
+                          try {
+                            runningJson = JSON.stringify(running, null, 2);
+                          } catch {
+                            runningJson = "(could not stringify)";
+                          }
+                        }
                         return (
                           <li key={k} className="models-hub-row">
                             <div className="models-hub-row-stack">
-                              <code className="models-hub-key min-w-0" title={k}>
+                              <code
+                                className="models-hub-key min-w-0"
+                                title={k}
+                              >
                                 {k}
                               </code>
                               {ctx != null ? (
                                 <p className="muted m-0 text-[0.72rem]">
-                                  Context (from <code>lms ps</code>): {ctx.toLocaleString()} tokens
+                                  Context (from <code>lms ps</code>):{" "}
+                                  {ctx.toLocaleString()} tokens
                                 </p>
                               ) : null}
+                              {repo ? (
+                                <div className="muted flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.72rem]">
+                                  <span>
+                                    HF guess: <code>{repo}</code>
+                                  </span>
+                                  <a
+                                    className="models-hf-card-link shrink-0"
+                                    href={`https://huggingface.co/${repo}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                  >
+                                    Hub model card
+                                  </a>
+                                </div>
+                              ) : null}
+                              {hfSum ? (
+                                <div className="models-hf-card">
+                                  <div className="models-hf-card-title">
+                                    {hfSum.title}
+                                  </div>
+                                  <div className="models-hf-card-meta">
+                                    {hfSum.pipeline && (
+                                      <span>{hfSum.pipeline}</span>
+                                    )}
+                                    {hfSum.likes != null && (
+                                      <span>
+                                        {hfSum.likes.toLocaleString()} likes
+                                      </span>
+                                    )}
+                                    {hfSum.downloads && (
+                                      <span>{hfSum.downloads} dl</span>
+                                    )}
+                                  </div>
+                                  <a
+                                    className="models-hf-card-link"
+                                    href={`https://huggingface.co/${hfSum.title}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                  >
+                                    Open on Hugging Face
+                                  </a>
+                                </div>
+                              ) : null}
+                              <details className="mt-1 rounded-md border border-border/40 bg-muted/10 p-2 text-left">
+                                <summary className="cursor-pointer select-none text-[0.72rem] font-medium text-foreground">
+                                  Running configuration (<code>lms ps</code>)
+                                </summary>
+                                {running ? (
+                                  <pre className="mt-2 max-h-[min(50vh,420px)] overflow-auto whitespace-pre-wrap break-all rounded border border-border/40 bg-background/80 p-2 font-mono text-[0.68rem] leading-relaxed text-foreground">
+                                    {runningJson}
+                                  </pre>
+                                ) : (
+                                  <p className="muted mt-2 m-0 text-[0.7rem]">
+                                    No matching object in <code>lms ps</code>{" "}
+                                    JSON for this model (shape varies by LM
+                                    Studio version).
+                                  </p>
+                                )}
+                              </details>
                             </div>
                             <div className="flex flex-wrap items-center justify-end gap-1.5">
                               <Button
@@ -742,11 +947,17 @@ export default function Models() {
                                     ? "No context length found in lms ps JSON for this model"
                                     : "Two lines: model id, then context tokens"
                                 }
-                                onClick={() => void copyLoadedModelIdAndContext(k)}
+                                onClick={() =>
+                                  void copyLoadedModelIdAndContext(k)
+                                }
                               >
                                 Copy both
                               </Button>
-                              <button type="button" className="danger shrink-0" onClick={() => void doUnloadOne(k)}>
+                              <button
+                                type="button"
+                                className="danger shrink-0"
+                                onClick={() => void doUnloadOne(k)}
+                              >
                                 Unload
                               </button>
                             </div>
@@ -756,25 +967,36 @@ export default function Models() {
                     </ul>
                   )}
                 </div>
-              </div>
+              </PageSection>
             </TabsContent>
 
             <TabsContent value="library" className="mt-0 outline-none">
-              <div className="card">
-                <div className="chart-title-row">
-                  <h3 className="m-0 text-base font-semibold">On disk (from ls JSON)</h3>
-                  <PanelHelp content={invHelp} label="About library" />
-                </div>
-                <label className="mt-2 block text-sm">
-                  Filter paths
-                  <input value={libQuery} onChange={(e) => setLibQuery(e.target.value)} placeholder="Substring match" />
-                </label>
-                <p className="muted mt-1 text-[0.78rem]">
-                  When both <code>…/name</code> and <code>…/name@4bit</code> exist, only the <code>@…</code> path is
-                  shown — that is usually what <code>lms load</code> expects.
+              <PageSection
+                heading="h3"
+                title="On disk (from ls JSON)"
+                helpContent={invHelp}
+                helpLabel="About library"
+              >
+                <TonedPanel className="space-y-2">
+                  <label className="block text-sm">
+                    Filter paths
+                    <input
+                      value={libQuery}
+                      onChange={(e) => setLibQuery(e.target.value)}
+                      placeholder="Substring match"
+                      className="mt-1"
+                    />
+                  </label>
+                </TonedPanel>
+                <p className="muted mt-3 text-[0.78rem]">
+                  When both <code>…/name</code> and <code>…/name@4bit</code>{" "}
+                  exist, only the <code>@…</code> path is shown — that is
+                  usually what <code>lms load</code> expects.
                 </p>
                 {hfErr && (
-                  <p className="muted mt-2 text-[0.82rem]">Hugging Face metadata: {hfErr}</p>
+                  <p className="muted mt-2 text-[0.82rem]">
+                    Hugging Face metadata: {hfErr}
+                  </p>
                 )}
                 {filteredLibrary.length === 0 ? (
                   <p className="muted mt-3 text-sm">No paths match.</p>
@@ -789,23 +1011,47 @@ export default function Models() {
                         <li key={p} className="models-hub-row">
                           <div className="models-hub-row-stack">
                             <div>
-                              {loaded && <span className="models-hub-badge">Loaded</span>}
+                              {loaded && (
+                                <span className="models-hub-badge">Loaded</span>
+                              )}
                               <code className="models-hub-key" title={p}>
-                                {p.length > 96 ? `${p.slice(0, 46)}…${p.slice(-36)}` : p}
+                                {p.length > 96
+                                  ? `${p.slice(0, 46)}…${p.slice(-36)}`
+                                  : p}
                               </code>
                             </div>
                             {repo && (
-                              <div className="muted text-[0.72rem]">
-                                HF guess: <code>{repo}</code>
+                              <div className="muted flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.72rem]">
+                                <span>
+                                  HF guess: <code>{repo}</code>
+                                </span>
+                                <a
+                                  className="models-hf-card-link shrink-0"
+                                  href={`https://huggingface.co/${repo}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  Hub model card
+                                </a>
                               </div>
                             )}
                             {hfSum && (
                               <div className="models-hf-card">
-                                <div className="models-hf-card-title">{hfSum.title}</div>
+                                <div className="models-hf-card-title">
+                                  {hfSum.title}
+                                </div>
                                 <div className="models-hf-card-meta">
-                                  {hfSum.pipeline && <span>{hfSum.pipeline}</span>}
-                                  {hfSum.likes != null && <span>{hfSum.likes.toLocaleString()} likes</span>}
-                                  {hfSum.downloads && <span>{hfSum.downloads} dl</span>}
+                                  {hfSum.pipeline && (
+                                    <span>{hfSum.pipeline}</span>
+                                  )}
+                                  {hfSum.likes != null && (
+                                    <span>
+                                      {hfSum.likes.toLocaleString()} likes
+                                    </span>
+                                  )}
+                                  {hfSum.downloads && (
+                                    <span>{hfSum.downloads} dl</span>
+                                  )}
                                 </div>
                                 <a
                                   className="models-hf-card-link"
@@ -833,7 +1079,11 @@ export default function Models() {
                               type="button"
                               className="danger"
                               disabled={loaded}
-                              title={loaded ? "Unload before deleting from disk" : undefined}
+                              title={
+                                loaded
+                                  ? "Unload before deleting from disk"
+                                  : undefined
+                              }
                               onClick={() => void doRemove(p)}
                             >
                               Delete
@@ -844,53 +1094,70 @@ export default function Models() {
                     })}
                   </ul>
                 )}
-              </div>
+              </PageSection>
             </TabsContent>
 
             <TabsContent value="advanced" className="mt-0 outline-none">
               <>
                 {!!cfg?.recentModelKeys?.length && (
-                  <div className="card mb-4">
-                    <div className="chart-title-row">
-                      <h3 className="m-0 text-base font-semibold">Recent model keys</h3>
-                      <PanelHelp content={invHelp} label="About inventory" />
-                    </div>
-                    <div className="mt-3 flex flex-wrap gap-1.5">
+                  <PageSection
+                    className="mb-8"
+                    heading="h3"
+                    title="Recent model keys"
+                    helpContent={invHelp}
+                    helpLabel="About inventory"
+                  >
+                    <TonedPanel className="flex flex-wrap gap-1.5" padding="md">
                       {cfg.recentModelKeys.map((k) => (
                         <button
                           key={k}
                           type="button"
                           className="segment"
-                          onClick={() => setLoadForm((f) => ({ ...f, modelKey: k }))}
+                          onClick={() =>
+                            setLoadForm((f) => ({ ...f, modelKey: k }))
+                          }
                         >
-                          {k.length > 42 ? `${k.slice(0, 20)}…${k.slice(-14)}` : k}
+                          {k.length > 42
+                            ? `${k.slice(0, 20)}…${k.slice(-14)}`
+                            : k}
                         </button>
                       ))}
-                    </div>
-                  </div>
+                    </TonedPanel>
+                  </PageSection>
                 )}
 
-                <div className="card mb-4">
-                  <div className="chart-title-row">
-                    <h3 className="mt-0 text-base font-semibold">Load model</h3>
-                    <PanelHelp content={help.modelsLoad} label="About load" />
-                  </div>
-                  <p className="muted text-[0.78rem] leading-relaxed">
-                    After you enter a model key, an estimate runs automatically (debounced) while you stay on this tab;
-                    GPU and <strong>target</strong> context length fill when <code>lms load --estimate-only</code> output
-                    matches common patterns (target is clamped to HF min/max when loaded). Parallel defaults to{" "}
-                    <strong>1</strong> and is not overwritten by the estimate. Use &quot;Fill from estimate&quot; for an
-                    immediate refresh. If your repo id has no <code>@quant</code> suffix but <code>lms ls</code> shows
-                    exactly one matching folder with <code>@…</code> on disk, load/estimate use that full path
-                    automatically.
-                  </p>
+                <PageSection
+                  className="mb-8"
+                  heading="h3"
+                  title="Load model"
+                  helpContent={help.modelsLoad}
+                  helpLabel="About load"
+                  description={
+                    <span className="muted text-[0.78rem] leading-relaxed">
+                      After you enter a model key, an estimate runs automatically
+                      (debounced) while you stay on this tab; GPU and{" "}
+                      <strong>target</strong> context length fill when{" "}
+                      <code>lms load --estimate-only</code> output matches common
+                      patterns (target is clamped to HF min/max when loaded).
+                      Parallel defaults to <strong>1</strong> and is not
+                      overwritten by the estimate. Use &quot;Fill from
+                      estimate&quot; for an immediate refresh. If your repo id has
+                      no <code>@quant</code> suffix but <code>lms ls</code> shows
+                      exactly one matching folder with <code>@…</code> on disk,
+                      load/estimate use that full path automatically.
+                    </span>
+                  }
+                >
                   <div className="grid gap-2">
                     <label>
                       Model key
                       <input
                         value={loadForm.modelKey}
                         onChange={(e) =>
-                          setLoadForm((f) => ({ ...f, modelKey: e.target.value }))
+                          setLoadForm((f) => ({
+                            ...f,
+                            modelKey: e.target.value,
+                          }))
                         }
                         placeholder="publisher/model-id or absolute path"
                       />
@@ -899,30 +1166,39 @@ export default function Models() {
                       GPU offload (off | max | 0–1)
                       <input
                         value={loadForm.gpu}
-                        onChange={(e) => setLoadForm((f) => ({ ...f, gpu: e.target.value }))}
+                        onChange={(e) =>
+                          setLoadForm((f) => ({ ...f, gpu: e.target.value }))
+                        }
                         placeholder="max"
                       />
                     </label>
-                    <div className="rounded-lg border border-border/60 bg-muted/15 p-3">
-                      <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    <TonedPanel className="space-y-3">
+                      <p className="mb-0 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                         Context (tokens)
                       </p>
-                      <p className="mb-3 text-[0.78rem] leading-snug text-muted-foreground">
-                        <code>lms load</code> uses one <code>--context-length</code>. <strong>Target</strong> defaults from{" "}
-                        <code>lms load --estimate-only</code> (debounced on this tab) and is clamped to min/max. When
-                        the model key maps to a Hugging Face repo, <strong>min</strong> and <strong>max</strong> are
-                        filled from that repo&apos;s <code>config.json</code> (max context); you can still edit any
-                        field afterward.
+                      <p className="text-[0.78rem] leading-snug text-muted-foreground">
+                        <code>lms load</code> uses one{" "}
+                        <code>--context-length</code>. <strong>Target</strong>{" "}
+                        defaults from <code>lms load --estimate-only</code>{" "}
+                        (debounced on this tab) and is clamped to min/max. When
+                        the model key maps to a Hugging Face repo,{" "}
+                        <strong>min</strong> and <strong>max</strong> are filled
+                        from that repo&apos;s <code>config.json</code> (max
+                        context); you can still edit any field afterward.
                       </p>
                       {resolvedLoadRepo && loadCtxBounds && (
-                        <p className="mb-3 text-[0.72rem] text-muted-foreground">
-                          HF <code className="text-[0.7rem]">{resolvedLoadRepo}</code>: allow{" "}
-                          {loadCtxBounds.min.toLocaleString()}–{loadCtxBounds.max.toLocaleString()} tokens (from Hub
+                        <p className="text-[0.72rem] text-muted-foreground">
+                          HF{" "}
+                          <code className="text-[0.7rem]">
+                            {resolvedLoadRepo}
+                          </code>
+                          : allow {loadCtxBounds.min.toLocaleString()}–
+                          {loadCtxBounds.max.toLocaleString()} tokens (from Hub
                           config).
                         </p>
                       )}
                       {resolvedLoadRepo && loadCtxBoundsErr && (
-                        <p className="mb-3 text-[0.72rem] text-amber-700 dark:text-amber-400">
+                        <p className="text-[0.72rem] text-amber-700 dark:text-amber-400">
                           HF context lookup: {loadCtxBoundsErr}
                         </p>
                       )}
@@ -932,7 +1208,10 @@ export default function Models() {
                           <input
                             value={loadForm.contextMin}
                             onChange={(e) =>
-                              setLoadForm((f) => ({ ...f, contextMin: e.target.value }))
+                              setLoadForm((f) => ({
+                                ...f,
+                                contextMin: e.target.value,
+                              }))
                             }
                             placeholder="e.g. 4096"
                             className="mt-1 w-full"
@@ -943,7 +1222,10 @@ export default function Models() {
                           <input
                             value={loadForm.contextLength}
                             onChange={(e) =>
-                              setLoadForm((f) => ({ ...f, contextLength: e.target.value }))
+                              setLoadForm((f) => ({
+                                ...f,
+                                contextLength: e.target.value,
+                              }))
                             }
                             placeholder="8192"
                             className="mt-1 w-full"
@@ -954,20 +1236,26 @@ export default function Models() {
                           <input
                             value={loadForm.contextMax}
                             onChange={(e) =>
-                              setLoadForm((f) => ({ ...f, contextMax: e.target.value }))
+                              setLoadForm((f) => ({
+                                ...f,
+                                contextMax: e.target.value,
+                              }))
                             }
                             placeholder="131072"
                             className="mt-1 w-full"
                           />
                         </label>
                       </div>
-                    </div>
+                    </TonedPanel>
                     <label>
                       Parallel predictions
                       <input
                         value={loadForm.parallel}
                         onChange={(e) =>
-                          setLoadForm((f) => ({ ...f, parallel: e.target.value }))
+                          setLoadForm((f) => ({
+                            ...f,
+                            parallel: e.target.value,
+                          }))
                         }
                         placeholder="1"
                       />
@@ -976,7 +1264,9 @@ export default function Models() {
                       TTL seconds
                       <input
                         value={loadForm.ttl}
-                        onChange={(e) => setLoadForm((f) => ({ ...f, ttl: e.target.value }))}
+                        onChange={(e) =>
+                          setLoadForm((f) => ({ ...f, ttl: e.target.value }))
+                        }
                       />
                     </label>
                     <label>
@@ -984,7 +1274,10 @@ export default function Models() {
                       <input
                         value={loadForm.identifier}
                         onChange={(e) =>
-                          setLoadForm((f) => ({ ...f, identifier: e.target.value }))
+                          setLoadForm((f) => ({
+                            ...f,
+                            identifier: e.target.value,
+                          }))
                         }
                       />
                     </label>
@@ -993,39 +1286,65 @@ export default function Models() {
                         type="checkbox"
                         checked={loadForm.estimateOnly}
                         onChange={(e) =>
-                          setLoadForm((f) => ({ ...f, estimateOnly: e.target.checked }))
+                          setLoadForm((f) => ({
+                            ...f,
+                            estimateOnly: e.target.checked,
+                          }))
                         }
                         style={{ width: "auto" }}
                       />
                       Estimate only
                     </label>
                     <div className="row flex-wrap gap-2">
-                      <button type="button" className="primary" onClick={() => void doLoad()}>
+                      <button
+                        type="button"
+                        className="primary"
+                        onClick={() => void doLoad()}
+                      >
                         Load
                       </button>
                       <button type="button" onClick={() => void estimate()}>
                         Estimate
                       </button>
-                      <button type="button" onClick={() => void fillCapsFromEstimate({ announce: true })}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void fillCapsFromEstimate({ announce: true })
+                        }
+                      >
                         Fill from estimate
                       </button>
-                      <button type="button" onClick={() => void saveLoadDefaults()}>
+                      <button
+                        type="button"
+                        onClick={() => void saveLoadDefaults()}
+                      >
                         Save as defaults
                       </button>
                     </div>
                   </div>
-                </div>
+                </PageSection>
 
-                <div className="card">
-                  <div className="chart-title-row">
-                    <h3 className="mt-0 text-base font-semibold">Raw inventory</h3>
-                    <PanelHelp content={invHelp} label="About raw JSON" />
-                  </div>
-                  <button type="button" className="mt-1" onClick={() => setShowRaw((v) => !v)}>
+                <PageSection
+                  heading="h3"
+                  title="Raw inventory"
+                  helpContent={invHelp}
+                  helpLabel="About raw JSON"
+                >
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="mt-1"
+                    onClick={() => setShowRaw((v) => !v)}
+                  >
                     {showRaw ? "Hide" : "Show"} JSON
-                  </button>
-                  {showRaw && <pre className="log mt-3">{pretty}</pre>}
-                </div>
+                  </Button>
+                  {showRaw && (
+                    <pre className="log mt-3 max-h-[min(60vh,520px)] overflow-auto rounded-xl border border-border/40 bg-muted/10 p-3 font-mono text-[0.72rem] leading-relaxed">
+                      {pretty}
+                    </pre>
+                  )}
+                </PageSection>
               </>
             </TabsContent>
 

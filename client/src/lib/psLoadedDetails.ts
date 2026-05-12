@@ -1,6 +1,6 @@
 import { normModelKey } from "./resolveLmsModelKey";
 
-type PsObjectRow = { keys: string[]; contextLength: number | null };
+type PsObjectRow = { keys: string[]; contextLength: number | null; record: Record<string, unknown> };
 
 function readCtxFlat(o: Record<string, unknown>): number | null {
   const keys = [
@@ -56,7 +56,7 @@ function collectPsObjectRows(node: unknown, depth = 0, acc: PsObjectRow[] = []):
     const o = node as Record<string, unknown>;
     const keys = identifierStrings(o);
     if (keys.length) {
-      acc.push({ keys, contextLength: readContextDeep(o) });
+      acc.push({ keys, contextLength: readContextDeep(o), record: o });
     }
     for (const v of Object.values(o)) {
       if (v !== node) collectPsObjectRows(v, depth + 1, acc);
@@ -65,10 +65,7 @@ function collectPsObjectRows(node: unknown, depth = 0, acc: PsObjectRow[] = []):
   return acc;
 }
 
-/**
- * Best-effort context length for a loaded model key from `lms ps --json` (shape varies by LM Studio version).
- */
-export function getLoadedModelContextFromPs(ps: unknown, loadedKey: string): number | null {
+function findLoadedModelPsRow(ps: unknown, loadedKey: string): PsObjectRow | null {
   const want = normModelKey(loadedKey);
   if (!want) return null;
   const rows = collectPsObjectRows(ps);
@@ -76,7 +73,7 @@ export function getLoadedModelContextFromPs(ps: unknown, loadedKey: string): num
 
   for (const r of rows) {
     for (const id of r.keys) {
-      if (normModelKey(id) === wantNorm) return r.contextLength;
+      if (normModelKey(id) === wantNorm) return r;
     }
   }
   for (const r of rows) {
@@ -84,7 +81,7 @@ export function getLoadedModelContextFromPs(ps: unknown, loadedKey: string): num
       const n = normModelKey(id);
       if (!n) continue;
       if (wantNorm === n || wantNorm.endsWith(`/${n}`) || n.endsWith(`/${wantNorm}`)) {
-        return r.contextLength;
+        return r;
       }
     }
   }
@@ -92,8 +89,32 @@ export function getLoadedModelContextFromPs(ps: unknown, loadedKey: string): num
     for (const id of r.keys) {
       const n = normModelKey(id);
       if (!n) continue;
-      if (wantNorm.includes(n) || n.includes(wantNorm)) return r.contextLength;
+      if (wantNorm.includes(n) || n.includes(wantNorm)) return r;
     }
   }
   return null;
+}
+
+/**
+ * Best-effort context length for a loaded model key from `lms ps --json` (shape varies by LM Studio version).
+ */
+export function getLoadedModelContextFromPs(ps: unknown, loadedKey: string): number | null {
+  return findLoadedModelPsRow(ps, loadedKey)?.contextLength ?? null;
+}
+
+function cloneJsonSafe(o: Record<string, unknown>): Record<string, unknown> | null {
+  try {
+    return JSON.parse(JSON.stringify(o)) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Best-effort `lms ps` object for this loaded model (load options, paths, etc.). Shape varies by LM Studio version.
+ */
+export function getLoadedModelRunningConfigFromPs(ps: unknown, loadedKey: string): Record<string, unknown> | null {
+  const row = findLoadedModelPsRow(ps, loadedKey);
+  if (!row) return null;
+  return cloneJsonSafe(row.record);
 }

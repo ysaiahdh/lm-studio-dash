@@ -1,6 +1,13 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
-import { ArrowRight, FlaskConical, Gauge, KeyRound, Palette, ServerCog } from "lucide-react";
+import {
+  ArrowRight,
+  FlaskConical,
+  Gauge,
+  KeyRound,
+  Palette,
+  ServerCog,
+} from "lucide-react";
 import { apiFetch, getApiKey, setApiKey } from "../lib/api";
 import { PanelHelp } from "../components/PanelHelp";
 import { help } from "../lib/helpCopy";
@@ -11,7 +18,12 @@ import { useUiPrefs } from "../context/UiPrefsContext";
 import type { ThemePreference } from "../theme";
 import type { ShellStripMode, UiDensity, UiScale } from "../lib/uiPrefs";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+} from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
@@ -67,14 +79,31 @@ type Config = {
 const inputClass =
   "mt-1.5 flex h-10 w-full rounded-lg border border-border/80 bg-background/90 px-3 py-2 text-sm text-foreground shadow-sm outline-none transition-[border-color,box-shadow] placeholder:text-muted-foreground focus-visible:border-primary/45 focus-visible:ring-2 focus-visible:ring-primary/25";
 
-const selectClass = cn(inputClass, "cursor-pointer appearance-none bg-[length:1rem] bg-[right_0.65rem_center] bg-no-repeat pr-10");
+const selectClass = cn(
+  inputClass,
+  "cursor-pointer appearance-none bg-[length:1rem] bg-[right_0.65rem_center] bg-no-repeat pr-10",
+);
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+function Field({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  children: ReactNode;
+}) {
   return (
     <div className="space-y-2">
       <div>
-        <div className="text-sm font-medium tracking-tight text-foreground">{label}</div>
-        {hint ? <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{hint}</p> : null}
+        <div className="text-sm font-medium tracking-tight text-foreground">
+          {label}
+        </div>
+        {hint ? (
+          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+            {hint}
+          </p>
+        ) : null}
       </div>
       {children}
     </div>
@@ -129,7 +158,8 @@ export function SettingsPanel() {
   const [note, setNote] = useState<string | null>(null);
   const [chatModel, setChatModel] = useState("");
   const [chatOut, setChatOut] = useState<string | null>(null);
-  const [liveMode, setLiveMode] = useState<Config["livePreviewMode"]>("metadata");
+  const [liveMode, setLiveMode] =
+    useState<Config["livePreviewMode"]>("metadata");
   const [proxyToggle, setProxyToggle] = useState(false);
   const [proxyPortDraft, setProxyPortDraft] = useState("");
   const [lmTokenDraft, setLmTokenDraft] = useState("");
@@ -156,7 +186,11 @@ export function SettingsPanel() {
     if (!cfg) return;
     setProxyToggle(cfg.proxyEnabled);
     setProxyPortDraft(
-      cfg.proxyPort != null ? String(cfg.proxyPort) : cfg.envProxyPort != null ? String(cfg.envProxyPort) : ""
+      cfg.proxyPort != null
+        ? String(cfg.proxyPort)
+        : cfg.envProxyPort != null
+          ? String(cfg.envProxyPort)
+          : "",
     );
   }, [cfg]);
 
@@ -189,7 +223,10 @@ export function SettingsPanel() {
         json: { serveOnLan },
       });
       await loadCfg();
-      setNote(res.message ?? (res.restartRequired ? "Saved. Restart required." : "Saved."));
+      setNote(
+        res.message ??
+          (res.restartRequired ? "Saved. Restart required." : "Saved."),
+      );
     } catch (e) {
       reportSettingsError(e);
     }
@@ -211,9 +248,15 @@ export function SettingsPanel() {
 
   const saveProxySettings = async () => {
     setNote(null);
-    const portNum = proxyPortDraft.trim() === "" ? undefined : Number(proxyPortDraft);
-    if (portNum !== undefined && (!Number.isFinite(portNum) || portNum < 1024 || portNum > 65535)) {
-      reportError("Proxy port must be between 1024 and 65535.", { title: "Settings" });
+    const portNum =
+      proxyPortDraft.trim() === "" ? undefined : Number(proxyPortDraft);
+    if (
+      portNum !== undefined &&
+      (!Number.isFinite(portNum) || portNum < 1024 || portNum > 65535)
+    ) {
+      reportError("Proxy port must be between 1024 and 65535.", {
+        title: "Settings",
+      });
       return;
     }
     try {
@@ -232,7 +275,7 @@ export function SettingsPanel() {
       setNote(
         res.proxyEnabled
           ? `LM proxy on (${res.proxyLocalUrl ?? `port ${res.proxyPort ?? "?"}`}).`
-          : "LM proxy disabled."
+          : "LM proxy disabled.",
       );
       await loadCfg();
     } catch (e) {
@@ -243,14 +286,17 @@ export function SettingsPanel() {
   const resetProxyToEnvironment = async () => {
     setNote(null);
     try {
-      const res = await apiFetch<{ ok: boolean; proxyEnabled: boolean }>("/api/settings/proxy", {
-        method: "POST",
-        json: { followEnvironment: true },
-      });
+      const res = await apiFetch<{ ok: boolean; proxyEnabled: boolean }>(
+        "/api/settings/proxy",
+        {
+          method: "POST",
+          json: { followEnvironment: true },
+        },
+      );
       setNote(
         res.proxyEnabled
           ? "Proxy remains on from environment defaults."
-          : "Using environment defaults for proxy (prefs override cleared)."
+          : "Using environment defaults for proxy (prefs override cleared).",
       );
       await loadCfg();
     } catch (e) {
@@ -260,23 +306,26 @@ export function SettingsPanel() {
 
   const saveLmStudioToken = async () => {
     if (!lmTokenDraft.trim()) {
-      reportError("Enter a token to save, or use “Clear stored token”.", { title: "Settings" });
+      reportError("Enter a token to save, or use “Clear stored token”.", {
+        title: "Settings",
+      });
       return;
     }
     setNote(null);
     try {
-      const res = await apiFetch<{ ok: boolean; hasLmToken: boolean; lmApiTokenFromPrefs: boolean }>(
-        "/api/settings/lm-api-token",
-        {
-          method: "POST",
-          json: { lmApiToken: lmTokenDraft },
-        }
-      );
+      const res = await apiFetch<{
+        ok: boolean;
+        hasLmToken: boolean;
+        lmApiTokenFromPrefs: boolean;
+      }>("/api/settings/lm-api-token", {
+        method: "POST",
+        json: { lmApiToken: lmTokenDraft },
+      });
       setLmTokenDraft("");
       setNote(
         res.hasLmToken && res.lmApiTokenFromPrefs
           ? "Saved LM Studio API token in server preferences."
-          : "Updated LM Studio token preferences."
+          : "Updated LM Studio token preferences.",
       );
       await loadCfg();
     } catch (e) {
@@ -292,7 +341,9 @@ export function SettingsPanel() {
         json: { followEnvironment: true },
       });
       setLmTokenDraft("");
-      setNote("Removed LM Studio token from server preferences (environment fallback applies if set).");
+      setNote(
+        "Removed LM Studio token from server preferences (environment fallback applies if set).",
+      );
       await loadCfg();
     } catch (e) {
       reportSettingsError(e);
@@ -307,7 +358,7 @@ export function SettingsPanel() {
         {
           method: "POST",
           json: { model: chatModel.trim(), message: "Say OK.", max_tokens: 8 },
-        }
+        },
       );
       setChatOut(JSON.stringify(res, null, 2));
     } catch (e) {
@@ -319,7 +370,7 @@ export function SettingsPanel() {
     typeof window !== "undefined" ? window.location.hostname : "this-mac";
 
   return (
-    <div className="relative mx-auto max-w-4xl px-3 pb-10 pt-2 md:px-6 md:pb-12 md:pt-4">
+    <div className="relative mx-auto w-full max-w-[1320px] px-3 pb-10 pt-2 md:px-6 md:pb-12 md:pt-4">
       <div
         className="pointer-events-none absolute inset-x-0 top-0 h-[min(52vh,420px)] bg-[radial-gradient(ellipse_90%_60%_at_50%_-15%,hsl(var(--primary)/0.14),transparent_55%)]"
         aria-hidden
@@ -332,9 +383,10 @@ export function SettingsPanel() {
           <h1 className="font-display text-3xl font-bold tracking-tight text-foreground md:text-[2.35rem]">
             Settings
           </h1>
-          <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground md:text-[0.95rem]">
-            Shape how the console looks and behaves in this browser, manage access, and inspect how the server is wired
-            to LM Studio.
+          <p className="w-full text-pretty text-sm leading-relaxed text-muted-foreground md:text-[0.95rem]">
+            Browser UI prefs, access keys, and server wiring to LM Studio,
+            SQLite, and collectors. Most values persist locally unless labeled
+            server-side.
           </p>
         </header>
 
@@ -348,11 +400,19 @@ export function SettingsPanel() {
               <Palette className="h-3.5 w-3.5 opacity-80" />
               Look &amp; feel
             </TabsTrigger>
-            <TabsTrigger value="access" className="gap-1.5 rounded-lg py-2 text-xs sm:text-sm" id="settings-tab-access">
+            <TabsTrigger
+              value="access"
+              className="gap-1.5 rounded-lg py-2 text-xs sm:text-sm"
+              id="settings-tab-access"
+            >
               <KeyRound className="h-3.5 w-3.5 opacity-80" />
               Access
             </TabsTrigger>
-            <TabsTrigger value="server" className="gap-1.5 rounded-lg py-2 text-xs sm:text-sm" id="settings-tab-server">
+            <TabsTrigger
+              value="server"
+              className="gap-1.5 rounded-lg py-2 text-xs sm:text-sm"
+              id="settings-tab-server"
+            >
               <ServerCog className="h-3.5 w-3.5 opacity-80" />
               Server
             </TabsTrigger>
@@ -364,28 +424,43 @@ export function SettingsPanel() {
               <Gauge className="h-3.5 w-3.5 opacity-80" />
               Telemetry
             </TabsTrigger>
-            <TabsTrigger value="tools" className="gap-1.5 rounded-lg py-2 text-xs sm:text-sm" id="settings-tab-tools">
+            <TabsTrigger
+              value="tools"
+              className="gap-1.5 rounded-lg py-2 text-xs sm:text-sm"
+              id="settings-tab-tools"
+            >
               <FlaskConical className="h-3.5 w-3.5 opacity-80" />
               Tools
             </TabsTrigger>
           </TabsList>
 
           {note ? (
-            <p className="rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-sm text-foreground">{note}</p>
+            <p className="rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-sm text-foreground">
+              {note}
+            </p>
           ) : null}
 
-          <TabsContent value="appearance" className="mt-0 space-y-6 outline-none" id="settings-appearance">
-            <Card className="overflow-hidden border-border/70 shadow-md">
-              <CardHeader className="border-b border-border/50 bg-gradient-to-br from-muted/30 to-transparent pb-4">
+          <TabsContent
+            value="appearance"
+            className="mt-0 space-y-6 outline-none"
+            id="settings-appearance"
+          >
+            <Card className="overflow-hidden border-border/45 bg-card/25 shadow-none">
+              <CardHeader className="border-b border-border/35 bg-transparent pb-3">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">Appearance</h2>
+                    <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">
+                      Appearance
+                    </h2>
                     <CardDescription className="mt-1 text-xs leading-relaxed sm:text-sm">
-                      Theme, typography scale, motion, and layout density stay on this device unless synced with an API
-                      key.
+                      Theme, typography scale, motion, and layout density stay
+                      on this device unless synced with an API key.
                     </CardDescription>
                   </div>
-                  <PanelHelp content={help.settingsInterface} label="Interface preferences" />
+                  <PanelHelp
+                    content={help.settingsInterface}
+                    label="Interface preferences"
+                  />
                 </div>
               </CardHeader>
               <CardContent className="grid gap-8 p-5 pt-6 sm:p-6">
@@ -456,13 +531,18 @@ export function SettingsPanel() {
                   <input
                     type="checkbox"
                     checked={prefs.reduceMotion}
-                    onChange={(e) => setPrefs({ reduceMotion: e.target.checked })}
+                    onChange={(e) =>
+                      setPrefs({ reduceMotion: e.target.checked })
+                    }
                     className="mt-0.5 h-4 w-4 rounded border-border text-primary focus:ring-primary/30"
                   />
                   <span>
-                    <span className="text-sm font-medium text-foreground">Reduce motion</span>
+                    <span className="text-sm font-medium text-foreground">
+                      Reduce motion
+                    </span>
                     <span className="mt-0.5 block text-xs text-muted-foreground">
-                      Shortens decorative transitions and animations in the shell.
+                      Shortens decorative transitions and animations in the
+                      shell.
                     </span>
                   </span>
                 </label>
@@ -495,17 +575,26 @@ export function SettingsPanel() {
           </TabsContent>
 
           <TabsContent value="access" className="mt-0 space-y-6 outline-none">
-            <Card className="overflow-hidden border-border/70 shadow-md">
-              <CardHeader className="border-b border-border/50 bg-gradient-to-br from-muted/30 to-transparent pb-4">
+            <Card className="overflow-hidden border-border/45 bg-card/25 shadow-none">
+              <CardHeader className="border-b border-border/35 bg-transparent pb-3">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">Browser API key</h2>
+                    <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">
+                      Browser API key
+                    </h2>
                     <CardDescription className="mt-1 text-xs leading-relaxed sm:text-sm">
-                      Sent as <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.7rem]">X-API-Key</code> on
-                      each request. Never leaves this origin except to your dashboard server.
+                      Sent as{" "}
+                      <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.7rem]">
+                        X-API-Key
+                      </code>{" "}
+                      on each request. Never leaves this origin except to your
+                      dashboard server.
                     </CardDescription>
                   </div>
-                  <PanelHelp content={help.settingsApiKey} label="About API access" />
+                  <PanelHelp
+                    content={help.settingsApiKey}
+                    label="About API access"
+                  />
                 </div>
               </CardHeader>
               <CardContent className="space-y-4 p-5 pt-6 sm:p-6">
@@ -522,23 +611,33 @@ export function SettingsPanel() {
                     placeholder="Paste key…"
                   />
                 </Field>
-                <Button type="button" onClick={saveKey} className="font-semibold">
+                <Button
+                  type="button"
+                  onClick={saveKey}
+                  className="font-semibold"
+                >
                   Save in this browser
                 </Button>
               </CardContent>
             </Card>
 
-            <Card className="overflow-hidden border-border/70 shadow-md">
-              <CardHeader className="border-b border-border/50 bg-gradient-to-br from-muted/30 to-transparent pb-4">
+            <Card className="overflow-hidden border-border/45 bg-card/25 shadow-none">
+              <CardHeader className="border-b border-border/35 bg-transparent pb-3">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">Live preview privacy</h2>
+                    <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">
+                      Live preview privacy
+                    </h2>
                     <CardDescription className="mt-1 text-xs leading-relaxed sm:text-sm">
-                      Controls how much streamed completion text is retained for the Overview strip when traffic flows
-                      through the dashboard proxy.
+                      Controls how much streamed completion text is retained for
+                      the Overview strip when traffic flows through the
+                      dashboard proxy.
                     </CardDescription>
                   </div>
-                  <PanelHelp content={help.settingsLivePreview} label="About live preview" />
+                  <PanelHelp
+                    content={help.settingsLivePreview}
+                    label="About live preview"
+                  />
                 </div>
               </CardHeader>
               <CardContent className="space-y-4 p-5 pt-6 sm:p-6">
@@ -546,7 +645,9 @@ export function SettingsPanel() {
                   <select
                     className={selectClass}
                     value={liveMode}
-                    onChange={(e) => setLiveMode(e.target.value as Config["livePreviewMode"])}
+                    onChange={(e) =>
+                      setLiveMode(e.target.value as Config["livePreviewMode"])
+                    }
                     style={{
                       backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")`,
                     }}
@@ -556,7 +657,11 @@ export function SettingsPanel() {
                     <option value="full">Full stream (retained briefly)</option>
                   </select>
                 </Field>
-                <Button type="button" onClick={() => void saveLivePreview()} className="font-semibold">
+                <Button
+                  type="button"
+                  onClick={() => void saveLivePreview()}
+                  className="font-semibold"
+                >
                   Save live preview mode
                 </Button>
               </CardContent>
@@ -564,16 +669,22 @@ export function SettingsPanel() {
           </TabsContent>
 
           <TabsContent value="server" className="mt-0 space-y-6 outline-none">
-            <Card className="overflow-hidden border-border/70 shadow-md">
-              <CardHeader className="border-b border-border/50 bg-gradient-to-br from-muted/30 to-transparent pb-4">
+            <Card className="overflow-hidden border-border/45 bg-card/25 shadow-none">
+              <CardHeader className="border-b border-border/35 bg-transparent pb-3">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">Network bind</h2>
+                    <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">
+                      Network bind
+                    </h2>
                     <CardDescription className="mt-1 text-xs leading-relaxed sm:text-sm">
-                      Choose whether the dashboard listens on LAN interfaces or loopback only.
+                      Choose whether the dashboard listens on LAN interfaces or
+                      loopback only.
                     </CardDescription>
                   </div>
-                  <PanelHelp content={help.settingsNetwork} label="About LAN bind" />
+                  <PanelHelp
+                    content={help.settingsNetwork}
+                    label="About LAN bind"
+                  />
                 </div>
               </CardHeader>
               <CardContent className="space-y-4 p-5 pt-6 sm:p-6">
@@ -586,7 +697,9 @@ export function SettingsPanel() {
                         onChange={(e) => void saveNetwork(e.target.checked)}
                         className="h-4 w-4 rounded border-border"
                       />
-                      <span className="text-sm font-medium text-foreground">Allow LAN access (serve on network)</span>
+                      <span className="text-sm font-medium text-foreground">
+                        Allow LAN access (serve on network)
+                      </span>
                     </label>
                     <div className="rounded-lg border border-border/40 bg-muted/10 p-3 font-mono text-xs leading-relaxed text-muted-foreground">
                       <div>
@@ -596,34 +709,42 @@ export function SettingsPanel() {
                         </span>
                       </div>
                       <div className="mt-1">
-                        env HOST: <span className="text-foreground">{cfg.envHost}</span>
+                        env HOST:{" "}
+                        <span className="text-foreground">{cfg.envHost}</span>
                       </div>
                     </div>
                     {cfg.networkRestartPending ? (
                       <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-900 dark:text-amber-100">
-                        Restart the dashboard server so the new bind address takes effect.
+                        Restart the dashboard server so the new bind address
+                        takes effect.
                       </p>
                     ) : null}
                   </>
                 ) : (
-                  <p className="text-sm text-muted-foreground">Loading server config…</p>
+                  <p className="text-sm text-muted-foreground">
+                    Loading server config…
+                  </p>
                 )}
               </CardContent>
             </Card>
 
-            <Card className="overflow-hidden border-border/70 shadow-md">
-              <CardHeader className="border-b border-border/50 bg-gradient-to-br from-muted/30 to-transparent pb-4">
+            <Card className="overflow-hidden border-border/45 bg-card/25 shadow-none">
+              <CardHeader className="border-b border-border/35 bg-transparent pb-3">
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">
                       LM Studio proxy and API token
                     </h2>
                     <CardDescription className="mt-1 text-xs leading-relaxed sm:text-sm">
-                      Toggle the optional forward proxy and set the LM Studio Bearer token. Preferences are saved next
-                      to the database; the API never returns the raw token.
+                      Toggle the optional forward proxy and set the LM Studio
+                      Bearer token. Preferences are saved next to the database;
+                      the API never returns the raw token.
                     </CardDescription>
                   </div>
-                  <PanelHelp content={help.settingsLmConnectivity} label="About proxy and LM token" />
+                  <PanelHelp
+                    content={help.settingsLmConnectivity}
+                    label="About proxy and LM token"
+                  />
                 </div>
               </CardHeader>
               <CardContent className="space-y-5 p-5 pt-6 sm:p-6">
@@ -643,17 +764,25 @@ export function SettingsPanel() {
                           size="sm"
                           className="h-8"
                           onClick={() => {
-                            void navigator.clipboard.writeText(cfg.dashboardLocalUrl).then(() => {
-                              setNote("Copied dashboard URL.");
-                            });
+                            void navigator.clipboard
+                              .writeText(cfg.dashboardLocalUrl)
+                              .then(() => {
+                                setNote("Copied dashboard URL.");
+                              });
                           }}
                         >
                           Copy
                         </Button>
                       </div>
                       <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-                        Shown as <code className="rounded bg-muted px-1 font-mono text-[0.65rem]">127.0.0.1</code> when
-                        the process binds <code className="rounded bg-muted px-1 font-mono text-[0.65rem]">0.0.0.0</code>
+                        Shown as{" "}
+                        <code className="rounded bg-muted px-1 font-mono text-[0.65rem]">
+                          127.0.0.1
+                        </code>{" "}
+                        when the process binds{" "}
+                        <code className="rounded bg-muted px-1 font-mono text-[0.65rem]">
+                          0.0.0.0
+                        </code>
                         .
                       </p>
                     </div>
@@ -663,19 +792,29 @@ export function SettingsPanel() {
                         LAN (IPv4) — other devices on your network
                       </p>
                       <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                        Discovered from this host&apos;s interfaces (not <code className="font-mono text-[0.65rem]">0.0.0.0</code>
+                        Discovered from this host&apos;s interfaces (not{" "}
+                        <code className="font-mono text-[0.65rem]">
+                          0.0.0.0
+                        </code>
                         ). Works when{" "}
-                        <span className="font-medium text-foreground/90">Allow LAN access</span> is on and the server
-                        listens on all interfaces (or on that IP).
+                        <span className="font-medium text-foreground/90">
+                          Allow LAN access
+                        </span>{" "}
+                        is on and the server listens on all interfaces (or on
+                        that IP).
                       </p>
                       {cfg.dashboardLanUrls.length === 0 ? (
                         <p className="mt-2 text-sm text-muted-foreground">
-                          No non-loopback IPv4 found (offline, or IPv6-only / unusual layout).
+                          No non-loopback IPv4 found (offline, or IPv6-only /
+                          unusual layout).
                         </p>
                       ) : (
                         <ul className="mt-3 space-y-2">
                           {cfg.dashboardLanUrls.map((url) => (
-                            <li key={url} className="flex flex-wrap items-start gap-2">
+                            <li
+                              key={url}
+                              className="flex flex-wrap items-start gap-2"
+                            >
                               <code className="min-w-0 flex-1 break-all rounded-md bg-background/80 px-2 py-1 font-mono text-[0.75rem] text-foreground">
                                 {url}
                               </code>
@@ -685,9 +824,11 @@ export function SettingsPanel() {
                                 size="sm"
                                 className="h-8 shrink-0"
                                 onClick={() => {
-                                  void navigator.clipboard.writeText(url).then(() => {
-                                    setNote("Copied LAN URL.");
-                                  });
+                                  void navigator.clipboard
+                                    .writeText(url)
+                                    .then(() => {
+                                      setNote("Copied LAN URL.");
+                                    });
                                 }}
                               >
                                 Copy
@@ -705,7 +846,10 @@ export function SettingsPanel() {
                         </p>
                         <ul className="mt-2 space-y-2">
                           {cfg.proxyLanUrls.map((url) => (
-                            <li key={url} className="flex flex-wrap items-start gap-2">
+                            <li
+                              key={url}
+                              className="flex flex-wrap items-start gap-2"
+                            >
                               <code className="min-w-0 flex-1 break-all rounded-md bg-background/80 px-2 py-1 font-mono text-[0.75rem] text-foreground">
                                 {url}
                               </code>
@@ -715,9 +859,11 @@ export function SettingsPanel() {
                                 size="sm"
                                 className="h-8 shrink-0"
                                 onClick={() => {
-                                  void navigator.clipboard.writeText(url).then(() => {
-                                    setNote("Copied proxy LAN URL.");
-                                  });
+                                  void navigator.clipboard
+                                    .writeText(url)
+                                    .then(() => {
+                                      setNote("Copied proxy LAN URL.");
+                                    });
                                 }}
                               >
                                 Copy
@@ -739,7 +885,9 @@ export function SettingsPanel() {
                           onChange={(e) => setProxyToggle(e.target.checked)}
                           className="h-4 w-4 rounded border-border"
                         />
-                        <span className="text-sm font-medium text-foreground">Enable forward proxy to LM Studio</span>
+                        <span className="text-sm font-medium text-foreground">
+                          Enable forward proxy to LM Studio
+                        </span>
                       </label>
                       <input
                         type="number"
@@ -751,10 +899,18 @@ export function SettingsPanel() {
                         className={cn(inputClass, "mt-2 max-w-[200px]")}
                       />
                       <div className="mt-3 flex flex-wrap gap-2">
-                        <Button type="button" onClick={() => void saveProxySettings()} className="font-semibold">
+                        <Button
+                          type="button"
+                          onClick={() => void saveProxySettings()}
+                          className="font-semibold"
+                        >
                           Apply proxy settings
                         </Button>
-                        <Button type="button" variant="secondary" onClick={() => void resetProxyToEnvironment()}>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={() => void resetProxyToEnvironment()}
+                        >
                           Clear proxy override (use env)
                         </Button>
                       </div>
@@ -770,115 +926,180 @@ export function SettingsPanel() {
                         type="password"
                         autoComplete="off"
                         placeholder={
-                          cfg.hasLmToken ? "Enter new token to replace stored value" : "Enter LM Studio API key"
+                          cfg.hasLmToken
+                            ? "Enter new token to replace stored value"
+                            : "Enter LM Studio API key"
                         }
                         value={lmTokenDraft}
                         onChange={(e) => setLmTokenDraft(e.target.value)}
                         className={inputClass}
                       />
                       <p className="mt-2 text-xs text-muted-foreground">
-                        Effective token: {cfg.hasLmToken ? "present" : "none"}. Stored in prefs:{" "}
+                        Effective token: {cfg.hasLmToken ? "present" : "none"}.
+                        Stored in prefs:{" "}
                         {cfg.lmApiTokenFromPrefs ? "yes" : "no"}.
                       </p>
                       <div className="mt-3 flex flex-wrap gap-2">
-                        <Button type="button" onClick={() => void saveLmStudioToken()} className="font-semibold">
+                        <Button
+                          type="button"
+                          onClick={() => void saveLmStudioToken()}
+                          className="font-semibold"
+                        >
                           Save token to server
                         </Button>
-                        <Button type="button" variant="secondary" onClick={() => void clearLmStudioTokenPrefs()}>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={() => void clearLmStudioTokenPrefs()}
+                        >
                           Clear stored token
                         </Button>
                       </div>
                     </Field>
                   </>
                 ) : (
-                  <p className="text-sm text-muted-foreground">Loading server config…</p>
+                  <p className="text-sm text-muted-foreground">
+                    Loading server config…
+                  </p>
                 )}
               </CardContent>
             </Card>
 
-            <Card className="overflow-hidden border-border/70 shadow-md">
-              <CardHeader className="border-b border-border/50 bg-gradient-to-br from-muted/30 to-transparent pb-4">
+            <Card className="overflow-hidden border-border/45 bg-card/25 shadow-none">
+              <CardHeader className="border-b border-border/35 bg-transparent pb-3">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">Server snapshot</h2>
+                    <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">
+                      Server snapshot
+                    </h2>
                     <CardDescription className="mt-1 text-xs leading-relaxed sm:text-sm">
-                      Read-only view of how this Node process is configured. Values come from environment and{" "}
-                      <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">server-prefs.json</code>.
+                      Read-only view of how this Node process is configured.
+                      Values come from environment and{" "}
+                      <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">
+                        server-prefs.json
+                      </code>
+                      .
                     </CardDescription>
                   </div>
-                  <PanelHelp content={help.settingsProxyDoc} label="LM URL vs bind vs proxy" />
+                  <PanelHelp
+                    content={help.settingsProxyDoc}
+                    label="LM URL vs bind vs proxy"
+                  />
                 </div>
               </CardHeader>
               <CardContent className="space-y-4 p-5 pt-6 sm:p-6">
                 <ul className="space-y-2 text-sm text-muted-foreground">
                   <li>
-                    <strong className="text-foreground/90">LM base URL</strong> — where the server calls LM Studio REST
-                    for health, sampler, and chat tests.
+                    <strong className="text-foreground/90">LM base URL</strong>{" "}
+                    — where the server calls LM Studio REST for health, sampler,
+                    and chat tests.
                   </li>
                   <li>
-                    <strong className="text-foreground/90">Dashboard bind</strong> — where the UI/API listen; separate
-                    from LM Studio&apos;s own port.
+                    <strong className="text-foreground/90">
+                      Dashboard bind
+                    </strong>{" "}
+                    — where the UI/API listen; separate from LM Studio&apos;s
+                    own port.
                   </li>
                   <li>
-                    <strong className="text-foreground/90">Optional proxy</strong> — forwards to LM Studio and records
-                    completions for analytics.
+                    <strong className="text-foreground/90">
+                      Optional proxy
+                    </strong>{" "}
+                    — forwards to LM Studio and records completions for
+                    analytics.
                   </li>
                 </ul>
                 {cfg ? (
                   <ul className="space-y-1.5 rounded-lg border border-border/40 bg-muted/10 p-4 font-mono text-[0.72rem] leading-relaxed text-muted-foreground">
                     <li>
                       Dashboard (this machine):{" "}
-                      <span className="break-all text-foreground">{cfg.dashboardLocalUrl}</span>
+                      <span className="break-all text-foreground">
+                        {cfg.dashboardLocalUrl}
+                      </span>
                     </li>
                     <li>
                       LAN IPv4 URLs:{" "}
                       {cfg.dashboardLanUrls.length ? (
-                        <span className="break-all text-foreground">{cfg.dashboardLanUrls.join(", ")}</span>
+                        <span className="break-all text-foreground">
+                          {cfg.dashboardLanUrls.join(", ")}
+                        </span>
                       ) : (
                         <span className="text-foreground">none detected</span>
                       )}
                     </li>
                     <li>
-                      LM_BASE_URL: <span className="break-all text-foreground">{cfg.lmBaseUrl}</span>
+                      LM_BASE_URL:{" "}
+                      <span className="break-all text-foreground">
+                        {cfg.lmBaseUrl}
+                      </span>
                     </li>
                     <li>
-                      lms binary: <span className="break-all text-foreground">{cfg.resolvedLmsBinary}</span>
+                      lms binary:{" "}
+                      <span className="break-all text-foreground">
+                        {cfg.resolvedLmsBinary}
+                      </span>
                     </li>
-                    <li>LM API token: {cfg.hasLmToken ? "configured" : "not set"} (prefs: {cfg.lmApiTokenFromPrefs ? "yes" : "no"})</li>
-                    <li>Sample interval: {cfg.sampleIntervalMs} ms (LM poll {cfg.lmPollIntervalMs} ms)</li>
+                    <li>
+                      LM API token: {cfg.hasLmToken ? "configured" : "not set"}{" "}
+                      (prefs: {cfg.lmApiTokenFromPrefs ? "yes" : "no"})
+                    </li>
+                    <li>
+                      Sample interval: {cfg.sampleIntervalMs} ms (LM poll{" "}
+                      {cfg.lmPollIntervalMs} ms)
+                    </li>
                     <li>Metrics JSON cap: {cfg.metricsJsonMaxChars} chars</li>
                     <li>Retention: {cfg.retentionDays} days</li>
                     <li>
-                      macmon: {cfg.lmDashMacmon} ({cfg.lmDashMacmonIntervalMs} ms) · powermetrics: {cfg.lmDashPowermetrics}{" "}
-                      ({cfg.lmDashPowermetricsIntervalMs} ms, fan {cfg.lmDashPowermetricsFan})
+                      macmon: {cfg.lmDashMacmon} ({cfg.lmDashMacmonIntervalMs}{" "}
+                      ms) · powermetrics: {cfg.lmDashPowermetrics} (
+                      {cfg.lmDashPowermetricsIntervalMs} ms, fan{" "}
+                      {cfg.lmDashPowermetricsFan})
                     </li>
-                    <li>Mutations require API key: {cfg.mutationsRequireApiKey ? "yes" : "no"}</li>
-                    {cfg.mutationsRequireApiKey && cfg.trustPrivateNetworkForApiKey != null ? (
+                    <li>
+                      Mutations require API key:{" "}
+                      {cfg.mutationsRequireApiKey ? "yes" : "no"}
+                    </li>
+                    {cfg.mutationsRequireApiKey &&
+                    cfg.trustPrivateNetworkForApiKey != null ? (
                       <li>
-                        LAN auto API key (private ranges): {cfg.trustPrivateNetworkForApiKey ? "yes" : "no"}
+                        LAN auto API key (private ranges):{" "}
+                        {cfg.trustPrivateNetworkForApiKey ? "yes" : "no"}
                       </li>
                     ) : null}
-                    <li>Reads require API key: {cfg.requireApiKeyForReads ? "yes" : "no"}</li>
+                    <li>
+                      Reads require API key:{" "}
+                      {cfg.requireApiKeyForReads ? "yes" : "no"}
+                    </li>
                     <li>
                       Server appearance default:{" "}
-                      <span className="text-foreground">{cfg.themeMode}</span> — client theme is under{" "}
-                      <a href="#settings-tab-appearance" className="text-primary underline-offset-2 hover:underline">
+                      <span className="text-foreground">{cfg.themeMode}</span> —
+                      client theme is under{" "}
+                      <a
+                        href="#settings-tab-appearance"
+                        className="text-primary underline-offset-2 hover:underline"
+                      >
                         Look &amp; feel
                       </a>
                       .
                     </li>
                     <li>
-                      Proxy: {cfg.proxyEnabled ? `enabled (${cfg.proxyLocalUrl ?? `port ${cfg.proxyPort ?? "—"}`})` : "disabled"}
-                      {" "}
-                      (env default {cfg.envProxyEnabled ? "on" : "off"}, port {cfg.envProxyPort})
+                      Proxy:{" "}
+                      {cfg.proxyEnabled
+                        ? `enabled (${cfg.proxyLocalUrl ?? `port ${cfg.proxyPort ?? "—"}`})`
+                        : "disabled"}{" "}
+                      (env default {cfg.envProxyEnabled ? "on" : "off"}, port{" "}
+                      {cfg.envProxyPort})
                     </li>
                   </ul>
                 ) : null}
                 {cfg ? (
                   <div className="rounded-lg border border-dashed border-border/60 bg-background/50 p-3">
-                    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Proxy base (hint)</p>
+                    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                      Proxy base (hint)
+                    </p>
                     <pre className="mt-2 overflow-x-auto font-mono text-[0.72rem] text-foreground">
-                      {cfg.proxyLocalUrl ?? `http://${hostHint}:${cfg.proxyPort ?? "<PROXY_PORT>"}`}
+                      {cfg.proxyLocalUrl ??
+                        `http://${hostHint}:${cfg.proxyPort ?? "<PROXY_PORT>"}`}
                     </pre>
                   </div>
                 ) : null}
@@ -886,23 +1107,39 @@ export function SettingsPanel() {
             </Card>
           </TabsContent>
 
-          <TabsContent value="telemetry" className="mt-0 space-y-6 outline-none" id="settings-telemetry">
-            <Card className="overflow-hidden border-border/70 shadow-md">
-              <CardHeader className="border-b border-border/50 bg-gradient-to-br from-muted/30 to-transparent pb-4">
+          <TabsContent
+            value="telemetry"
+            className="mt-0 space-y-6 outline-none"
+            id="settings-telemetry"
+          >
+            <Card className="overflow-hidden border-border/45 bg-card/25 shadow-none">
+              <CardHeader className="border-b border-border/35 bg-transparent pb-3">
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">
                       Sampling &amp; hardware telemetry
                     </h2>
                     <CardDescription className="mt-1 text-xs leading-relaxed sm:text-sm">
-                      Tune intervals, caps, and optional macOS collectors. Values merge{" "}
-                      <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">server-prefs.json</code> over
-                      process environment; each field shows its matching{" "}
-                      <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">LM_*</code> /{" "}
-                      <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">SAMPLE_*</code> variable.
+                      Tune intervals, caps, and optional macOS collectors.
+                      Values merge{" "}
+                      <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">
+                        server-prefs.json
+                      </code>{" "}
+                      over process environment; each field shows its matching{" "}
+                      <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">
+                        LM_*
+                      </code>{" "}
+                      /{" "}
+                      <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">
+                        SAMPLE_*
+                      </code>{" "}
+                      variable.
                     </CardDescription>
                   </div>
-                  <PanelHelp content={help.settingsTelemetry} label="About telemetry settings" />
+                  <PanelHelp
+                    content={help.settingsTelemetry}
+                    label="About telemetry settings"
+                  />
                 </div>
               </CardHeader>
               <CardContent className="p-5 pt-2 sm:p-6 sm:pt-3">
@@ -914,28 +1151,40 @@ export function SettingsPanel() {
                     reportError={reportSettingsError}
                   />
                 ) : (
-                  <p className="text-sm text-muted-foreground">Loading server config…</p>
+                  <p className="text-sm text-muted-foreground">
+                    Loading server config…
+                  </p>
                 )}
               </CardContent>
             </Card>
           </TabsContent>
 
           <TabsContent value="tools" className="mt-0 space-y-6 outline-none">
-            <Card className="overflow-hidden border-border/70 shadow-md">
-              <CardHeader className="border-b border-border/50 bg-gradient-to-br from-muted/30 to-transparent pb-4">
+            <Card className="overflow-hidden border-border/45 bg-card/25 shadow-none">
+              <CardHeader className="border-b border-border/35 bg-transparent pb-3">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">Model defaults</h2>
+                    <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">
+                      Model defaults
+                    </h2>
                     <CardDescription className="mt-1 text-xs leading-relaxed sm:text-sm">
-                      Load-form defaults and recent model keys live in server preferences.
+                      Load-form defaults and recent model keys live in server
+                      preferences.
                     </CardDescription>
                   </div>
-                  <PanelHelp content={help.settingsModelDefaults} label="About model defaults" />
+                  <PanelHelp
+                    content={help.settingsModelDefaults}
+                    label="About model defaults"
+                  />
                 </div>
               </CardHeader>
               <CardContent className="p-5 pt-6 sm:p-6">
                 <Button variant="outline" asChild className="font-semibold">
-                  <NavLink to="/models" className="inline-flex items-center gap-2" onClick={() => close()}>
+                  <NavLink
+                    to="/models"
+                    className="inline-flex items-center gap-2"
+                    onClick={() => close()}
+                  >
                     Open Models
                     <ArrowRight className="h-3.5 w-3.5 opacity-70" />
                   </NavLink>
@@ -943,21 +1192,30 @@ export function SettingsPanel() {
               </CardContent>
             </Card>
 
-            <Card className="overflow-hidden border-border/70 shadow-md">
-              <CardHeader className="border-b border-border/50 bg-gradient-to-br from-muted/30 to-transparent pb-4">
+            <Card className="overflow-hidden border-border/45 bg-card/25 shadow-none">
+              <CardHeader className="border-b border-border/35 bg-transparent pb-3">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">Diagnostics</h2>
+                    <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">
+                      Diagnostics
+                    </h2>
                     <CardDescription className="mt-1 text-xs leading-relaxed sm:text-sm">
-                      Exercise LM Studio chat completions and manage the local <code className="font-mono text-[0.7rem]">lms</code>{" "}
+                      Exercise LM Studio chat completions and manage the local{" "}
+                      <code className="font-mono text-[0.7rem]">lms</code>{" "}
                       server process.
                     </CardDescription>
                   </div>
-                  <PanelHelp content={help.modelsLoad} label="About chat test" />
+                  <PanelHelp
+                    content={help.modelsLoad}
+                    label="About chat test"
+                  />
                 </div>
               </CardHeader>
               <CardContent className="space-y-4 p-5 pt-6 sm:p-6">
-                <Field label="Model id" hint="Passed to the chat test endpoint as the model identifier.">
+                <Field
+                  label="Model id"
+                  hint="Passed to the chat test endpoint as the model identifier."
+                >
                   <input
                     value={chatModel}
                     onChange={(e) => setChatModel(e.target.value)}
@@ -966,13 +1224,25 @@ export function SettingsPanel() {
                   />
                 </Field>
                 <div className="flex flex-wrap gap-2">
-                  <Button type="button" onClick={() => void runChatTest()} className="font-semibold">
+                  <Button
+                    type="button"
+                    onClick={() => void runChatTest()}
+                    className="font-semibold"
+                  >
                     Send test chat
                   </Button>
-                  <Button type="button" variant="secondary" onClick={() => void serverAction("/api/lms/server/start")}>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => void serverAction("/api/lms/server/start")}
+                  >
                     lms server start
                   </Button>
-                  <Button type="button" variant="destructive" onClick={() => void serverAction("/api/lms/server/stop")}>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    onClick={() => void serverAction("/api/lms/server/stop")}
+                  >
                     lms server stop
                   </Button>
                 </div>

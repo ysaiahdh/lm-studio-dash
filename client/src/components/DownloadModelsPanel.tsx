@@ -8,7 +8,6 @@ import { useReportError } from "../context/ErrorToastContext";
 import { toErrMessage } from "../lib/errors";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
 type HfSearchRow = {
@@ -101,16 +100,23 @@ function HfModelSideCard({
   loading,
   error,
   modelIdHint,
+  className,
 }: {
   vm: HfCardVm | null;
   loading: boolean;
   error: string | null;
   modelIdHint: string | null;
+  className?: string;
 }) {
   return (
-    <Card className="border-border/80 shadow-sm lg:sticky lg:top-4">
-      <CardHeader className="space-y-1 pb-3">
-        <CardTitle className="text-base">Model card</CardTitle>
+    <div
+      className={cn(
+        "flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-border/45 bg-muted/[0.04] shadow-none",
+        className,
+      )}
+    >
+      <div className="shrink-0 space-y-1 border-b border-border/35 px-4 pb-3 pt-4">
+        <h3 className="text-base font-semibold tracking-tight">Model card</h3>
         <p className="text-sm text-muted-foreground">
           From the public{" "}
           <a className="text-primary underline-offset-2 hover:underline" href="https://huggingface.co/docs/api">
@@ -118,8 +124,8 @@ function HfModelSideCard({
           </a>{" "}
           (<code className="text-xs">/api/models/…</code>), updated as you type a valid <code className="text-xs">org/model</code> id.
         </p>
-      </CardHeader>
-      <CardContent className="space-y-3 pt-0">
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col space-y-3 px-4 pb-4 pt-3">
         {!modelIdHint && !loading && (
           <p className="text-sm text-muted-foreground">
             Type or pick a catalog id like <code className="text-xs">microsoft/phi-2</code> to load the card.
@@ -178,8 +184,9 @@ function HfModelSideCard({
             </a>
           </div>
         )}
-      </CardContent>
-    </Card>
+        <div className="min-h-0 flex-1" aria-hidden />
+      </div>
+    </div>
   );
 }
 
@@ -323,23 +330,20 @@ export function DownloadModelsPanel() {
   return (
     <div
       ref={rootRef}
-      className={cn(
-        "grid gap-4 grid-cols-1 items-start",
-        "lg:grid-cols-[minmax(0,1.05fr)_minmax(240px,320px)_minmax(0,1fr)] lg:gap-6"
-      )}
+      className={cn("grid grid-cols-1 gap-4 items-stretch", "lg:grid-cols-2 lg:gap-6")}
     >
-      <Card className="overflow-visible border-border/80 shadow-sm">
-        <CardHeader className="space-y-1 pb-3">
+      <div className="flex h-full min-h-0 flex-col overflow-visible rounded-xl border border-border/45 bg-muted/[0.04] shadow-none">
+        <div className="shrink-0 space-y-1 border-b border-border/35 px-4 pb-3 pt-4">
           <div className="flex items-start justify-between gap-2">
-            <CardTitle className="text-base">Pull from Hugging Face</CardTitle>
+            <h3 className="text-base font-semibold tracking-tight">Pull from Hugging Face</h3>
             <PanelHelp content={help.downloadsStream} label="About downloads" />
           </div>
           <p className="text-sm text-muted-foreground">
-            Search picks from the public HF catalog; <code className="text-xs">lms get</code> streams in the last
-            column. The <strong>model card</strong> uses the same Hub metadata as the Models library.
+            Search picks from the public HF catalog; <code className="text-xs">lms get</code> streams below. The{" "}
+            <strong>model card</strong> uses the same Hub metadata as the Models library.
           </p>
-        </CardHeader>
-        <CardContent className="space-y-4 pt-0">
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col space-y-4 px-4 pb-4 pt-3">
           <div className="space-y-1.5">
             <label className="text-sm font-medium leading-none">Model id</label>
             <div className="relative">
@@ -428,21 +432,22 @@ export function DownloadModelsPanel() {
               {busy ? "Downloading…" : "Start download"}
             </Button>
           </div>
-        </CardContent>
-      </Card>
+          <div className="min-h-0 flex-1" aria-hidden />
+        </div>
+      </div>
 
       <HfModelSideCard vm={hfVm} loading={hfLoading} error={hfErr} modelIdHint={normId} />
 
-      <Card className="border-border/80 shadow-sm">
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">Stream output</CardTitle>
-        </CardHeader>
-        <CardContent className="pt-0">
-          <pre className="log max-h-[min(52vh,420px)] min-h-[200px] overflow-auto rounded-md border bg-muted/20 p-3 text-[0.72rem] leading-relaxed">
+      <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border/45 bg-muted/[0.04] shadow-none lg:col-span-2">
+        <div className="shrink-0 border-b border-border/35 px-4 pb-3 pt-4">
+          <h3 className="text-base font-semibold tracking-tight">Stream output</h3>
+        </div>
+        <div className="min-h-0 flex-1 px-4 pb-4 pt-3">
+          <pre className="log max-h-[min(52vh,420px)] min-h-[min(12rem,28vh)] w-full overflow-auto rounded-md border border-border/40 bg-muted/15 p-3 text-[0.72rem] leading-relaxed">
             {log || "—"}
           </pre>
-        </CardContent>
-      </Card>
+        </div>
+      </div>
     </div>
   );
 }

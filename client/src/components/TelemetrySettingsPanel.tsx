@@ -285,8 +285,8 @@ export function TelemetrySettingsPanel({
 
   return (
     <div className="space-y-6">
-      <Card className="overflow-hidden border-border/70 shadow-md">
-        <CardHeader className="border-b border-border/50 bg-gradient-to-br from-muted/30 to-transparent pb-4">
+      <Card className="overflow-hidden border-border/45 bg-card/25 shadow-none">
+        <CardHeader className="border-b border-border/35 bg-transparent pb-3">
           <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">Sampler &amp; LM polling</h2>
           <CardDescription className="text-xs leading-relaxed sm:text-sm">
             How often metrics are written and how often LM Studio REST is probed. LM poll interval cannot be shorter than
@@ -368,8 +368,8 @@ export function TelemetrySettingsPanel({
         </CardContent>
       </Card>
 
-      <Card className="overflow-hidden border-border/70 shadow-md">
-        <CardHeader className="border-b border-border/50 bg-gradient-to-br from-muted/30 to-transparent pb-4">
+      <Card className="overflow-hidden border-border/45 bg-card/25 shadow-none">
+        <CardHeader className="border-b border-border/35 bg-transparent pb-3">
           <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">Metrics storage</h2>
           <CardDescription className="text-xs leading-relaxed sm:text-sm">
             SQLite row size guard and how long raw samples are kept.
@@ -427,8 +427,8 @@ export function TelemetrySettingsPanel({
         </CardContent>
       </Card>
 
-      <Card className="overflow-hidden border-border/70 shadow-md">
-        <CardHeader className="border-b border-border/50 bg-gradient-to-br from-muted/30 to-transparent pb-4">
+      <Card className="overflow-hidden border-border/45 bg-card/25 shadow-none">
+        <CardHeader className="border-b border-border/35 bg-transparent pb-3">
           <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">powermetrics (macOS)</h2>
           <CardDescription className="text-xs leading-relaxed sm:text-sm">
             Optional root helper for package power and SMC fan sampling. Binary path stays on{" "}
@@ -500,8 +500,8 @@ export function TelemetrySettingsPanel({
         </CardContent>
       </Card>
 
-      <Card className="overflow-hidden border-border/70 shadow-md">
-        <CardHeader className="border-b border-border/50 bg-gradient-to-br from-muted/30 to-transparent pb-4">
+      <Card className="overflow-hidden border-border/45 bg-card/25 shadow-none">
+        <CardHeader className="border-b border-border/35 bg-transparent pb-3">
           <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">macmon (Apple Silicon)</h2>
           <CardDescription className="text-xs leading-relaxed sm:text-sm">
             Sudo-less IOReport power and GPU load from the{" "}

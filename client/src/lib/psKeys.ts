@@ -18,8 +18,6 @@ export function extractLoadedModelKeys(ps: unknown): string[] {
       const o = node as Record<string, unknown>;
       add(o.modelKey);
       add(o.path);
-      add(o.id);
-      add(o.name);
       add(o.model);
       if (o.models) walk(o.models, depth + 1);
       if (o.data) walk(o.data, depth + 1);

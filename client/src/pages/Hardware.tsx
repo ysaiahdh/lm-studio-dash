@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+} from "react";
 import {
   Area,
   AreaChart,
@@ -12,6 +19,15 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import {
+  Battery,
+  BatteryCharging,
+  Cpu,
+  Fan,
+  MemoryStick,
+  type LucideIcon,
+  Zap,
+} from "lucide-react";
 import { SampleTooltip } from "../components/charts/SampleTooltip";
 import { apiFetch } from "../lib/api";
 import { isAbortError, toErrMessage } from "../lib/errors";
@@ -37,13 +53,22 @@ type ChartRow = {
   gpu_fan_speed: number | null;
   gpu_fan_unit: string | null;
   lm_api_ok: number | null;
-  power_system_watts: number | null;
+  power_platform_watts: number | null;
   power_cpu_watts: number | null;
   power_gpu_watts: number | null;
   hw_cpu_temp_c?: number | null;
   hw_gpu_temp_c?: number | null;
   batt_power_in_w?: number | null;
   batt_power_out_w?: number | null;
+};
+
+type WindowAvgTile = {
+  id: string;
+  label: string;
+  value: string;
+  hint: string;
+  accent: string;
+  Icon: LucideIcon;
 };
 
 type LatestRow = {
@@ -55,7 +80,7 @@ type LatestRow = {
   gpu_util: number | null;
   gpu_fan_speed: number | null;
   gpu_fan_unit: string | null;
-  power_system_watts: number | null;
+  power_platform_watts: number | null;
   power_cpu_watts: number | null;
   power_gpu_watts: number | null;
   batt_power_in_w: number | null;
@@ -84,7 +109,13 @@ function SpeedometerGauge(props: {
   const rotDeg = -180 * (1 - f);
   const rimGradId = `hw-rim-${uid}`;
 
-  const tickLines: { x1: number; y1: number; x2: number; y2: number; major: boolean }[] = [];
+  const tickLines: {
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    major: boolean;
+  }[] = [];
   for (let i = 0; i <= 20; i++) {
     const t = i / 20;
     const rad = Math.PI * (1 - t);
@@ -107,9 +138,18 @@ function SpeedometerGauge(props: {
       <svg className="hw-speedo-svg" viewBox="0 0 120 86" aria-hidden>
         <defs>
           <linearGradient id={rimGradId} x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="color-mix(in srgb, var(--border) 70%, transparent)" />
-            <stop offset="50%" stopColor="color-mix(in srgb, var(--panel-solid) 55%, transparent)" />
-            <stop offset="100%" stopColor="color-mix(in srgb, var(--border) 70%, transparent)" />
+            <stop
+              offset="0%"
+              stopColor="color-mix(in srgb, var(--border) 70%, transparent)"
+            />
+            <stop
+              offset="50%"
+              stopColor="color-mix(in srgb, var(--panel-solid) 55%, transparent)"
+            />
+            <stop
+              offset="100%"
+              stopColor="color-mix(in srgb, var(--border) 70%, transparent)"
+            />
           </linearGradient>
         </defs>
         <path
@@ -135,7 +175,11 @@ function SpeedometerGauge(props: {
             y1={ln.y1}
             x2={ln.x2}
             y2={ln.y2}
-            className={ln.major ? "hw-speedo-tick hw-speedo-tick--major" : "hw-speedo-tick"}
+            className={
+              ln.major
+                ? "hw-speedo-tick hw-speedo-tick--major"
+                : "hw-speedo-tick"
+            }
           />
         ))}
         <path
@@ -150,14 +194,55 @@ function SpeedometerGauge(props: {
           opacity={0.35}
         />
         <g transform={`translate(${cx},${cy}) rotate(${rotDeg})`}>
-          <polygon className="hw-speedo-needle" points={`0,-2.5 ${needleLen},0 0,2.5`} fill={accent} />
+          <polygon
+            className="hw-speedo-needle"
+            points={`0,-2.5 ${needleLen},0 0,2.5`}
+            fill={accent}
+          />
         </g>
         <circle className="hw-speedo-hub" cx={cx} cy={cy} r={5} />
-        <circle className="hw-speedo-hub-ring" cx={cx} cy={cy} r={5} fill="none" stroke={accent} strokeWidth="1.5" />
+        <circle
+          className="hw-speedo-hub-ring"
+          cx={cx}
+          cy={cy}
+          r={5}
+          fill="none"
+          stroke={accent}
+          strokeWidth="1.5"
+        />
       </svg>
       <div className="hw-speedo-value">{display}</div>
       {capLine ? <div className="hw-speedo-cap">{capLine}</div> : null}
     </div>
+  );
+}
+
+type HardwareHistoryTab =
+  | "cpu"
+  | "power"
+  | "gpu"
+  | "temp"
+  | "memory"
+  | "network"
+  | "disk";
+
+function HardwareHistoryTabButton({
+  active,
+  label,
+  onClick,
+}: {
+  active: boolean;
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={"segment" + (active ? " segment-active" : "")}
+      onClick={onClick}
+    >
+      {label}
+    </button>
   );
 }
 
@@ -191,15 +276,21 @@ export default function Hardware() {
       to: String(Date.now()),
       viaProxy: "any",
     });
-    void apiFetch<{ rows: { model: string }[] }>(`/api/analytics/models?${qs}`, { signal: ac.signal })
+    void apiFetch<{ rows: { model: string }[] }>(
+      `/api/analytics/models?${qs}`,
+      { signal: ac.signal },
+    )
       .then((r) => setWideCatalog(r.rows.map((x) => x.model).filter(Boolean)))
       .catch(() => {});
     return () => ac.abort();
   }, []);
 
   const modelPickList = useMemo(
-    () => [...new Set([...modelChoices, ...wideCatalog])].sort((a, b) => a.localeCompare(b)),
-    [modelChoices, wideCatalog]
+    () =>
+      [...new Set([...modelChoices, ...wideCatalog])].sort((a, b) =>
+        a.localeCompare(b),
+      ),
+    [modelChoices, wideCatalog],
   );
 
   const modelSelectValue = useMemo(() => {
@@ -220,11 +311,17 @@ export default function Hardware() {
       if (modelKey.trim()) hwQ.set("modelKey", modelKey.trim());
       try {
         const [chart, names, live] = await Promise.all([
-          apiFetch<{ bucketMs: number; rows: ChartRow[] }>(`/api/metrics/hardware?${hwQ}`, { signal }),
-          apiFetch<{ rows: { model: string }[] }>(`/api/analytics/models?${rangeQ}`, { signal }).catch(
-            () => ({ rows: [] as { model: string }[] })
+          apiFetch<{ bucketMs: number; rows: ChartRow[] }>(
+            `/api/metrics/hardware?${hwQ}`,
+            { signal },
           ),
-          apiFetch<{ row: LatestRow | null }>(`/api/metrics/latest`, { signal }).catch(() => ({
+          apiFetch<{ rows: { model: string }[] }>(
+            `/api/analytics/models?${rangeQ}`,
+            { signal },
+          ).catch(() => ({ rows: [] as { model: string }[] })),
+          apiFetch<{ row: LatestRow | null }>(`/api/metrics/latest`, {
+            signal,
+          }).catch(() => ({
             row: null as LatestRow | null,
           })),
         ]);
@@ -237,7 +334,7 @@ export default function Hardware() {
         reportError(toErrMessage(e), { title: "Hardware metrics" });
       }
     },
-    [range.from, range.to, modelKey, reportError]
+    [range.from, range.to, modelKey, reportError],
   );
 
   useEffect(() => {
@@ -257,11 +354,12 @@ export default function Hardware() {
         memGiB: r.mem_used_bytes != null ? r.mem_used_bytes / 1024 ** 3 : null,
         netDown: r.net_rx_bps != null ? r.net_rx_bps / 1024 : null,
         netUp: r.net_tx_bps != null ? r.net_tx_bps / 1024 : null,
-        diskGiB: r.disk_free_bytes != null ? r.disk_free_bytes / 1024 ** 3 : null,
+        diskGiB:
+          r.disk_free_bytes != null ? r.disk_free_bytes / 1024 ** 3 : null,
         gpuUtil: r.gpu_util ?? null,
         gpuFan: r.gpu_fan_speed ?? null,
         apiOk: r.lm_api_ok == null ? 1 : r.lm_api_ok,
-        pSys: r.power_system_watts ?? null,
+        pPlatform: r.power_platform_watts ?? null,
         pCpu: r.power_cpu_watts ?? null,
         pGpu: r.power_gpu_watts ?? null,
         hwCpuTemp: r.hw_cpu_temp_c ?? null,
@@ -269,13 +367,14 @@ export default function Hardware() {
         battIn: r.batt_power_in_w ?? null,
         battOut: r.batt_power_out_w ?? null,
       })),
-    [rows]
+    [rows],
   );
 
   const memCapGiB = useMemo(() => {
     let cap = 0;
     for (const r of rows) {
-      if (r.mem_total_bytes != null) cap = Math.max(cap, r.mem_total_bytes / 1024 ** 3);
+      if (r.mem_total_bytes != null)
+        cap = Math.max(cap, r.mem_total_bytes / 1024 ** 3);
     }
     const lt = latest?.mem_total_bytes;
     if (lt != null) cap = Math.max(cap, lt / 1024 ** 3);
@@ -287,23 +386,27 @@ export default function Hardware() {
   const diskCapGiB = useMemo(() => {
     let cap = 0;
     for (const r of rows) {
-      if (r.disk_total_bytes != null) cap = Math.max(cap, r.disk_total_bytes / 1024 ** 3);
+      if (r.disk_total_bytes != null)
+        cap = Math.max(cap, r.disk_total_bytes / 1024 ** 3);
     }
     const lt = latest?.disk_total_bytes;
     if (lt != null) cap = Math.max(cap, lt / 1024 ** 3);
     if (cap > 0) return cap;
-    const peak = hardwareSeries.reduce((m, d) => Math.max(m, d.diskGiB ?? 0), 0);
+    const peak = hardwareSeries.reduce(
+      (m, d) => Math.max(m, d.diskGiB ?? 0),
+      0,
+    );
     return peak > 0 ? peak * 1.06 : 256;
   }, [rows, latest, hardwareSeries]);
 
   const powerGaugeCapW = useMemo(() => {
     let m = 0;
     for (const d of hardwareSeries) {
-      if (d.pSys != null) m = Math.max(m, d.pSys);
+      if (d.pPlatform != null) m = Math.max(m, d.pPlatform);
       if (d.pCpu != null) m = Math.max(m, d.pCpu);
       if (d.pGpu != null) m = Math.max(m, d.pGpu);
     }
-    const l = latest?.power_system_watts;
+    const l = latest?.power_platform_watts;
     if (l != null) m = Math.max(m, l);
     const lc = latest?.power_cpu_watts;
     const lg = latest?.power_gpu_watts;
@@ -337,35 +440,52 @@ export default function Hardware() {
 
   const hasPeCpu = useMemo(
     () => hardwareSeries.some((d) => d.cpuPerf != null || d.cpuEff != null),
-    [hardwareSeries]
+    [hardwareSeries],
   );
 
   const hasPowerWatts = useMemo(
     () =>
       hardwareSeries.some(
-        (d) => d.pSys != null || d.pCpu != null || d.pGpu != null || d.battIn != null || d.battOut != null
+        (d) =>
+          d.pPlatform != null ||
+          d.pCpu != null ||
+          d.pGpu != null ||
+          d.battIn != null ||
+          d.battOut != null,
       ),
-    [hardwareSeries]
+    [hardwareSeries],
   );
 
   const hasBattFlow = useMemo(
     () => hardwareSeries.some((d) => d.battIn != null || d.battOut != null),
-    [hardwareSeries]
+    [hardwareSeries],
   );
 
-  const hasFanRpm = useMemo(() => hardwareSeries.some((d) => d.gpuFan != null), [hardwareSeries]);
+  const hasFanRpm = useMemo(
+    () => hardwareSeries.some((d) => d.gpuFan != null),
+    [hardwareSeries],
+  );
 
-  const showPowerChart = useMemo(() => hasPowerWatts || hasFanRpm, [hasPowerWatts, hasFanRpm]);
+  const showPowerChart = useMemo(
+    () => hasPowerWatts || hasFanRpm,
+    [hasPowerWatts, hasFanRpm],
+  );
 
-  const hasGpuUtil = useMemo(() => hardwareSeries.some((d) => d.gpuUtil != null), [hardwareSeries]);
+  const hasGpuUtil = useMemo(
+    () => hardwareSeries.some((d) => d.gpuUtil != null),
+    [hardwareSeries],
+  );
 
   const hasDieTemp = useMemo(
-    () => hardwareSeries.some((d) => d.hwCpuTemp != null || d.hwGpuTemp != null),
-    [hardwareSeries]
+    () =>
+      hardwareSeries.some((d) => d.hwCpuTemp != null || d.hwGpuTemp != null),
+    [hardwareSeries],
   );
 
   const cpuYDomain = useMemo((): [number, number] => {
-    const keys = hasPeCpu ? (["cpu", "cpuPerf", "cpuEff"] as const) : (["cpu"] as const);
+    const keys = hasPeCpu
+      ? (["cpu", "cpuPerf", "cpuEff"] as const)
+      : (["cpu"] as const);
     const ext = dataExtent(hardwareSeries, keys);
     if (!ext) return [0, 100];
     let lo = Math.max(0, ext[0]);
@@ -375,7 +495,13 @@ export default function Hardware() {
   }, [hardwareSeries, hasPeCpu]);
 
   const powerYDomain = useMemo((): [number, number] => {
-    const ext = dataExtent(hardwareSeries, ["pSys", "pCpu", "pGpu", "battIn", "battOut"]);
+    const ext = dataExtent(hardwareSeries, [
+      "pPlatform",
+      "pCpu",
+      "pGpu",
+      "battIn",
+      "battOut",
+    ]);
     if (!ext) return [0, 1];
     const [lo, hi] = ext;
     const lo2 = lo >= 0 ? lo : 0;
@@ -407,7 +533,9 @@ export default function Hardware() {
   }, [hardwareSeries, memCapGiB]);
 
   const netYDomain = useMemo((): [number, number] => {
-    const ext = dataExtent(hardwareSeries, ["netDown", "netUp"], { padRatio: 0.06 });
+    const ext = dataExtent(hardwareSeries, ["netDown", "netUp"], {
+      padRatio: 0.06,
+    });
     if (!ext) return [0, 1];
     const [lo, hi] = ext;
     const lo2 = Math.max(0, lo);
@@ -422,18 +550,38 @@ export default function Hardware() {
   }, [hardwareSeries, diskCapGiB]);
 
   const dieTempYDomain = useMemo((): [number, number] => {
-    const ext = dataExtent(hardwareSeries, ["hwCpuTemp", "hwGpuTemp"], { padRatio: 0.06 });
+    const ext = dataExtent(hardwareSeries, ["hwCpuTemp", "hwGpuTemp"], {
+      padRatio: 0.06,
+    });
     if (!ext) return [30, 100];
     const [lo, hi] = ext;
     return [Math.max(0, lo - 1), Math.min(120, hi + 2)];
   }, [hardwareSeries]);
 
-  const avgCpu = useMemo(() => windowMean(hardwareSeries.map((d) => d.cpu)), [hardwareSeries]);
-  const avgMemGiB = useMemo(() => windowMean(hardwareSeries.map((d) => d.memGiB)), [hardwareSeries]);
-  const avgSysW = useMemo(() => windowMean(hardwareSeries.map((d) => d.pSys)), [hardwareSeries]);
-  const avgBattIn = useMemo(() => windowMean(hardwareSeries.map((d) => d.battIn)), [hardwareSeries]);
-  const avgBattOut = useMemo(() => windowMean(hardwareSeries.map((d) => d.battOut)), [hardwareSeries]);
-  const avgFan = useMemo(() => windowMean(hardwareSeries.map((d) => d.gpuFan)), [hardwareSeries]);
+  const avgCpu = useMemo(
+    () => windowMean(hardwareSeries.map((d) => d.cpu)),
+    [hardwareSeries],
+  );
+  const avgMemGiB = useMemo(
+    () => windowMean(hardwareSeries.map((d) => d.memGiB)),
+    [hardwareSeries],
+  );
+  const avgPlatformW = useMemo(
+    () => windowMean(hardwareSeries.map((d) => d.pPlatform)),
+    [hardwareSeries],
+  );
+  const avgBattIn = useMemo(
+    () => windowMean(hardwareSeries.map((d) => d.battIn)),
+    [hardwareSeries],
+  );
+  const avgBattOut = useMemo(
+    () => windowMean(hardwareSeries.map((d) => d.battOut)),
+    [hardwareSeries],
+  );
+  const avgFan = useMemo(
+    () => windowMean(hardwareSeries.map((d) => d.gpuFan)),
+    [hardwareSeries],
+  );
 
   const latestMemTotal = latest?.mem_total_bytes ?? null;
   const latestMemUsed = latest?.mem_used_bytes ?? null;
@@ -445,18 +593,20 @@ export default function Hardware() {
   const latestGpu = latest?.gpu_util ?? null;
   const latestFan = latest?.gpu_fan_speed ?? null;
   const latestFanUnit = latest?.gpu_fan_unit?.trim() || "";
-  const latestSysW = latest?.power_system_watts ?? null;
+  const latestPlatformW = latest?.power_platform_watts ?? null;
   const latestChipW =
-    latest != null ? (latest.power_cpu_watts ?? 0) + (latest.power_gpu_watts ?? 0) : 0;
-  const displaySysW =
-    latestSysW != null && latestSysW > 0
-      ? `${latestSysW.toFixed(1)} W`
+    latest != null
+      ? (latest.power_cpu_watts ?? 0) + (latest.power_gpu_watts ?? 0)
+      : 0;
+  const displayPlatformW =
+    latestPlatformW != null && latestPlatformW > 0
+      ? `${latestPlatformW.toFixed(1)} W`
       : latestChipW > 0.001
         ? `Σ ${latestChipW.toFixed(2)} W`
         : "—";
-  const sysGaugeFrac =
-    latestSysW != null && latestSysW > 0
-      ? latestSysW / powerGaugeCapW
+  const platformGaugeFrac =
+    latestPlatformW != null && latestPlatformW > 0
+      ? latestPlatformW / powerGaugeCapW
       : latestChipW > 0
         ? latestChipW / powerGaugeCapW
         : 0;
@@ -468,13 +618,79 @@ export default function Hardware() {
       ? `~${(bucketMs / 3600000).toFixed(1)} h buckets`
       : `~${Math.round(bucketMs / 60000)} min buckets`;
 
-  const trendParts: string[] = [];
-  if (avgCpu != null) trendParts.push(`CPU μ ${avgCpu.toFixed(1)}%`);
-  if (avgMemGiB != null) trendParts.push(`RAM μ ${avgMemGiB.toFixed(2)} GiB`);
-  if (avgSysW != null) trendParts.push(`Sys μ ${avgSysW.toFixed(1)} W`);
-  if (avgBattIn != null) trendParts.push(`Batt in μ ${avgBattIn.toFixed(2)} W`);
-  if (avgBattOut != null) trendParts.push(`Batt out μ ${avgBattOut.toFixed(2)} W`);
-  if (avgFan != null) trendParts.push(`Fan μ ${avgFan.toFixed(0)}`);
+  const windowAvgTiles = useMemo((): WindowAvgTile[] => {
+    const tiles: WindowAvgTile[] = [];
+    if (avgCpu != null) {
+      tiles.push({
+        id: "cpu",
+        label: "CPU load",
+        value: `${avgCpu.toFixed(1)}%`,
+        hint: "Mean across buckets",
+        accent: "var(--accent)",
+        Icon: Cpu,
+      });
+    }
+    if (avgMemGiB != null) {
+      tiles.push({
+        id: "ram",
+        label: "Memory used",
+        value: `${avgMemGiB.toFixed(2)} GiB`,
+        hint: "Mean across buckets",
+        accent: "var(--ok)",
+        Icon: MemoryStick,
+      });
+    }
+    if (avgPlatformW != null) {
+      tiles.push({
+        id: "sysw",
+        label: "Platform power",
+        value: `${avgPlatformW.toFixed(1)} W`,
+        hint: "Mean IOReport / macmon (not pack draw)",
+        accent: "#f472b6",
+        Icon: Zap,
+      });
+    }
+    if (avgBattIn != null) {
+      tiles.push({
+        id: "batt-in",
+        label: "Pack charge",
+        value: `${avgBattIn.toFixed(2)} W`,
+        hint: "Mean inflow",
+        accent: "#fbbf24",
+        Icon: BatteryCharging,
+      });
+    }
+    if (avgBattOut != null) {
+      tiles.push({
+        id: "batt-out",
+        label: "Pack discharge",
+        value: `${avgBattOut.toFixed(2)} W`,
+        hint: "Mean outflow",
+        accent: "#fb923c",
+        Icon: Battery,
+      });
+    }
+    if (avgFan != null) {
+      const fanUnit = latestFanUnit.trim() || "RPM";
+      tiles.push({
+        id: "fan",
+        label: "SMC fan RPM",
+        value: `${avgFan.toFixed(0)} ${fanUnit}`,
+        hint: "Mean across buckets",
+        accent: "#a78bfa",
+        Icon: Fan,
+      });
+    }
+    return tiles;
+  }, [
+    avgCpu,
+    avgMemGiB,
+    avgPlatformW,
+    avgBattIn,
+    avgBattOut,
+    avgFan,
+    latestFanUnit,
+  ]);
 
   const battDisplay =
     latestBattOut != null && latestBattOut > 0
@@ -484,9 +700,9 @@ export default function Hardware() {
         : "—";
   const battCap =
     latestBattOut != null && latestBattOut > 0
-      ? "discharge"
+      ? "discharge · ioreg V×I"
       : latestBattIn != null && latestBattIn > 0
-        ? "charge"
+        ? "charge · ioreg V×I"
         : "pack flow";
   const battFrac =
     latestBattOut != null && latestBattOut > 0
@@ -495,6 +711,13 @@ export default function Hardware() {
         ? latestBattIn / battGaugeCapW
         : 0;
 
+  const [historyTab, setHistoryTab] = useState<HardwareHistoryTab>("cpu");
+
+  useEffect(() => {
+    if (historyTab === "power" && !showPowerChart) setHistoryTab("cpu");
+    if (historyTab === "temp" && !hasDieTemp) setHistoryTab("cpu");
+  }, [historyTab, showPowerChart, hasDieTemp]);
+
   return (
     <div className="hw-console-page">
       <header className="hw-console-hero">
@@ -502,11 +725,14 @@ export default function Hardware() {
           <p className="hw-console-kicker">Live host telemetry</p>
           <h1 className="hw-console-title">Hardware console</h1>
           <p className="hw-console-sub">
-            Cluster readouts mirror the latest sample; charts below are bucketed history for the selected window.
-            On Apple Silicon, GPU load and chip power come from <code>macmon</code> (IOReport, same class as{" "}
-            <a href="https://mac-stats.com/">mac-stats</a> / Stats). Fan RPM still needs root{" "}
-            <code>powermetrics -s smc</code> or driver telemetry. Memory axis spans installed RAM when totals are in
-            samples.
+            Gauges use the latest sample; <strong>History</strong> charts plot
+            the same metrics in buckets. Use <strong>Window &amp; attribution</strong>{" "}
+            below the charts for span and optional model filter. On Apple Silicon,
+            GPU load and <strong>platform</strong> power (IOReport, not the same as
+            battery pack draw) usually come from <code>macmon</code>; pack in/out
+            uses <code>ioreg</code>. SMC fan RPM often needs root{" "}
+            <code>powermetrics</code>. Memory chart scales to installed RAM when
+            totals are known.
           </p>
 
           <div className="hw-gauge-grid">
@@ -525,7 +751,7 @@ export default function Hardware() {
               accent="#38bdf8"
             />
             <SpeedometerGauge
-              label="Fan"
+              label="SMC fans"
               display={
                 latestFan != null
                   ? `${Math.round(latestFan)}${latestFanUnit ? ` ${latestFanUnit}` : ""}`
@@ -542,25 +768,29 @@ export default function Hardware() {
                   ? `${(latestMemUsed / 1024 ** 3).toFixed(2)} / ${(latestMemTotal / 1024 ** 3).toFixed(1)} GiB`
                   : "—"
               }
-              capLine={latestMemTotal != null ? `cap ${(latestMemTotal / 1024 ** 3).toFixed(1)} GiB` : "unknown cap"}
+              capLine={
+                latestMemTotal != null
+                  ? `cap ${(latestMemTotal / 1024 ** 3).toFixed(1)} GiB`
+                  : "unknown cap"
+              }
               fraction={memFrac}
               accent="var(--ok)"
             />
             <SpeedometerGauge
-              label="System power"
-              display={displaySysW}
+              label="Platform power"
+              display={displayPlatformW}
               capLine={
-                latestSysW != null && latestSysW > 0
-                  ? `gauge ≤ ${powerGaugeCapW.toFixed(0)} W`
+                latestPlatformW != null && latestPlatformW > 0
+                  ? `gauge ≤ ${powerGaugeCapW.toFixed(0)} W · not battery draw`
                   : latestChipW > 0
                     ? "chip CPU+GPU (no PSTR)"
                     : `gauge ≤ ${powerGaugeCapW.toFixed(0)} W`
               }
-              fraction={sysGaugeFrac}
+              fraction={platformGaugeFrac}
               accent="#f472b6"
             />
             <SpeedometerGauge
-              label="Battery"
+              label="Battery pack"
               display={battDisplay}
               capLine={battCap}
               fraction={battFrac}
@@ -569,7 +799,8 @@ export default function Hardware() {
             <SpeedometerGauge
               label="CPU + GPU W"
               display={
-                latest?.power_cpu_watts != null || latest?.power_gpu_watts != null
+                latest?.power_cpu_watts != null ||
+                latest?.power_gpu_watts != null
                   ? `${(latest.power_cpu_watts ?? 0).toFixed(1)} + ${(latest.power_gpu_watts ?? 0).toFixed(1)}`
                   : "—"
               }
@@ -585,29 +816,664 @@ export default function Hardware() {
             />
           </div>
 
-          {trendParts.length > 0 ? (
-            <div className="hw-trend-strip" role="status">
-              <span>
-                <strong>Window averages</strong>
-              </span>
-              {trendParts.map((t) => (
-                <span key={t}>{t}</span>
-              ))}
+          {windowAvgTiles.length > 0 ? (
+            <div
+              className="hw-window-avg"
+              role="region"
+              aria-labelledby="hw-window-avg-title"
+            >
+              <div className="hw-window-avg-head">
+                <p className="hw-window-avg-kicker">Roll-up</p>
+                <h2 id="hw-window-avg-title" className="hw-window-avg-title">
+                  Window averages
+                </h2>
+                <p className="hw-window-avg-sub">
+                  Means over the buckets in your selected time window (same
+                  series as the history charts).
+                </p>
+              </div>
+              <ul className="hw-window-avg-grid">
+                {windowAvgTiles.map((t) => (
+                  <li
+                    key={t.id}
+                    className="hw-window-avg-tile"
+                    style={{ "--hw-tile-accent": t.accent } as CSSProperties}
+                  >
+                    <t.Icon
+                      className="hw-window-avg-tile-icon"
+                      aria-hidden
+                      strokeWidth={1.65}
+                      size={22}
+                    />
+                    <div className="hw-window-avg-tile-body">
+                      <span className="hw-window-avg-tile-label">
+                        {t.label}
+                      </span>
+                      <span className="hw-window-avg-tile-value">
+                        {t.value}
+                      </span>
+                      <span className="hw-window-avg-tile-hint">{t.hint}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
             </div>
           ) : null}
         </div>
       </header>
 
       <div className="hw-stack">
+        {!hasPowerWatts && !hasFanRpm && rows.length > 0 && (
+          <div className="card" style={{ borderStyle: "dashed" }}>
+            <div className="chart-title-row">
+              <h3 style={{ margin: 0 }}>Power metrics</h3>
+              <PanelHelp
+                content={help.hardwarePower}
+                label="About power metrics"
+              />
+            </div>
+            <p
+              className="muted"
+              style={{ marginTop: "0.5rem", fontSize: "0.86rem" }}
+            >
+              No platform / CPU / GPU power or SMC fan RPM samples in this window. On
+              Apple Silicon install{" "}
+              <a href="https://github.com/vladkens/macmon">macmon</a> (
+              <code>brew install macmon</code>) for watts without sudo; for fan
+              RPM run the sampler as root so <code>powermetrics -s smc</code>{" "}
+              can run.
+            </p>
+          </div>
+        )}
+
+        <section className="hw-history-section" aria-label="History charts">
+          <h2 className="hw-section-label">History</h2>
+          <div className="activity-tablist-wrap">
+            <div
+              className="segmented"
+              role="tablist"
+              aria-label="Hardware history charts"
+            >
+              <HardwareHistoryTabButton
+                active={historyTab === "cpu"}
+                label="CPU"
+                onClick={() => setHistoryTab("cpu")}
+              />
+              {showPowerChart ? (
+                <HardwareHistoryTabButton
+                  active={historyTab === "power"}
+                  label="Power"
+                  onClick={() => setHistoryTab("power")}
+                />
+              ) : null}
+              <HardwareHistoryTabButton
+                active={historyTab === "gpu"}
+                label="GPU"
+                onClick={() => setHistoryTab("gpu")}
+              />
+              {hasDieTemp ? (
+                <HardwareHistoryTabButton
+                  active={historyTab === "temp"}
+                  label="Temp"
+                  onClick={() => setHistoryTab("temp")}
+                />
+              ) : null}
+              <HardwareHistoryTabButton
+                active={historyTab === "memory"}
+                label="Memory"
+                onClick={() => setHistoryTab("memory")}
+              />
+              <HardwareHistoryTabButton
+                active={historyTab === "network"}
+                label="Network"
+                onClick={() => setHistoryTab("network")}
+              />
+              <HardwareHistoryTabButton
+                active={historyTab === "disk"}
+                label="Disk"
+                onClick={() => setHistoryTab("disk")}
+              />
+            </div>
+          </div>
+          {historyTab === "cpu" && (
+            <div className="chart-surface chart-card">
+              <div className="chart-head">
+                <h3 style={{ margin: 0 }}>CPU load</h3>
+                <PanelHelp content={help.hardwareCpu} label="About CPU chart" />
+              </div>
+              <span className="chart-kicker">% · total + clusters</span>
+              <ResponsiveContainer width="100%" height={280}>
+                <LineChart
+                  data={hardwareSeries}
+                  margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                    interval="preserveStartEnd"
+                    minTickGap={28}
+                  />
+                  <YAxis
+                    tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                    width={44}
+                    domain={cpuYDomain}
+                    tickFormatter={(v) => `${Math.round(v)}`}
+                  />
+                  <Tooltip content={<SampleTooltip />} />
+                  <Legend />
+                  <Line
+                    type="monotone"
+                    dataKey="cpu"
+                    name="Total"
+                    stroke="var(--accent)"
+                    strokeWidth={2.5}
+                    dot={false}
+                    connectNulls
+                    isAnimationActive={false}
+                  />
+                  {hasPeCpu && (
+                    <>
+                      <Line
+                        type="monotone"
+                        dataKey="cpuPerf"
+                        name="Performance cores"
+                        stroke="#38bdf8"
+                        strokeWidth={2}
+                        dot={false}
+                        connectNulls
+                        isAnimationActive={false}
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey="cpuEff"
+                        name="Efficiency cores"
+                        stroke="#a78bfa"
+                        strokeWidth={2}
+                        dot={false}
+                        connectNulls
+                        isAnimationActive={false}
+                      />
+                    </>
+                  )}
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+
+          {historyTab === "power" && showPowerChart && (
+            <div className="chart-surface chart-card">
+              <div className="chart-head">
+                <h3 style={{ margin: 0 }}>Power</h3>
+                <PanelHelp
+                  content={help.hardwarePower}
+                  label="About power metrics"
+                />
+              </div>
+              <span className="chart-kicker">
+                W (left) · platform / CPU / GPU
+                {hasBattFlow ? " · battery in∕out (ioreg)" : ""}
+                {hasFanRpm ? " · SMC fan max RPM (right, root powermetrics)" : ""}
+              </span>
+              <ResponsiveContainer width="100%" height={280}>
+                <ComposedChart
+                  data={hardwareSeries}
+                  margin={{ top: 8, right: 52, left: 0, bottom: 0 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                    interval="preserveStartEnd"
+                    minTickGap={28}
+                  />
+                  <YAxis
+                    yAxisId="w"
+                    tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                    width={48}
+                    domain={powerYDomain}
+                    tickFormatter={(v) => {
+                      const span = powerYDomain[1] - powerYDomain[0];
+                      if (span < 2) return v.toFixed(2);
+                      if (span < 25) return v.toFixed(1);
+                      return `${Math.round(v)}`;
+                    }}
+                  />
+                  <YAxis
+                    yAxisId="rpm"
+                    orientation="right"
+                    tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                    width={44}
+                    domain={fanRpmYDomain}
+                    tickFormatter={(v) =>
+                      v >= 1000
+                        ? `${(v / 1000).toFixed(1)}k`
+                        : `${Math.round(v)}`
+                    }
+                  />
+                  <Tooltip content={<SampleTooltip />} />
+                  <Legend />
+                  <Line
+                    yAxisId="w"
+                    type="monotone"
+                    dataKey="pPlatform"
+                    name="Platform W (IOReport)"
+                    stroke="#f472b6"
+                    strokeWidth={2}
+                    dot={false}
+                    connectNulls
+                    isAnimationActive={false}
+                  />
+                  <Line
+                    yAxisId="w"
+                    type="monotone"
+                    dataKey="pCpu"
+                    name="CPU W"
+                    stroke="#34d399"
+                    strokeWidth={2}
+                    dot={false}
+                    connectNulls
+                    isAnimationActive={false}
+                  />
+                  <Line
+                    yAxisId="w"
+                    type="monotone"
+                    dataKey="pGpu"
+                    name="GPU W"
+                    stroke="#60a5fa"
+                    strokeWidth={2}
+                    dot={false}
+                    connectNulls
+                    isAnimationActive={false}
+                  />
+                  {hasBattFlow && (
+                    <>
+                      <Line
+                        yAxisId="w"
+                        type="monotone"
+                        dataKey="battIn"
+                        name="Pack charge W"
+                        stroke="#fbbf24"
+                        strokeWidth={2}
+                        dot={false}
+                        connectNulls
+                        isAnimationActive={false}
+                      />
+                      <Line
+                        yAxisId="w"
+                        type="monotone"
+                        dataKey="battOut"
+                        name="Pack discharge W"
+                        stroke="#fb923c"
+                        strokeWidth={2}
+                        dot={false}
+                        connectNulls
+                        isAnimationActive={false}
+                      />
+                    </>
+                  )}
+                  <Line
+                    yAxisId="rpm"
+                    type="monotone"
+                    dataKey="gpuFan"
+                    name="Fan max RPM (SMC)"
+                    stroke="#a78bfa"
+                    strokeWidth={2}
+                    dot={false}
+                    connectNulls
+                    isAnimationActive={false}
+                  />
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+
+          {historyTab === "gpu" && (
+            <div className="chart-surface chart-card">
+              <div className="chart-head">
+                <h3 style={{ margin: 0 }}>GPU utilization</h3>
+                <PanelHelp content={help.hardwareGpu} label="About GPU chart" />
+              </div>
+              <span className="chart-kicker">
+                % · macmon gpu_usage (freq load vs max), not driver %
+              </span>
+              {!hasGpuUtil && rows.length > 0 && (
+                <p
+                  className="muted"
+                  style={{ marginTop: "0.35rem", fontSize: "0.82rem" }}
+                >
+                  No GPU util in this window yet. Install <code>macmon</code> (
+                  <code>brew install macmon</code>) or set{" "}
+                  <code>LM_DASH_MACMON_URL</code> to a <code>macmon serve</code>{" "}
+                  JSON endpoint. On Apple Silicon, driver{" "}
+                  <code>utilizationGpu</code> is ignored so the chart stays
+                  aligned with IOReport.
+                </p>
+              )}
+              <ResponsiveContainer width="100%" height={260}>
+                <LineChart
+                  data={hardwareSeries}
+                  margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                    interval="preserveStartEnd"
+                    minTickGap={28}
+                  />
+                  <YAxis
+                    tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                    width={44}
+                    domain={gpuUtilYDomain}
+                    tickFormatter={(v) => `${Math.round(v)}`}
+                  />
+                  <Tooltip content={<SampleTooltip />} />
+                  <Legend />
+                  <Line
+                    type="monotone"
+                    dataKey="gpuUtil"
+                    name="GPU util %"
+                    stroke="var(--accent)"
+                    strokeWidth={2}
+                    dot={false}
+                    connectNulls
+                    isAnimationActive={false}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+
+          {historyTab === "temp" && hasDieTemp && (
+            <div className="chart-surface chart-card">
+              <div className="chart-head">
+                <h3 style={{ margin: 0 }}>CPU / GPU die temperature</h3>
+                <PanelHelp
+                  content={help.hardwareDieTemp}
+                  label="About die temperature"
+                />
+              </div>
+              <span className="chart-kicker">
+                °C · Apple Silicon (macmon SMC / HID averages)
+              </span>
+              <ResponsiveContainer width="100%" height={220}>
+                <LineChart
+                  data={hardwareSeries}
+                  margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                    interval="preserveStartEnd"
+                    minTickGap={28}
+                  />
+                  <YAxis
+                    tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                    width={44}
+                    domain={dieTempYDomain}
+                    tickFormatter={(v) => `${v.toFixed(0)}°`}
+                  />
+                  <Tooltip content={<SampleTooltip />} />
+                  <Legend />
+                  <Line
+                    type="monotone"
+                    dataKey="hwCpuTemp"
+                    name="CPU die °C"
+                    stroke="#f97316"
+                    strokeWidth={2}
+                    dot={false}
+                    connectNulls
+                    isAnimationActive={false}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="hwGpuTemp"
+                    name="GPU die °C"
+                    stroke="#22d3ee"
+                    strokeWidth={2}
+                    dot={false}
+                    connectNulls
+                    isAnimationActive={false}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+
+          {historyTab === "memory" && (
+            <div className="chart-surface chart-card">
+              <div className="chart-head">
+                <h3 style={{ margin: 0 }}>Memory used</h3>
+                <PanelHelp
+                  content={help.hardwareMem}
+                  label="About memory chart"
+                />
+              </div>
+              <span className="chart-kicker">
+                GiB · Y-axis to ~{memCapGiB.toFixed(1)} GiB installed (from
+                samples)
+              </span>
+              <ResponsiveContainer width="100%" height={260}>
+                <AreaChart
+                  data={hardwareSeries}
+                  margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+                >
+                  <defs>
+                    <linearGradient id="memFillHw" x1="0" y1="0" x2="0" y2="1">
+                      <stop
+                        offset="0%"
+                        stopColor="var(--ok)"
+                        stopOpacity={0.35}
+                      />
+                      <stop
+                        offset="100%"
+                        stopColor="var(--ok)"
+                        stopOpacity={0}
+                      />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                    interval="preserveStartEnd"
+                    minTickGap={28}
+                  />
+                  <YAxis
+                    tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                    width={48}
+                    domain={memYDomain}
+                    tickFormatter={(v) => {
+                      const span = memYDomain[1] - memYDomain[0];
+                      if (span < 2) return v.toFixed(2);
+                      if (span < 20) return v.toFixed(1);
+                      return `${Math.round(v)}`;
+                    }}
+                  />
+                  <Tooltip content={<SampleTooltip />} />
+                  <Area
+                    type="monotone"
+                    dataKey="memGiB"
+                    name="Memory GiB"
+                    stroke="var(--ok)"
+                    fill="url(#memFillHw)"
+                    strokeWidth={2}
+                    dot={false}
+                    isAnimationActive={false}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+
+          {historyTab === "network" && (
+            <div className="chart-surface chart-card">
+              <div className="chart-head">
+                <h3 style={{ margin: 0 }}>Network throughput</h3>
+                <PanelHelp
+                  content={help.hardwareNet}
+                  label="About network chart"
+                />
+              </div>
+              <span className="chart-kicker">KiB/s</span>
+              <ResponsiveContainer width="100%" height={280}>
+                <LineChart
+                  data={hardwareSeries}
+                  margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                    interval="preserveStartEnd"
+                    minTickGap={28}
+                  />
+                  <YAxis
+                    tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                    width={44}
+                    domain={netYDomain}
+                    tickFormatter={(v) => {
+                      const span = netYDomain[1] - netYDomain[0];
+                      return span < 8 ? v.toFixed(1) : `${Math.round(v)}`;
+                    }}
+                  />
+                  <Tooltip
+                    content={({ active, payload, label }) => {
+                      if (!active || !payload?.length) return null;
+                      const row = hardwareSeries.find((x) => x.label === label);
+                      return (
+                        <div className="chart-tooltip">
+                          <div className="chart-tooltip-title">{label}</div>
+                          <div className="chart-tooltip-row">
+                            <span>Download</span>
+                            <span>{formatBps((row?.netDown ?? 0) * 1024)}</span>
+                          </div>
+                          <div className="chart-tooltip-row">
+                            <span>Upload</span>
+                            <span>{formatBps((row?.netUp ?? 0) * 1024)}</span>
+                          </div>
+                        </div>
+                      );
+                    }}
+                  />
+                  <Legend />
+                  <Line
+                    type="monotone"
+                    dataKey="netDown"
+                    name="↓ KiB/s"
+                    stroke="var(--accent)"
+                    strokeWidth={2}
+                    dot={false}
+                    connectNulls
+                    isAnimationActive={false}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="netUp"
+                    name="↑ KiB/s"
+                    stroke="var(--warn)"
+                    strokeWidth={2}
+                    dot={false}
+                    connectNulls
+                    isAnimationActive={false}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+
+          {historyTab === "disk" && (
+            <div className="chart-surface chart-card">
+              <div className="chart-head">
+                <h3 style={{ margin: 0 }}>Disk free</h3>
+                <PanelHelp
+                  content={help.hardwareDisk}
+                  label="About disk chart"
+                />
+              </div>
+              <span className="chart-kicker">
+                GiB · Y-axis 0–~{diskCapGiB.toFixed(1)} GiB volume (from
+                samples)
+              </span>
+              <ResponsiveContainer width="100%" height={240}>
+                <AreaChart
+                  data={hardwareSeries}
+                  margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+                >
+                  <defs>
+                    <linearGradient id="diskFillHw" x1="0" y1="0" x2="0" y2="1">
+                      <stop
+                        offset="0%"
+                        stopColor="var(--warn)"
+                        stopOpacity={0.35}
+                      />
+                      <stop
+                        offset="100%"
+                        stopColor="var(--warn)"
+                        stopOpacity={0}
+                      />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                    interval="preserveStartEnd"
+                    minTickGap={28}
+                  />
+                  <YAxis
+                    tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                    width={52}
+                    domain={diskYDomain}
+                    tickFormatter={(v) => {
+                      const span = diskYDomain[1] - diskYDomain[0];
+                      if (span < 1) return v.toFixed(3);
+                      if (span < 5) return v.toFixed(2);
+                      if (span < 40) return v.toFixed(1);
+                      return `${Math.round(v)}`;
+                    }}
+                  />
+                  <Tooltip content={<SampleTooltip />} />
+                  <Area
+                    type="monotone"
+                    dataKey="diskGiB"
+                    name="Free GiB"
+                    stroke="var(--warn)"
+                    fill="url(#diskFillHw)"
+                    strokeWidth={2}
+                    dot={false}
+                    isAnimationActive={false}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </section>
+
         <div className="card">
           <div className="chart-title-row">
             <h3 style={{ margin: 0 }}>Window &amp; attribution</h3>
-            <PanelHelp content={help.hardwareCharts} label="Hardware data sources" />
+            <PanelHelp
+              content={help.hardwareCharts}
+              label="Hardware data sources"
+            />
           </div>
-          <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: "0.75rem" }}>
+          <div
+            className="row"
+            style={{
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: "0.75rem",
+            }}
+          >
             <label style={{ maxWidth: 220 }}>
               Time window
-              <select value={hours} onChange={(e) => setHours(Number(e.target.value))}>
+              <select
+                value={hours}
+                onChange={(e) => setHours(Number(e.target.value))}
+              >
                 {[1, 3, 6, 12, 24, 72].map((h) => (
                   <option key={h} value={h}>
                     Last {h} hours
@@ -623,7 +1489,8 @@ export default function Hardware() {
                   const v = e.target.value;
                   if (v === "") setModelKey("");
                   else if (v === "__custom__") {
-                    if (modelPickList.includes(modelKey.trim())) setModelKey("");
+                    if (modelPickList.includes(modelKey.trim()))
+                      setModelKey("");
                   } else setModelKey(v);
                 }}
               >
@@ -636,7 +1503,8 @@ export default function Hardware() {
                 <option value="__custom__">Custom key…</option>
               </select>
               {(modelSelectValue === "__custom__" ||
-                (modelKey.trim() !== "" && !modelPickList.includes(modelKey.trim()))) && (
+                (modelKey.trim() !== "" &&
+                  !modelPickList.includes(modelKey.trim()))) && (
                 <input
                   style={{ marginTop: "0.35rem" }}
                   value={modelKey}
@@ -645,7 +1513,10 @@ export default function Hardware() {
                 />
               )}
             </label>
-            <span className="muted" style={{ alignSelf: "flex-end", fontSize: "0.85rem" }}>
+            <span
+              className="muted"
+              style={{ alignSelf: "flex-end", fontSize: "0.85rem" }}
+            >
               {bucketLabel}
             </span>
           </div>
@@ -654,460 +1525,6 @@ export default function Hardware() {
               No metric buckets in this window yet.
             </p>
           )}
-        </div>
-
-        {!hasPowerWatts && !hasFanRpm && rows.length > 0 && (
-          <div className="card" style={{ borderStyle: "dashed" }}>
-            <div className="chart-title-row">
-              <h3 style={{ margin: 0 }}>Power metrics</h3>
-              <PanelHelp content={help.hardwarePower} label="About power metrics" />
-            </div>
-            <p className="muted" style={{ marginTop: "0.5rem", fontSize: "0.86rem" }}>
-              No system / CPU / GPU power or fan RPM samples in this window. On Apple Silicon install{" "}
-              <a href="https://github.com/vladkens/macmon">macmon</a> (<code>brew install macmon</code>) for watts
-              without sudo; for fan RPM run the sampler as root so <code>powermetrics -s smc</code> can run.
-            </p>
-          </div>
-        )}
-
-        <h2 className="hw-section-label">History</h2>
-
-        <div className="card chart-card">
-          <div className="chart-head">
-            <h3 style={{ margin: 0 }}>CPU load</h3>
-            <PanelHelp content={help.hardwareCpu} label="About CPU chart" />
-          </div>
-          <span className="chart-kicker">% · total + clusters</span>
-          <ResponsiveContainer width="100%" height={280}>
-            <LineChart data={hardwareSeries} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} />
-              <XAxis
-                dataKey="label"
-                tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
-                interval="preserveStartEnd"
-                minTickGap={28}
-              />
-              <YAxis
-                tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
-                width={44}
-                domain={cpuYDomain}
-                tickFormatter={(v) => `${Math.round(v)}`}
-              />
-              <Tooltip content={<SampleTooltip />} />
-              <Legend />
-              <Line
-                type="monotone"
-                dataKey="cpu"
-                name="Total"
-                stroke="var(--accent)"
-                strokeWidth={2.5}
-                dot={false}
-                connectNulls
-                isAnimationActive={false}
-              />
-              {hasPeCpu && (
-                <>
-                  <Line
-                    type="monotone"
-                    dataKey="cpuPerf"
-                    name="Performance cores"
-                    stroke="#38bdf8"
-                    strokeWidth={2}
-                    dot={false}
-                    connectNulls
-                    isAnimationActive={false}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="cpuEff"
-                    name="Efficiency cores"
-                    stroke="#a78bfa"
-                    strokeWidth={2}
-                    dot={false}
-                    connectNulls
-                    isAnimationActive={false}
-                  />
-                </>
-              )}
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-
-        {showPowerChart && (
-          <div className="card chart-card">
-            <div className="chart-head">
-              <h3 style={{ margin: 0 }}>Power</h3>
-              <PanelHelp content={help.hardwarePower} label="About power metrics" />
-            </div>
-            <span className="chart-kicker">
-              W (left) · system / CPU / GPU
-              {hasBattFlow ? " · battery in∕out (ioreg)" : ""}
-              {hasFanRpm ? " · fan max RPM (right, SMC when root)" : ""}
-            </span>
-            <ResponsiveContainer width="100%" height={280}>
-              <ComposedChart data={hardwareSeries} margin={{ top: 8, right: 52, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                <XAxis
-                  dataKey="label"
-                  tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
-                  interval="preserveStartEnd"
-                  minTickGap={28}
-                />
-                <YAxis
-                  yAxisId="w"
-                  tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
-                  width={48}
-                  domain={powerYDomain}
-                  tickFormatter={(v) => {
-                    const span = powerYDomain[1] - powerYDomain[0];
-                    if (span < 2) return v.toFixed(2);
-                    if (span < 25) return v.toFixed(1);
-                    return `${Math.round(v)}`;
-                  }}
-                />
-                <YAxis
-                  yAxisId="rpm"
-                  orientation="right"
-                  tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
-                  width={44}
-                  domain={fanRpmYDomain}
-                  tickFormatter={(v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}`)}
-                />
-                <Tooltip content={<SampleTooltip />} />
-                <Legend />
-                <Line
-                  yAxisId="w"
-                  type="monotone"
-                  dataKey="pSys"
-                  name="System W"
-                  stroke="#f472b6"
-                  strokeWidth={2}
-                  dot={false}
-                  connectNulls
-                  isAnimationActive={false}
-                />
-                <Line
-                  yAxisId="w"
-                  type="monotone"
-                  dataKey="pCpu"
-                  name="CPU W"
-                  stroke="#34d399"
-                  strokeWidth={2}
-                  dot={false}
-                  connectNulls
-                  isAnimationActive={false}
-                />
-                <Line
-                  yAxisId="w"
-                  type="monotone"
-                  dataKey="pGpu"
-                  name="GPU W"
-                  stroke="#60a5fa"
-                  strokeWidth={2}
-                  dot={false}
-                  connectNulls
-                  isAnimationActive={false}
-                />
-                {hasBattFlow && (
-                  <>
-                    <Line
-                      yAxisId="w"
-                      type="monotone"
-                      dataKey="battIn"
-                      name="Batt charge W"
-                      stroke="#fbbf24"
-                      strokeWidth={2}
-                      dot={false}
-                      connectNulls
-                      isAnimationActive={false}
-                    />
-                    <Line
-                      yAxisId="w"
-                      type="monotone"
-                      dataKey="battOut"
-                      name="Batt discharge W"
-                      stroke="#fb923c"
-                      strokeWidth={2}
-                      dot={false}
-                      connectNulls
-                      isAnimationActive={false}
-                    />
-                  </>
-                )}
-                <Line
-                  yAxisId="rpm"
-                  type="monotone"
-                  dataKey="gpuFan"
-                  name="Fan max RPM (SMC)"
-                  stroke="#a78bfa"
-                  strokeWidth={2}
-                  dot={false}
-                  connectNulls
-                  isAnimationActive={false}
-                />
-              </ComposedChart>
-            </ResponsiveContainer>
-          </div>
-        )}
-
-        <div className="card chart-card">
-          <div className="chart-head">
-            <h3 style={{ margin: 0 }}>GPU utilization</h3>
-            <PanelHelp content={help.hardwareGpu} label="About GPU chart" />
-          </div>
-          <span className="chart-kicker">% · macmon gpu_usage (freq load vs max), not driver %</span>
-          {!hasGpuUtil && rows.length > 0 && (
-            <p className="muted" style={{ marginTop: "0.35rem", fontSize: "0.82rem" }}>
-              No GPU util in this window yet. Install <code>macmon</code> (<code>brew install macmon</code>) or set{" "}
-              <code>LM_DASH_MACMON_URL</code> to a <code>macmon serve</code> JSON endpoint. On Apple Silicon, driver{" "}
-              <code>utilizationGpu</code> is ignored so the chart stays aligned with IOReport.
-            </p>
-          )}
-          <ResponsiveContainer width="100%" height={260}>
-            <LineChart data={hardwareSeries} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} />
-              <XAxis
-                dataKey="label"
-                tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
-                interval="preserveStartEnd"
-                minTickGap={28}
-              />
-              <YAxis
-                tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
-                width={44}
-                domain={gpuUtilYDomain}
-                tickFormatter={(v) => `${Math.round(v)}`}
-              />
-              <Tooltip content={<SampleTooltip />} />
-              <Legend />
-              <Line
-                type="monotone"
-                dataKey="gpuUtil"
-                name="GPU util %"
-                stroke="var(--accent)"
-                strokeWidth={2}
-                dot={false}
-                connectNulls
-                isAnimationActive={false}
-              />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-
-        {hasDieTemp && (
-          <div className="card chart-card">
-            <div className="chart-head">
-              <h3 style={{ margin: 0 }}>CPU / GPU die temperature</h3>
-              <PanelHelp content={help.hardwareDieTemp} label="About die temperature" />
-            </div>
-            <span className="chart-kicker">°C · Apple Silicon (macmon SMC / HID averages)</span>
-            <ResponsiveContainer width="100%" height={220}>
-              <LineChart data={hardwareSeries} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                <XAxis
-                  dataKey="label"
-                  tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
-                  interval="preserveStartEnd"
-                  minTickGap={28}
-                />
-                <YAxis
-                  tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
-                  width={44}
-                  domain={dieTempYDomain}
-                  tickFormatter={(v) => `${v.toFixed(0)}°`}
-                />
-                <Tooltip content={<SampleTooltip />} />
-                <Legend />
-                <Line
-                  type="monotone"
-                  dataKey="hwCpuTemp"
-                  name="CPU die °C"
-                  stroke="#f97316"
-                  strokeWidth={2}
-                  dot={false}
-                  connectNulls
-                  isAnimationActive={false}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="hwGpuTemp"
-                  name="GPU die °C"
-                  stroke="#22d3ee"
-                  strokeWidth={2}
-                  dot={false}
-                  connectNulls
-                  isAnimationActive={false}
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        )}
-
-        <div className="card chart-card">
-          <div className="chart-head">
-            <h3 style={{ margin: 0 }}>Memory used</h3>
-            <PanelHelp content={help.hardwareMem} label="About memory chart" />
-          </div>
-          <span className="chart-kicker">
-            GiB · Y-axis to ~{memCapGiB.toFixed(1)} GiB installed (from samples)
-          </span>
-          <ResponsiveContainer width="100%" height={260}>
-            <AreaChart data={hardwareSeries} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-              <defs>
-                <linearGradient id="memFillHw" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="var(--ok)" stopOpacity={0.35} />
-                  <stop offset="100%" stopColor="var(--ok)" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} />
-              <XAxis
-                dataKey="label"
-                tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
-                interval="preserveStartEnd"
-                minTickGap={28}
-              />
-              <YAxis
-                tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
-                width={48}
-                domain={memYDomain}
-                tickFormatter={(v) => {
-                  const span = memYDomain[1] - memYDomain[0];
-                  if (span < 2) return v.toFixed(2);
-                  if (span < 20) return v.toFixed(1);
-                  return `${Math.round(v)}`;
-                }}
-              />
-              <Tooltip content={<SampleTooltip />} />
-              <Area
-                type="monotone"
-                dataKey="memGiB"
-                name="Memory GiB"
-                stroke="var(--ok)"
-                fill="url(#memFillHw)"
-                strokeWidth={2}
-                dot={false}
-                isAnimationActive={false}
-              />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
-
-        <div className="card chart-card">
-          <div className="chart-head">
-            <h3 style={{ margin: 0 }}>Network throughput</h3>
-            <PanelHelp content={help.hardwareNet} label="About network chart" />
-          </div>
-          <span className="chart-kicker">KiB/s</span>
-          <ResponsiveContainer width="100%" height={280}>
-            <LineChart data={hardwareSeries} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} />
-              <XAxis
-                dataKey="label"
-                tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
-                interval="preserveStartEnd"
-                minTickGap={28}
-              />
-              <YAxis
-                tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
-                width={44}
-                domain={netYDomain}
-                tickFormatter={(v) => {
-                  const span = netYDomain[1] - netYDomain[0];
-                  return span < 8 ? v.toFixed(1) : `${Math.round(v)}`;
-                }}
-              />
-              <Tooltip
-                content={({ active, payload, label }) => {
-                  if (!active || !payload?.length) return null;
-                  const row = hardwareSeries.find((x) => x.label === label);
-                  return (
-                    <div className="chart-tooltip">
-                      <div className="chart-tooltip-title">{label}</div>
-                      <div className="chart-tooltip-row">
-                        <span>Download</span>
-                        <span>{formatBps((row?.netDown ?? 0) * 1024)}</span>
-                      </div>
-                      <div className="chart-tooltip-row">
-                        <span>Upload</span>
-                        <span>{formatBps((row?.netUp ?? 0) * 1024)}</span>
-                      </div>
-                    </div>
-                  );
-                }}
-              />
-              <Legend />
-              <Line
-                type="monotone"
-                dataKey="netDown"
-                name="↓ KiB/s"
-                stroke="var(--accent)"
-                strokeWidth={2}
-                dot={false}
-                connectNulls
-                isAnimationActive={false}
-              />
-              <Line
-                type="monotone"
-                dataKey="netUp"
-                name="↑ KiB/s"
-                stroke="var(--warn)"
-                strokeWidth={2}
-                dot={false}
-                connectNulls
-                isAnimationActive={false}
-              />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-
-        <div className="card chart-card">
-          <div className="chart-head">
-            <h3 style={{ margin: 0 }}>Disk free</h3>
-            <PanelHelp content={help.hardwareDisk} label="About disk chart" />
-          </div>
-          <span className="chart-kicker">
-            GiB · Y-axis 0–~{diskCapGiB.toFixed(1)} GiB volume (from samples)
-          </span>
-          <ResponsiveContainer width="100%" height={240}>
-            <AreaChart data={hardwareSeries} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-              <defs>
-                <linearGradient id="diskFillHw" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="var(--warn)" stopOpacity={0.35} />
-                  <stop offset="100%" stopColor="var(--warn)" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} />
-              <XAxis
-                dataKey="label"
-                tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
-                interval="preserveStartEnd"
-                minTickGap={28}
-              />
-              <YAxis
-                tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
-                width={52}
-                domain={diskYDomain}
-                tickFormatter={(v) => {
-                  const span = diskYDomain[1] - diskYDomain[0];
-                  if (span < 1) return v.toFixed(3);
-                  if (span < 5) return v.toFixed(2);
-                  if (span < 40) return v.toFixed(1);
-                  return `${Math.round(v)}`;
-                }}
-              />
-              <Tooltip content={<SampleTooltip />} />
-              <Area
-                type="monotone"
-                dataKey="diskGiB"
-                name="Free GiB"
-                stroke="var(--warn)"
-                fill="url(#diskFillHw)"
-                strokeWidth={2}
-                dot={false}
-                isAnimationActive={false}
-              />
-            </AreaChart>
-          </ResponsiveContainer>
         </div>
       </div>
     </div>

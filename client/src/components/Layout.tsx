@@ -1,16 +1,27 @@
 import { lazy, Suspense, useCallback, useEffect, useId } from "react";
-import { NavLink, Outlet, useLocation, useSearchParams } from "react-router-dom";
+import {
+  NavLink,
+  Outlet,
+  useLocation,
+  useSearchParams,
+} from "react-router-dom";
 import { Settings } from "lucide-react";
 import { getPageTitle, PRIMARY_NAV_TABS } from "../nav/config";
 import { NavIcon } from "../nav/icons";
 import { useSettingsOverlay } from "../context/SettingsOverlayContext";
 import StatusBar from "./StatusBar";
+import { LmsStatusPanel } from "./LmsStatusPanel";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 
 const SettingsPanelLazy = lazy(() =>
-  import("../pages/Settings").then((m) => ({ default: m.SettingsPanel }))
+  import("../pages/Settings").then((m) => ({ default: m.SettingsPanel })),
 );
 
 export default function Layout() {
@@ -34,7 +45,8 @@ export default function Layout() {
   }, [searchParams, setSearchParams, open]);
   const title = getPageTitle(location.pathname);
   const brandGradId = `bm-${useId().replace(/:/g, "")}`;
-  const isChatRoute = location.pathname === "/chat" || location.pathname.endsWith("/chat");
+  const isChatRoute =
+    location.pathname === "/chat" || location.pathname.endsWith("/chat");
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -42,10 +54,25 @@ export default function Layout() {
         <div className="mx-auto max-w-[1400px]">
           <div className="mx-auto flex h-14 items-center gap-2 px-3 sm:px-4">
             <div className="flex shrink-0 items-center gap-1">
-              <NavLink to="/" end className="flex items-center gap-2 rounded-lg p-1 pr-2 hover:bg-muted" aria-label="LM Studio Control home">
+              <NavLink
+                to="/"
+                end
+                className="flex items-center gap-2 rounded-lg p-1 pr-2 hover:bg-muted"
+                aria-label="LM Studio Control home"
+              >
                 <span className="flex h-8 w-8 shrink-0" aria-hidden>
-                  <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 rounded-lg">
-                    <rect width="32" height="32" rx="9" fill={`url(#${brandGradId})`} />
+                  <svg
+                    viewBox="0 0 32 32"
+                    fill="none"
+                    xmlns="http://www.w3.org/2000/svg"
+                    className="h-8 w-8 rounded-lg"
+                  >
+                    <rect
+                      width="32"
+                      height="32"
+                      rx="9"
+                      fill={`url(#${brandGradId})`}
+                    />
                     <path
                       d="M9 22V10l7-4 7 4v12l-7 4-7-4Z"
                       stroke="rgba(255,255,255,0.92)"
@@ -53,9 +80,21 @@ export default function Layout() {
                       strokeLinejoin="round"
                       fill="rgba(15,23,42,0.12)"
                     />
-                    <path d="M16 8v16M9 12l7-4 7 4" stroke="rgba(45,212,191,0.95)" strokeWidth="1.2" strokeLinecap="round" />
+                    <path
+                      d="M16 8v16M9 12l7-4 7 4"
+                      stroke="rgba(45,212,191,0.95)"
+                      strokeWidth="1.2"
+                      strokeLinecap="round"
+                    />
                     <defs>
-                      <linearGradient id={brandGradId} x1="6" y1="4" x2="28" y2="30" gradientUnits="userSpaceOnUse">
+                      <linearGradient
+                        id={brandGradId}
+                        x1="6"
+                        y1="4"
+                        x2="28"
+                        y2="30"
+                        gradientUnits="userSpaceOnUse"
+                      >
                         <stop stopColor="#0f766e" />
                         <stop offset="1" stopColor="#14b8a6" />
                       </linearGradient>
@@ -63,18 +102,20 @@ export default function Layout() {
                   </svg>
                 </span>
                 <span className="hidden flex-col leading-tight sm:flex">
-                  <span className="text-[0.6rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">LM Studio</span>
-                  <span className="font-display text-sm font-bold tracking-tight">Control</span>
+                  <span className="text-[0.6rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                    LM Studio
+                  </span>
+                  <span className="font-display text-sm font-bold tracking-tight">
+                    Control
+                  </span>
                 </span>
               </NavLink>
-              <Button variant="outline" size="icon" className="h-8 w-8 shrink-0 rounded-lg" asChild>
-                <NavLink to="/info" aria-label="About and documentation" title="Info">
-                  <NavIcon name="info" />
-                </NavLink>
-              </Button>
             </div>
 
-            <nav className="topnav-links-desktop hidden min-w-0 flex-1 items-center gap-0.5 overflow-x-auto lg:flex" aria-label="Primary">
+            <nav
+              className="topnav-links-desktop hidden min-w-0 flex-1 items-center gap-0.5 overflow-x-auto lg:flex"
+              aria-label="Primary"
+            >
               {PRIMARY_NAV_TABS.map((item) => (
                 <NavLink
                   key={item.path}
@@ -97,6 +138,31 @@ export default function Layout() {
             </nav>
 
             <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2">
+              <LmsStatusPanel
+                summaryLabel="LMS"
+                inheritSummarySize
+                className="group relative shrink-0 rounded-md px-1.5 py-1 text-xs font-semibold text-primary hover:bg-muted/80 hover:text-primary [&_summary]:px-0.5 [&_summary]:leading-none"
+                panelClassName="absolute right-0 top-full z-[90] mt-1.5 max-h-[min(40vh,280px)] w-[min(420px,min(92vw,calc(100vw-2rem)))] overflow-auto rounded-lg border border-border bg-popover p-2 text-[0.72rem] text-popover-foreground shadow-lg"
+              />
+              <Button
+                variant={
+                  location.pathname === "/info" ||
+                  location.pathname.startsWith("/info/")
+                    ? "secondary"
+                    : "outline"
+                }
+                size="icon"
+                className="h-9 w-9 shrink-0"
+                asChild
+              >
+                <NavLink
+                  to="/info"
+                  aria-label="About and documentation"
+                  title="Info"
+                >
+                  <NavIcon name="info" />
+                </NavLink>
+              </Button>
               <Button
                 type="button"
                 variant={isOpen ? "secondary" : "outline"}
@@ -127,7 +193,9 @@ export default function Layout() {
             className={({ isActive }) =>
               cn(
                 "flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-t-lg px-1 py-1 text-[0.58rem] font-semibold transition-colors",
-                isActive ? "bg-accent/30 text-primary" : "text-muted-foreground hover:bg-muted",
+                isActive
+                  ? "bg-accent/30 text-primary"
+                  : "text-muted-foreground hover:bg-muted",
               )
             }
             aria-label={item.label}
@@ -143,7 +211,10 @@ export default function Layout() {
           {title}
         </h1>
         <main
-          className={cn("main main-scroll flex-1", isChatRoute && "main-chat-fill")}
+          className={cn(
+            "main main-scroll flex-1",
+            isChatRoute && "main-chat-fill",
+          )}
           id="main-content"
           aria-labelledby="shell-page-title"
         >
@@ -163,7 +234,13 @@ export default function Layout() {
           <SheetDescription className="sr-only">
             Application appearance, API access, server options, and tools.
           </SheetDescription>
-          <Suspense fallback={<div className="p-8 text-sm text-muted-foreground">Loading settings…</div>}>
+          <Suspense
+            fallback={
+              <div className="p-8 text-sm text-muted-foreground">
+                Loading settings…
+              </div>
+            }
+          >
             <SettingsPanelLazy />
           </Suspense>
         </SheetContent>

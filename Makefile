@@ -3,8 +3,16 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
 
-# Match PORT in .env for health checks (default 8787)
+# Dashboard TCP port for health / preflight (must match what `node dist` binds).
+# If you did not set PORT on the make command line or in the environment, we read
+# root `.env` the same way the server does (see server `dotenv` paths).
 PORT ?= 8787
+# When PORT is only from this Makefile (`?=` → origin "file"), read root .env like the server does.
+ifeq ($(filter command line environment,$(origin PORT)),)
+NET_PORT := $(shell cd "$(CURDIR)/server" && node -e "require('dotenv').config({path:'../.env'}); process.stdout.write(process.env.PORT||'8787')" 2>/dev/null || echo 8787)
+else
+NET_PORT := $(PORT)
+endif
 PIDFILE := .lm-dash.pid
 LOGFILE := .lm-dash.log
 
@@ -17,7 +25,7 @@ help: ## List targets
 	@echo ""
 	@grep -E '^[a-zA-Z0-9_-]+:.*?##' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
 	@echo ""
-	@echo "Vars: PORT=$(PORT)  PIDFILE=$(PIDFILE)  LOGFILE=$(LOGFILE)"
+	@echo "Vars: PORT=$(PORT)  NET_PORT=$(NET_PORT)  PIDFILE=$(PIDFILE)  LOGFILE=$(LOGFILE)"
 
 env-check: ## Require .env (see .env.example)
 	@test -f .env || (echo "Missing .env — cp .env.example .env  (set API_KEY)"; exit 1)
@@ -45,12 +53,20 @@ up-start: env-check install build-native ## Build, install, start production ser
 	@if [ -f $(PIDFILE) ] && kill -0 $$(cat $(PIDFILE)) 2>/dev/null; then \
 	  echo "Already running (PID $$(cat $(PIDFILE))). Run: make down"; exit 1; \
 	fi
+	@if command -v lsof >/dev/null 2>&1; then \
+	  if lsof -iTCP:$(NET_PORT) -sTCP:LISTEN >/dev/null 2>&1; then \
+	    echo "Refusing to start: TCP port $(NET_PORT) is already in use (another process will answer /api/health, but this start would fail with EADDRINUSE)."; \
+	    lsof -iTCP:$(NET_PORT) -sTCP:LISTEN || true; \
+	    echo "Free the port (e.g. stop Docker publish on $(NET_PORT)), set a different PORT in .env, or run: make PORT=<free> up-start"; \
+	    exit 1; \
+	  fi; \
+	fi
 	@rm -f $(LOGFILE); touch $(LOGFILE)
-	@echo "Starting dashboard → $(LOGFILE) (use PORT in .env; default 8787)"
+	@echo "Starting dashboard → $(LOGFILE) (NET_PORT=$(NET_PORT); override with PORT=...)"
 	@sh -c 'nohup npm start >> "$(LOGFILE)" 2>&1 & echo $$! > "$(PIDFILE)"'
 	@sleep 0.6
-	@curl -sfS "http://127.0.0.1:$(PORT)/api/health" >/dev/null && echo "Health OK (port $(PORT))" || \
-	  echo "Note: server may still be starting, or set PORT=... to match .env"
+	@curl -sfS "http://127.0.0.1:$(NET_PORT)/api/health" >/dev/null && echo "Health OK (port $(NET_PORT))" || \
+	  echo "Note: server may still be starting; check $(LOGFILE) or set PORT=... / .env PORT"
 
 up: up-start logs ## Same as up-start then follow logs (Ctrl+C stops tail only; use make down to stop server)
 
@@ -81,10 +97,10 @@ status: ## Show whether $(PIDFILE) process is alive
 	fi
 
 health: ## GET /api/health
-	@curl -sfS "http://127.0.0.1:$(PORT)/api/health" && echo "" || { echo "Health failed (PORT=$(PORT) or server down?)"; exit 1; }
+	@curl -sfS "http://127.0.0.1:$(NET_PORT)/api/health" && echo "" || { echo "Health failed (NET_PORT=$(NET_PORT) or server down?)"; exit 1; }
 
 health-pretty: ## GET /api/health with jq when available
-	@curl -sfS "http://127.0.0.1:$(PORT)/api/health" | (command -v jq >/dev/null && jq . || cat -)
+	@curl -sfS "http://127.0.0.1:$(NET_PORT)/api/health" | (command -v jq >/dev/null && jq . || cat -)
 
 clean-logs: ## Remove $(LOGFILE) and $(PIDFILE)
 	@rm -f $(LOGFILE) $(PIDFILE); echo "Removed $(LOGFILE) and $(PIDFILE) if present."

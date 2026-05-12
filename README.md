@@ -51,6 +51,8 @@ npm start
 
 See [.env.example](.env.example). The server reads **`server-prefs.json`** next to the database for LAN bind and related prefs.
 
+Optional Apple Silicon telemetry (documented in `.env.example`): merge **`powermetrics`** power/GPU stats (often needs root), optional fan SMC pass, **`macmon`** JSON when `brew install macmon` / `macmon serve` is available, **`LM_POLL_INTERVAL_MS`** / **`LMS_PS_CACHE_MS`** to throttle `lms ps` + model polling vs hardware sampling, and **`METRICS_JSON_MAX_CHARS`** to cap stored JSON payloads.
+
 ### `spawn lms ENOENT`
 
 The server runs **`lms`** as a subprocess. **ENOENT** means that path is not a runnable file.
@@ -71,9 +73,9 @@ From the repo root, **`make help`** lists targets. Common:
 | `make down` | Stop process recorded in `.lm-dash.pid` |
 | `make restart` | `down` then `up-start` |
 | `make dev` | Foreground Vite + API |
-| `make health` | `curl` `/api/health` (override `PORT=`) |
+| `make health` | `curl` `/api/health` (uses **`NET_PORT`**: matches root `.env` **`PORT`** when you did not pass `PORT=` on the CLI) |
 
-**`make up`:** Ctrl+C stops **only** the log tail; run **`make down`** to stop the server. PID and log: **`.lm-dash.pid`**, **`.lm-dash.log`** (gitignored).
+**`make up`:** Ctrl+C stops **only** the log tail; run **`make down`** to stop the server. PID and log: **`.lm-dash.pid`**, **`.lm-dash.log`** (gitignored). **`make help`** prints **`NET_PORT`** (resolved from `.env` when **`PORT`** was not set on the command line) so **`health`** / preflight match the running server.
 
 ## Testing
 

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { env } from "./env.js";
+import { effectiveLmsPsCacheMs } from "./effectiveTelemetry.js";
 
 export type LmsSpawnResult = {
   code: number | null;
@@ -124,7 +125,7 @@ let lmsPsJsonCache: { value: unknown; ts: number } | null = null;
  * duplicate processes back-to-back. Sampler passes `{ bypassCache: true }` on scheduled LM polls.
  */
 export async function lmsPsJson(opts?: { bypassCache?: boolean }): Promise<unknown> {
-  const ttl = env.LMS_PS_CACHE_MS;
+  const ttl = effectiveLmsPsCacheMs();
   if (
     !opts?.bypassCache &&
     ttl > 0 &&

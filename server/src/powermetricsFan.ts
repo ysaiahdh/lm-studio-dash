@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { Env } from "./env.js";
+import type { TelemetrySamplingConfig } from "./effectiveTelemetry.js";
+import { toErrMessage } from "./errorMessage.js";
 import { isAppleSiliconHost } from "./appleSiliconMetrics.js";
 
 const execFileAsync = promisify(execFile);
@@ -9,8 +10,8 @@ let lastFanOk: { t: number; rpm: number } | null = null;
 let fanBackoffUntil = 0;
 let loggedFanHint = false;
 
-function powermetricsBin(e: Env): string {
-  const p = e.LM_DASH_POWERMETRICS_PATH?.trim();
+function powermetricsBin(cfg: TelemetrySamplingConfig): string {
+  const p = cfg.lmDashPowermetricsPath?.trim();
   return p && p.length > 0 ? p : "/usr/bin/powermetrics";
 }
 
@@ -18,20 +19,22 @@ function powermetricsBin(e: Env): string {
  * Max fan RPM from one `powermetrics -s smc` text sample (requires root, same as package power).
  * Matches lines like `Fan: 2160 rpm` (locale may vary; we only match this pattern).
  */
-export async function sampleDarwinPowermetricsFanRpmMax(env: Env): Promise<number | null> {
+export async function sampleDarwinPowermetricsFanRpmMax(
+  cfg: TelemetrySamplingConfig
+): Promise<number | null> {
   if (!isAppleSiliconHost()) return null;
-  if (env.LM_DASH_POWERMETRICS === "off") return null;
-  if (env.LM_DASH_POWERMETRICS_FAN === "off") return null;
+  if (cfg.lmDashPowermetrics === "off") return null;
+  if (cfg.lmDashPowermetricsFan === "off") return null;
 
   const now = Date.now();
   if (now < fanBackoffUntil) {
     return lastFanOk?.rpm ?? null;
   }
-  if (lastFanOk && now - lastFanOk.t < env.LM_DASH_POWERMETRICS_INTERVAL_MS) {
+  if (lastFanOk && now - lastFanOk.t < cfg.lmDashPowermetricsIntervalMs) {
     return lastFanOk.rpm;
   }
 
-  const bin = powermetricsBin(env);
+  const bin = powermetricsBin(cfg);
   try {
     const { stdout, stderr } = await execFileAsync(bin, ["-i", "400", "-n", "1", "-s", "smc"], {
       timeout: 14_000,
@@ -50,7 +53,7 @@ export async function sampleDarwinPowermetricsFanRpmMax(env: Env): Promise<numbe
     lastFanOk = { t: Date.now(), rpm };
     return rpm;
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
+    const msg = toErrMessage(e);
     const stderr = (e as { stderr?: string })?.stderr ?? "";
     const combined = `${msg}\n${stderr}`;
     if (/superuser|EPERM|EACCES|must be invoked as the root/i.test(combined)) {

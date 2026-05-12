@@ -297,10 +297,19 @@ describe("GET /api/config", () => {
       listenPort: number;
       proxyEnabled: boolean;
       envProxyEnabled: boolean;
+      dashboardLanIpv4: string[];
+      dashboardLanUrls: string[];
+      telemetryEnvDefaults: { sampleIntervalMs: number };
+      telemetryPrefKeys: string[];
     };
     expect(body.dashboardLocalUrl).toMatch(/^http:\/\//);
     expect(body.dashboardLocalUrl).toContain(String(process.env.PORT));
     expect(body.proxyEnabled).toBe(body.envProxyEnabled);
+    expect(Array.isArray(body.dashboardLanIpv4)).toBe(true);
+    expect(Array.isArray(body.dashboardLanUrls)).toBe(true);
+    expect(body.dashboardLanUrls.length).toBe(body.dashboardLanIpv4.length);
+    expect(typeof body.telemetryEnvDefaults?.sampleIntervalMs).toBe("number");
+    expect(Array.isArray(body.telemetryPrefKeys)).toBe(true);
   });
 });
 
@@ -343,6 +352,67 @@ describe("POST /api/settings/proxy", () => {
     });
     expect(off.statusCode).toBe(200);
     expect(JSON.parse(off.body).proxyEnabled).toBe(false);
+  });
+});
+
+describe("POST /api/settings/telemetry", () => {
+  const headers = {
+    "content-type": "application/json",
+    "x-api-key": "vitest-api-key",
+  };
+
+  it("rejects without API key", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/settings/telemetry",
+      headers: { "content-type": "application/json" },
+      payload: JSON.stringify({ sampleIntervalMs: 6000 }),
+    });
+    expect(res.statusCode).toBe(401);
+  });
+
+  it("updates sample interval then clears that pref key", async () => {
+    const set = await app.inject({
+      method: "POST",
+      url: "/api/settings/telemetry",
+      headers,
+      payload: JSON.stringify({ sampleIntervalMs: 6000 }),
+    });
+    expect(set.statusCode).toBe(200);
+    const setBody = JSON.parse(set.body) as {
+      telemetry: { sampleIntervalMs: number };
+      telemetryPrefKeys: string[];
+    };
+    expect(setBody.telemetry.sampleIntervalMs).toBe(6000);
+    expect(setBody.telemetryPrefKeys).toContain("sampleIntervalMs");
+
+    const clearOne = await app.inject({
+      method: "POST",
+      url: "/api/settings/telemetry",
+      headers,
+      payload: JSON.stringify({ clearTelemetryKeys: ["sampleIntervalMs"] }),
+    });
+    expect(clearOne.statusCode).toBe(200);
+    const clearBody = JSON.parse(clearOne.body) as { telemetryPrefKeys: string[] };
+    expect(clearBody.telemetryPrefKeys).not.toContain("sampleIntervalMs");
+  });
+
+  it("resetToEnvironment clears telemetry pref keys", async () => {
+    await app.inject({
+      method: "POST",
+      url: "/api/settings/telemetry",
+      headers,
+      payload: JSON.stringify({ sampleIntervalMs: 6000 }),
+    });
+    const reset = await app.inject({
+      method: "POST",
+      url: "/api/settings/telemetry",
+      headers,
+      payload: JSON.stringify({ resetToEnvironment: true }),
+    });
+    expect(reset.statusCode).toBe(200);
+    const b = JSON.parse(reset.body) as { telemetryPrefKeys: string[] };
+    expect(b.telemetryPrefKeys.length).toBe(0);
   });
 });
 

@@ -23,6 +23,23 @@ export type RuntimePrefs = {
   lmApiToken?: string;
 };
 
+/** Optional overrides for sampler / hardware telemetry (merged over process env). */
+export type TelemetryPrefs = {
+  sampleIntervalMs?: number;
+  lmPollIntervalMs?: number;
+  metricsJsonMaxChars?: number;
+  retentionDays?: number;
+  lmsPsCacheMs?: number;
+  lmDashPowermetrics?: "off" | "on" | "auto";
+  lmDashPowermetricsIntervalMs?: number;
+  lmDashPowermetricsFan?: "off" | "on" | "auto";
+  lmDashMacmon?: "off" | "on" | "auto";
+  lmDashMacmonIntervalMs?: number;
+  lmDashMacmonSampleMs?: number;
+  lmDashMacmonPipeSamples?: number;
+  lmDashMacmonUrl?: string;
+};
+
 export type AppPrefs = {
   serveOnLan: boolean;
   themeMode: ThemeMode;
@@ -30,6 +47,7 @@ export type AppPrefs = {
   defaultLoadOptions?: DefaultLoadOptions;
   recentModelKeys?: string[];
   runtime?: RuntimePrefs;
+  telemetry?: TelemetryPrefs;
 };
 
 const DEFAULT_PREFS: AppPrefs = {
@@ -86,6 +104,87 @@ function mergeRuntimePrefs(
   return Object.keys(base).length > 0 ? base : undefined;
 }
 
+function parseTri(v: unknown): "off" | "on" | "auto" | undefined {
+  if (v === "off" || v === "on" || v === "auto") return v;
+  return undefined;
+}
+
+function parseTelemetry(v: unknown): TelemetryPrefs | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as Record<string, unknown>;
+  const out: TelemetryPrefs = {};
+  if (typeof o.sampleIntervalMs === "number" && Number.isFinite(o.sampleIntervalMs)) {
+    const n = Math.floor(o.sampleIntervalMs);
+    if (n >= 500 && n <= 60_000) out.sampleIntervalMs = n;
+  }
+  if (typeof o.lmPollIntervalMs === "number" && Number.isFinite(o.lmPollIntervalMs)) {
+    const n = Math.floor(o.lmPollIntervalMs);
+    if (n >= 500 && n <= 600_000) out.lmPollIntervalMs = n;
+  }
+  if (typeof o.metricsJsonMaxChars === "number" && Number.isFinite(o.metricsJsonMaxChars)) {
+    const n = Math.floor(o.metricsJsonMaxChars);
+    if (n >= 2048 && n <= 2_000_000) out.metricsJsonMaxChars = n;
+  }
+  if (typeof o.retentionDays === "number" && Number.isFinite(o.retentionDays)) {
+    const n = Math.floor(o.retentionDays);
+    if (n >= 1 && n <= 3650) out.retentionDays = n;
+  }
+  if (typeof o.lmsPsCacheMs === "number" && Number.isFinite(o.lmsPsCacheMs)) {
+    const n = Math.floor(o.lmsPsCacheMs);
+    if (n >= 0 && n <= 120_000) out.lmsPsCacheMs = n;
+  }
+  const pm = parseTri(o.lmDashPowermetrics);
+  if (pm) out.lmDashPowermetrics = pm;
+  if (typeof o.lmDashPowermetricsIntervalMs === "number" && Number.isFinite(o.lmDashPowermetricsIntervalMs)) {
+    const n = Math.floor(o.lmDashPowermetricsIntervalMs);
+    if (n >= 2000 && n <= 300_000) out.lmDashPowermetricsIntervalMs = n;
+  }
+  const pf = parseTri(o.lmDashPowermetricsFan);
+  if (pf) out.lmDashPowermetricsFan = pf;
+  const mm = parseTri(o.lmDashMacmon);
+  if (mm) out.lmDashMacmon = mm;
+  if (typeof o.lmDashMacmonIntervalMs === "number" && Number.isFinite(o.lmDashMacmonIntervalMs)) {
+    const n = Math.floor(o.lmDashMacmonIntervalMs);
+    if (n >= 500 && n <= 120_000) out.lmDashMacmonIntervalMs = n;
+  }
+  if (typeof o.lmDashMacmonSampleMs === "number" && Number.isFinite(o.lmDashMacmonSampleMs)) {
+    const n = Math.floor(o.lmDashMacmonSampleMs);
+    if (n >= 200 && n <= 5000) out.lmDashMacmonSampleMs = n;
+  }
+  if (typeof o.lmDashMacmonPipeSamples === "number" && Number.isFinite(o.lmDashMacmonPipeSamples)) {
+    const n = Math.floor(o.lmDashMacmonPipeSamples);
+    if (n >= 1 && n <= 12) out.lmDashMacmonPipeSamples = n;
+  }
+  if (typeof o.lmDashMacmonUrl === "string") {
+    const u = o.lmDashMacmonUrl.trim();
+    if (u.length > 0) {
+      try {
+        // eslint-disable-next-line no-new
+        new URL(u);
+        out.lmDashMacmonUrl = u;
+      } catch {
+        /* skip invalid */
+      }
+    }
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+export function mergeTelemetryPrefs(
+  cur: TelemetryPrefs | undefined,
+  patch: Partial<TelemetryPrefs>
+): TelemetryPrefs | undefined {
+  const base: TelemetryPrefs = { ...(cur ?? {}) };
+  (Object.entries(patch) as [keyof TelemetryPrefs, unknown][]).forEach(([k, v]) => {
+    if (v === undefined) {
+      delete base[k];
+    } else {
+      (base as Record<string, unknown>)[k] = v;
+    }
+  });
+  return Object.keys(base).length > 0 ? base : undefined;
+}
+
 export function loadServerPrefs(): AppPrefs {
   const file = prefsFilePath();
   try {
@@ -104,6 +203,7 @@ export function loadServerPrefs(): AppPrefs {
         ? (recent as unknown[]).filter((x): x is string => typeof x === "string").slice(0, 24)
         : undefined,
       runtime: parseRuntime(j.runtime),
+      telemetry: parseTelemetry(j.telemetry),
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -129,9 +229,21 @@ export function patchServerPrefs(partial: Partial<AppPrefs>): AppPrefs {
       partial.recentModelKeys !== undefined ? partial.recentModelKeys : cur.recentModelKeys,
     runtime:
       partial.runtime !== undefined ? mergeRuntimePrefs(cur.runtime, partial.runtime) : cur.runtime,
+    telemetry:
+      partial.telemetry !== undefined
+        ? mergeTelemetryPrefs(cur.telemetry, partial.telemetry as Partial<TelemetryPrefs>)
+        : cur.telemetry,
   };
   saveServerPrefs(next);
   return next;
+}
+
+/** Remove all `telemetry` overrides (fall back entirely to environment). */
+export function clearTelemetryPrefs(): AppPrefs {
+  const cur = loadServerPrefs();
+  const { telemetry: _drop, ...rest } = cur;
+  saveServerPrefs(rest);
+  return loadServerPrefs();
 }
 
 export function computeListenHost(serveOnLan: boolean): string {

@@ -4,17 +4,19 @@ import { effectiveProxyEnabled, effectiveProxyPort } from "./runtimeSettings.js"
 
 let instance: http.Server | null = null;
 
-export function startProxyIfEnabled(): void {
+function ensureProxyRunning(): void {
   if (!effectiveProxyEnabled()) return;
   if (instance) return;
   instance = startLmProxy(effectiveProxyPort());
 }
 
+export function startProxyIfEnabled(): void {
+  ensureProxyRunning();
+}
+
 export async function restartProxyFromPrefs(): Promise<void> {
   await closeLmProxy();
-  if (effectiveProxyEnabled()) {
-    instance = startLmProxy(effectiveProxyPort());
-  }
+  ensureProxyRunning();
 }
 
 export function closeLmProxy(): Promise<void> {

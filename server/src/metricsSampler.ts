@@ -2,7 +2,13 @@ import si from "systeminformation";
 import fs from "node:fs";
 import path from "node:path";
 import { env } from "./env.js";
+import { toErrMessage } from "./errorMessage.js";
 import { effectiveLmApiToken } from "./runtimeSettings.js";
+import {
+  effectiveLmPollIntervalMs,
+  effectiveMetricsJsonMaxChars,
+  getTelemetrySamplingConfig,
+} from "./effectiveTelemetry.js";
 import { getDb, insertMetricSample, insertEvent, pruneOldSamples, rollupDay } from "./db/index.js";
 import { lmsPsJson } from "./lmsRunner.js";
 import { sampleAppleSiliconPowermetrics } from "./appleSiliconMetrics.js";
@@ -29,7 +35,7 @@ export function getSamplerLmHealth(): {
   lmPollIntervalMs: number;
   lmApiOkLastPoll: boolean | null;
 } {
-  const interval = env.LM_POLL_INTERVAL_MS ?? env.SAMPLE_INTERVAL_MS;
+  const interval = effectiveLmPollIntervalMs();
   if (!lmSamplerCache) {
     return { lastLmPollTs: null, lmPollIntervalMs: interval, lmApiOkLastPoll: null };
   }
@@ -55,26 +61,24 @@ async function fetchLmModelsJson(): Promise<{ ok: boolean; text: string }> {
     }
     return { ok: true, text };
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
+    const msg = toErrMessage(e);
     return { ok: false, text: msg };
   }
 }
 
 function pickDiskPath(): string {
-  if (env.DISK_CHECK_PATH) return pathNormalize(env.DISK_CHECK_PATH);
+  if (env.DISK_CHECK_PATH) return path.normalize(env.DISK_CHECK_PATH);
   /** APFS data volume: free space on `/` is often misleading on macOS. */
   if (process.platform === "darwin") {
     try {
-      if (fs.existsSync("/System/Volumes/Data")) return pathNormalize("/System/Volumes/Data");
+      if (fs.existsSync("/System/Volumes/Data")) {
+        return path.normalize("/System/Volumes/Data");
+      }
     } catch {
       /* ignore */
     }
   }
   return "/";
-}
-
-function pathNormalize(p: string): string {
-  return p;
 }
 
 /** Skip loopback/tunnel/bridge stats so host throughput matches “real” NICs (esp. macOS). */
@@ -99,7 +103,7 @@ function includeNetworkIface(iface: string): boolean {
 }
 
 function truncateStoredJson(text: string): string {
-  const max = env.METRICS_JSON_MAX_CHARS;
+  const max = effectiveMetricsJsonMaxChars();
   if (text.length <= max) return text;
   const marker = "\n...<truncated>";
   const sliceLen = Math.max(0, max - marker.length);
@@ -244,6 +248,7 @@ const emptyLoaded = (): ReturnType<typeof extractLoadedModelsFromPs> => ({
 export async function collectSample(): Promise<void> {
   const db = getDb();
   const diskPath = pickDiskPath();
+  const telem = getTelemetrySamplingConfig();
 
   const [load, mem, fsSizes, netStats, graphics, cpuStatic, battery, asPmRaw, mmRaw] = await Promise.all([
     si.currentLoad(),
@@ -253,8 +258,8 @@ export async function collectSample(): Promise<void> {
     si.graphics().catch(() => null),
     si.cpu().catch(() => null),
     si.battery().catch(() => null),
-    sampleAppleSiliconPowermetrics(env),
-    sampleMacmonMetrics(env),
+    sampleAppleSiliconPowermetrics(telem),
+    sampleMacmonMetrics(telem),
   ]);
   const asPm = asPmRaw ?? {
     power_system_watts: null,
@@ -385,10 +390,10 @@ export async function collectSample(): Promise<void> {
     }
   }
 
-  if (process.platform === "darwin" && gpuFanSpeed == null && env.LM_DASH_POWERMETRICS_FAN !== "off") {
+  if (process.platform === "darwin" && gpuFanSpeed == null && telem.lmDashPowermetricsFan !== "off") {
     let rpm: number | null = null;
     try {
-      const raw = await sampleDarwinPowermetricsFanRpmMax(env);
+      const raw = await sampleDarwinPowermetricsFanRpmMax(telem);
       if (typeof raw === "number" && Number.isFinite(raw)) rpm = raw;
     } catch {
       /* ignore */
@@ -399,7 +404,7 @@ export async function collectSample(): Promise<void> {
     }
   }
 
-  const pollEvery = env.LM_POLL_INTERVAL_MS ?? env.SAMPLE_INTERVAL_MS;
+  const pollEvery = effectiveLmPollIntervalMs();
   const recoverLm = lmSamplerCache != null && lmSamplerCache.lmApiOk === false;
   const shouldPollLm =
     lmSamplerCache == null || now - lmSamplerCache.ts >= pollEvery || recoverLm;
@@ -416,7 +421,7 @@ export async function collectSample(): Promise<void> {
         .then((ps) => ({ ok: true as const, ps }))
         .catch((e: unknown) => ({
           ok: false as const,
-          err: e instanceof Error ? e.message : String(e),
+          err: toErrMessage(e),
         })),
       fetchLmModelsJson(),
     ]);
@@ -489,7 +494,7 @@ export async function collectSample(): Promise<void> {
     lm_api_ok: lmOk,
   });
 
-  const retentionMs = env.METRICS_RETENTION_DAYS * 86_400_000;
+  const retentionMs = telem.metricsRetentionDays * 86_400_000;
   if (Math.random() < 0.05) {
     pruneOldSamples(db, retentionMs);
   }
@@ -506,12 +511,32 @@ export async function collectSample(): Promise<void> {
   }
 }
 
-export function startSampler(): NodeJS.Timeout {
-  const interval = setInterval(() => {
-    void collectSample().catch((err) => {
+const samplerLoopState = {
+  timer: null as ReturnType<typeof setTimeout> | null,
+  stopped: false,
+};
+
+export function stopSampler(): void {
+  samplerLoopState.stopped = true;
+  if (samplerLoopState.timer) {
+    clearTimeout(samplerLoopState.timer);
+    samplerLoopState.timer = null;
+  }
+}
+
+/** Schedules `collectSample` on a dynamic interval read from prefs/env after each tick. */
+export function startSampler(): void {
+  samplerLoopState.stopped = false;
+  const tick = async () => {
+    if (samplerLoopState.stopped) return;
+    try {
+      await collectSample();
+    } catch (err) {
       console.error("sampler error", err);
-    });
-  }, env.SAMPLE_INTERVAL_MS);
-  void collectSample().catch((err) => console.error("initial sample", err));
-  return interval;
+    }
+    if (samplerLoopState.stopped) return;
+    const ms = getTelemetrySamplingConfig().sampleIntervalMs;
+    samplerLoopState.timer = setTimeout(() => void tick(), ms);
+  };
+  void tick();
 }

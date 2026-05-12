@@ -2,7 +2,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { execSync } from "node:child_process";
 import { parse as parsePlistXml, parseBinary as parsePlistBinary } from "plist";
-import type { Env } from "./env.js";
+import type { TelemetrySamplingConfig } from "./effectiveTelemetry.js";
+import { toErrMessage } from "./errorMessage.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -129,8 +130,8 @@ let lastPowermetricsOk: { t: number; data: AppleSiliconPowermetrics } | null = n
 let permDeniedUntil = 0;
 let loggedSuperuserHint = false;
 
-function powermetricsBin(e: Env): string {
-  const p = e.LM_DASH_POWERMETRICS_PATH?.trim();
+function powermetricsBin(cfg: TelemetrySamplingConfig): string {
+  const p = cfg.lmDashPowermetricsPath?.trim();
   return p && p.length > 0 ? p : "/usr/bin/powermetrics";
 }
 
@@ -138,21 +139,23 @@ function powermetricsBin(e: Env): string {
  * One-shot sample via `/usr/bin/powermetrics` (requires root). Throttled by env interval.
  * On permission errors backs off ~2 minutes and logs once.
  */
-export async function sampleAppleSiliconPowermetrics(env: Env): Promise<AppleSiliconPowermetrics> {
+export async function sampleAppleSiliconPowermetrics(
+  cfg: TelemetrySamplingConfig
+): Promise<AppleSiliconPowermetrics> {
   if (!isAppleSiliconHost()) return emptyPm();
-  if (env.LM_DASH_POWERMETRICS === "off") return emptyPm();
+  if (cfg.lmDashPowermetrics === "off") return emptyPm();
   const now = Date.now();
   if (now < permDeniedUntil) {
     return lastPowermetricsOk?.data ?? emptyPm();
   }
   if (
     lastPowermetricsOk &&
-    now - lastPowermetricsOk.t < env.LM_DASH_POWERMETRICS_INTERVAL_MS
+    now - lastPowermetricsOk.t < cfg.lmDashPowermetricsIntervalMs
   ) {
     return lastPowermetricsOk.data;
   }
 
-  const bin = powermetricsBin(env);
+  const bin = powermetricsBin(cfg);
   try {
     const { stdout, stderr } = await execFileAsync(
       bin,
@@ -174,7 +177,7 @@ export async function sampleAppleSiliconPowermetrics(env: Env): Promise<AppleSil
     lastPowermetricsOk = { t: Date.now(), data };
     return data;
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
+    const msg = toErrMessage(e);
     const stderr = (e as { stderr?: Buffer })?.stderr?.toString("utf8") ?? "";
     const combined = `${msg}\n${stderr}`;
     if (/superuser|EPERM|EACCES|must be invoked as the root/i.test(combined)) {

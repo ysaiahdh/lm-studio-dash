@@ -2,17 +2,21 @@ import { PassThrough, Readable } from "node:stream";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { env } from "../env.js";
+import { toErrMessage } from "../errorMessage.js";
 import { assertReadAuth, assertWriteAuth } from "../auth.js";
 import { getDb, insertEvent, insertCompletion } from "../db/index.js";
 import { recordCompletionFromSseBuffer } from "../sseCompletion.js";
 import {
   loadServerPrefs,
   patchServerPrefs,
+  clearTelemetryPrefs,
   getRuntimeListenHost,
   getListenHost,
   networkRestartPending,
+  type TelemetryPrefs,
 } from "../serverPrefs.js";
 import { formatDashboardLocalUrl } from "../dashboardUrl.js";
+import { httpUrlsForIpv4Port, listLanIpv4Addresses } from "../lanIpv4.js";
 import {
   effectiveLmApiToken,
   effectiveProxyEnabled,
@@ -21,6 +25,12 @@ import {
   proxyEnabledOverriddenByPrefs,
 } from "../runtimeSettings.js";
 import { restartProxyFromPrefs } from "../proxyRuntime.js";
+import {
+  LM_POLL_DEFAULT_FLOOR_MS,
+  getTelemetrySamplingConfig,
+  telemetryPrefOverrideKeys,
+  validateTelemetryPrefPatch,
+} from "../effectiveTelemetry.js";
 import {
   lmsLsJson,
   lmsPsJson,
@@ -107,22 +117,52 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/config", async (req) => {
     assertReadAuth(req);
     const bindHost = getRuntimeListenHost() ?? getListenHost();
+    const lanIpv4 = listLanIpv4Addresses();
+    const dashboardLanUrls = httpUrlsForIpv4Port(lanIpv4, env.PORT);
+    const proxyLanUrlList = effectiveProxyEnabled()
+      ? httpUrlsForIpv4Port(lanIpv4, effectiveProxyPort())
+      : null;
+    const telem = getTelemetrySamplingConfig();
     return {
       lmBaseUrl: env.LM_BASE_URL,
       hasLmToken: Boolean(effectiveLmApiToken()),
       lmApiTokenFromPrefs: lmApiTokenOverriddenByPrefs(),
-      sampleIntervalMs: env.SAMPLE_INTERVAL_MS,
-      lmPollIntervalMs: env.LM_POLL_INTERVAL_MS ?? env.SAMPLE_INTERVAL_MS,
-      metricsJsonMaxChars: env.METRICS_JSON_MAX_CHARS,
-      lmsPsCacheMs: env.LMS_PS_CACHE_MS,
-      lmDashPowermetrics: env.LM_DASH_POWERMETRICS,
-      lmDashPowermetricsIntervalMs: env.LM_DASH_POWERMETRICS_INTERVAL_MS,
-      lmDashMacmon: env.LM_DASH_MACMON,
-      lmDashMacmonUrl: env.LM_DASH_MACMON_URL ?? null,
-      lmDashMacmonSampleMs: env.LM_DASH_MACMON_SAMPLE_MS,
-      lmDashMacmonPipeSamples: env.LM_DASH_MACMON_PIPE_SAMPLES,
-      retentionDays: env.METRICS_RETENTION_DAYS,
+      sampleIntervalMs: telem.sampleIntervalMs,
+      lmPollIntervalMs: telem.lmPollIntervalMs,
+      metricsJsonMaxChars: telem.metricsJsonMaxChars,
+      lmsPsCacheMs: telem.lmsPsCacheMs,
+      lmDashPowermetrics: telem.lmDashPowermetrics,
+      lmDashPowermetricsIntervalMs: telem.lmDashPowermetricsIntervalMs,
+      lmDashPowermetricsFan: telem.lmDashPowermetricsFan,
+      lmDashMacmon: telem.lmDashMacmon,
+      lmDashMacmonIntervalMs: telem.lmDashMacmonIntervalMs,
+      lmDashMacmonUrl: telem.lmDashMacmonUrl ?? null,
+      lmDashMacmonSampleMs: telem.lmDashMacmonSampleMs,
+      lmDashMacmonPipeSamples: telem.lmDashMacmonPipeSamples,
+      retentionDays: telem.metricsRetentionDays,
+      telemetryEnvDefaults: {
+        sampleIntervalMs: env.SAMPLE_INTERVAL_MS,
+        lmPollIntervalMs:
+          env.LM_POLL_INTERVAL_MS != null && Number.isFinite(env.LM_POLL_INTERVAL_MS)
+            ? env.LM_POLL_INTERVAL_MS
+            : Math.max(env.SAMPLE_INTERVAL_MS, LM_POLL_DEFAULT_FLOOR_MS),
+        metricsJsonMaxChars: env.METRICS_JSON_MAX_CHARS,
+        lmsPsCacheMs: env.LMS_PS_CACHE_MS,
+        lmDashPowermetrics: env.LM_DASH_POWERMETRICS,
+        lmDashPowermetricsIntervalMs: env.LM_DASH_POWERMETRICS_INTERVAL_MS,
+        lmDashPowermetricsFan: env.LM_DASH_POWERMETRICS_FAN,
+        lmDashMacmon: env.LM_DASH_MACMON,
+        lmDashMacmonIntervalMs: env.LM_DASH_MACMON_INTERVAL_MS,
+        lmDashMacmonUrl: env.LM_DASH_MACMON_URL ?? null,
+        lmDashMacmonSampleMs: env.LM_DASH_MACMON_SAMPLE_MS,
+        lmDashMacmonPipeSamples: env.LM_DASH_MACMON_PIPE_SAMPLES,
+        retentionDays: env.METRICS_RETENTION_DAYS,
+      },
+      telemetryPrefKeys: telemetryPrefOverrideKeys(),
       dashboardLocalUrl: formatDashboardLocalUrl(bindHost, env.PORT),
+      dashboardLanIpv4: lanIpv4,
+      dashboardLanUrls,
+      proxyLanUrls: proxyLanUrlList,
       proxyLocalUrl: effectiveProxyEnabled()
         ? formatDashboardLocalUrl(bindHost, effectiveProxyPort())
         : null,
@@ -253,6 +293,103 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     };
   });
 
+  const triMode = z.enum(["off", "on", "auto"]);
+  const telemetryPrefKey = z.enum([
+    "sampleIntervalMs",
+    "lmPollIntervalMs",
+    "metricsJsonMaxChars",
+    "retentionDays",
+    "lmsPsCacheMs",
+    "lmDashPowermetrics",
+    "lmDashPowermetricsIntervalMs",
+    "lmDashPowermetricsFan",
+    "lmDashMacmon",
+    "lmDashMacmonIntervalMs",
+    "lmDashMacmonSampleMs",
+    "lmDashMacmonPipeSamples",
+    "lmDashMacmonUrl",
+  ]);
+  const telemetrySettingsBody = z.object({
+    resetToEnvironment: z.boolean().optional(),
+    clearTelemetryKeys: z.array(telemetryPrefKey).max(32).optional(),
+    sampleIntervalMs: z.coerce.number().min(500).max(60000).optional(),
+    lmPollIntervalMs: z.coerce.number().min(500).max(600_000).nullable().optional(),
+    metricsJsonMaxChars: z.coerce.number().min(2048).max(2_000_000).optional(),
+    retentionDays: z.coerce.number().min(1).max(3650).optional(),
+    lmsPsCacheMs: z.coerce.number().min(0).max(120_000).optional(),
+    lmDashPowermetrics: triMode.optional(),
+    lmDashPowermetricsIntervalMs: z.coerce.number().min(2000).max(300_000).optional(),
+    lmDashPowermetricsFan: triMode.optional(),
+    lmDashMacmon: triMode.optional(),
+    lmDashMacmonIntervalMs: z.coerce.number().min(500).max(120_000).optional(),
+    lmDashMacmonSampleMs: z.coerce.number().min(200).max(5000).optional(),
+    lmDashMacmonPipeSamples: z.coerce.number().min(1).max(12).optional(),
+    lmDashMacmonUrl: z.union([z.string().url(), z.literal(""), z.null()]).optional(),
+  });
+
+  app.post("/api/settings/telemetry", async (req, reply) => {
+    assertWriteAuth(req);
+    const parsed = telemetrySettingsBody.safeParse(req.body);
+    if (!parsed.success) {
+      reply.code(400);
+      return { error: parsed.error.flatten() };
+    }
+    const d = parsed.data;
+    if (d.resetToEnvironment) {
+      clearTelemetryPrefs();
+      insertEvent(getDb(), "telemetry_pref", { reset: true });
+      const t = getTelemetrySamplingConfig();
+      return {
+        ok: true,
+        telemetry: t,
+        telemetryPrefKeys: telemetryPrefOverrideKeys(),
+      };
+    }
+    const patch: Partial<TelemetryPrefs> = {};
+    if (d.sampleIntervalMs !== undefined) patch.sampleIntervalMs = d.sampleIntervalMs;
+    if (d.lmPollIntervalMs !== undefined) {
+      patch.lmPollIntervalMs = d.lmPollIntervalMs === null ? undefined : d.lmPollIntervalMs;
+    }
+    if (d.metricsJsonMaxChars !== undefined) patch.metricsJsonMaxChars = d.metricsJsonMaxChars;
+    if (d.retentionDays !== undefined) patch.retentionDays = d.retentionDays;
+    if (d.lmsPsCacheMs !== undefined) patch.lmsPsCacheMs = d.lmsPsCacheMs;
+    if (d.lmDashPowermetrics !== undefined) patch.lmDashPowermetrics = d.lmDashPowermetrics;
+    if (d.lmDashPowermetricsIntervalMs !== undefined) {
+      patch.lmDashPowermetricsIntervalMs = d.lmDashPowermetricsIntervalMs;
+    }
+    if (d.lmDashPowermetricsFan !== undefined) patch.lmDashPowermetricsFan = d.lmDashPowermetricsFan;
+    if (d.lmDashMacmon !== undefined) patch.lmDashMacmon = d.lmDashMacmon;
+    if (d.lmDashMacmonIntervalMs !== undefined) patch.lmDashMacmonIntervalMs = d.lmDashMacmonIntervalMs;
+    if (d.lmDashMacmonSampleMs !== undefined) patch.lmDashMacmonSampleMs = d.lmDashMacmonSampleMs;
+    if (d.lmDashMacmonPipeSamples !== undefined) patch.lmDashMacmonPipeSamples = d.lmDashMacmonPipeSamples;
+    if (d.lmDashMacmonUrl !== undefined) {
+      if (d.lmDashMacmonUrl === null || d.lmDashMacmonUrl === "") patch.lmDashMacmonUrl = undefined;
+      else patch.lmDashMacmonUrl = d.lmDashMacmonUrl;
+    }
+    if (d.clearTelemetryKeys?.length) {
+      for (const k of d.clearTelemetryKeys) {
+        (patch as Record<keyof TelemetryPrefs, unknown>)[k] = undefined;
+      }
+    }
+    if (Object.keys(patch).length === 0) {
+      reply.code(400);
+      return { error: "Provide at least one field to update, or resetToEnvironment: true" };
+    }
+    const err = validateTelemetryPrefPatch(patch);
+    if (err) {
+      reply.code(400);
+      return { error: err };
+    }
+    patchServerPrefs({ telemetry: patch });
+    insertEvent(getDb(), "telemetry_pref", patch);
+    const t = getTelemetrySamplingConfig();
+    return {
+      ok: true,
+      telemetry: t,
+      telemetryPrefKeys: telemetryPrefOverrideKeys(),
+    };
+  });
+
   app.get("/api/settings/appearance", async () => ({
     themeMode: loadServerPrefs().themeMode,
   }));
@@ -352,7 +489,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       else fs.unlinkSync(realTarget);
     } catch (e) {
       reply.code(500);
-      return { error: e instanceof Error ? e.message : String(e) };
+      return { error: toErrMessage(e) };
     }
     insertEvent(getDb(), "model_removed", { path: realTarget });
     return { ok: true, removed: realTarget };
@@ -364,7 +501,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       const data = await lmsLsJson();
       return { data };
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = toErrMessage(e);
       insertEvent(getDb(), "lms_error", { route: "ls", message: msg });
       reply.code(500);
       return { error: msg };
@@ -377,7 +514,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       const data = await lmsPsJson();
       return { data };
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = toErrMessage(e);
       insertEvent(getDb(), "lms_error", { route: "ps", message: msg });
       reply.code(500);
       return { error: msg };
@@ -390,7 +527,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       const text = await lmsServerStatus();
       return { text };
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = toErrMessage(e);
       reply.code(500);
       return { error: msg };
     }
@@ -406,7 +543,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       });
       return { code: res.code, stdout: res.stdout, stderr: res.stderr };
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = toErrMessage(e);
       insertEvent(getDb(), "lms_error", { route: "server/start", message: msg });
       reply.code(500);
       return { error: msg };
@@ -423,7 +560,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       });
       return { code: res.code, stdout: res.stdout, stderr: res.stderr };
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = toErrMessage(e);
       insertEvent(getDb(), "lms_error", { route: "server/stop", message: msg });
       reply.code(500);
       return { error: msg };
@@ -462,7 +599,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       }
       return { code: res.code, stdout: res.stdout, stderr: res.stderr };
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = toErrMessage(e);
       insertEvent(getDb(), "lms_error", { route: "load", message: msg });
       reply.code(500);
       return { error: msg };
@@ -489,7 +626,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       }
       return { code: res.code, stdout: res.stdout, stderr: res.stderr };
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = toErrMessage(e);
       reply.code(500);
       return { error: msg };
     }
@@ -507,7 +644,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       const res = await runLms(args, { timeoutMs: 120_000 });
       return { code: res.code, stdout: res.stdout, stderr: res.stderr };
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = toErrMessage(e);
       reply.code(500);
       return { error: msg };
     }
@@ -758,7 +895,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
         .filter((x): x is NonNullable<typeof x> => x != null);
       return { models };
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = toErrMessage(e);
       reply.code(500);
       return { error: msg };
     }
@@ -782,7 +919,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       }
       return JSON.parse(text) as unknown;
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = toErrMessage(e);
       reply.code(500);
       return { error: msg };
     }
@@ -872,7 +1009,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       }
       return { status: res.status, body: json ?? text };
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = toErrMessage(e);
       insertEvent(getDb(), "http_error", { path: "chat-test", message: msg });
       reply.code(500);
       return { error: msg };
@@ -923,7 +1060,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
         body: JSON.stringify(payload),
       });
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = toErrMessage(e);
       insertEvent(getDb(), "http_error", { path: "chat-stream", message: msg });
       reply.code(502);
       return { error: msg };
@@ -958,7 +1095,8 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       upstream.body as import("stream/web").ReadableStream<Uint8Array>
     );
     nodeIn.on("data", (c: Buffer) => {
-      buf += c.toString("utf8");
+      const chunk = c.toString("utf8");
+      buf += chunk;
       pass.write(c);
     });
     nodeIn.on("end", () => {
@@ -1046,7 +1184,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
         });
         send("done", { code: result.code });
       } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
+        const msg = toErrMessage(e);
         insertEvent(getDb(), "lms_error", { route: "get/stream", message: msg });
         send("error", { message: msg });
       } finally {

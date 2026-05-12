@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { Env } from "./env.js";
+import type { TelemetrySamplingConfig } from "./effectiveTelemetry.js";
+import { toErrMessage } from "./errorMessage.js";
 import { isAppleSiliconHost } from "./appleSiliconMetrics.js";
 
 const execFileAsync = promisify(execFile);
@@ -115,8 +116,8 @@ export function parseMacmonJson(text: string): MacmonHardware {
   return out;
 }
 
-function macmonBin(e: Env): string {
-  const p = e.LM_DASH_MACMON_PATH?.trim();
+function macmonBin(cfg: TelemetrySamplingConfig): string {
+  const p = cfg.lmDashMacmonPath?.trim();
   return p && p.length > 0 ? p : "macmon";
 }
 
@@ -124,18 +125,18 @@ let lastMacmonOk: { t: number; data: MacmonHardware } | null = null;
 let macmonMissingUntil = 0;
 let loggedMacmonHint = false;
 
-export async function sampleMacmonMetrics(env: Env): Promise<MacmonHardware> {
+export async function sampleMacmonMetrics(cfg: TelemetrySamplingConfig): Promise<MacmonHardware> {
   if (!isAppleSiliconHost()) return emptyMacmonHardware();
-  if (env.LM_DASH_MACMON === "off") return emptyMacmonHardware();
+  if (cfg.lmDashMacmon === "off") return emptyMacmonHardware();
   const now = Date.now();
   if (now < macmonMissingUntil) {
     return lastMacmonOk?.data ?? emptyMacmonHardware();
   }
-  if (lastMacmonOk && now - lastMacmonOk.t < env.LM_DASH_MACMON_INTERVAL_MS) {
+  if (lastMacmonOk && now - lastMacmonOk.t < cfg.lmDashMacmonIntervalMs) {
     return lastMacmonOk.data;
   }
 
-  const url = env.LM_DASH_MACMON_URL?.trim();
+  const url = cfg.lmDashMacmonUrl?.trim();
   try {
     let text: string;
     if (url) {
@@ -146,9 +147,9 @@ export async function sampleMacmonMetrics(env: Env): Promise<MacmonHardware> {
       if (!res.ok) throw new Error(`macmon HTTP ${res.status}`);
       text = await res.text();
     } else {
-      const bin = macmonBin(env);
-      const iv = Math.max(200, Math.min(5000, env.LM_DASH_MACMON_SAMPLE_MS));
-      const pipeSamples = Math.max(1, Math.min(12, env.LM_DASH_MACMON_PIPE_SAMPLES));
+      const bin = macmonBin(cfg);
+      const iv = Math.max(200, Math.min(5000, cfg.lmDashMacmonSampleMs));
+      const pipeSamples = Math.max(1, Math.min(12, cfg.lmDashMacmonPipeSamples));
       /** Global `-i` then `pipe -s N` matches macmon CLI; each of N lines is one full `get_metrics(i)` sample. */
       const { stdout } = await execFileAsync(
         bin,
@@ -171,7 +172,7 @@ export async function sampleMacmonMetrics(env: Env): Promise<MacmonHardware> {
     lastMacmonOk = { t: Date.now(), data };
     return data;
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
+    const msg = toErrMessage(e);
     const isMissing =
       /ENOENT|not found|spawn|No such file|127/.test(msg) ||
       (e as { code?: string })?.code === "ENOENT";

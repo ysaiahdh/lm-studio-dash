@@ -1,4 +1,5 @@
 import { loadServerPrefs, type LivePreviewMode } from "./serverPrefs.js";
+import { isLmCompletionPath } from "./lmCompletionPath.js";
 
 type LiveEntry = {
   model: string;
@@ -40,7 +41,7 @@ function redact(s: string): string {
 
 export function noteSseDataLine(path: string, line: string): void {
   if (!line.startsWith("data: ")) return;
-  if (!path.includes("chat/completions") && !path.includes("/completions")) return;
+  if (!isLmCompletionPath(path)) return;
   const payload = line.slice(6).trim();
   if (!payload || payload === "[DONE]") return;
   try {

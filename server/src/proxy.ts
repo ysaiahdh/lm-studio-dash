@@ -6,6 +6,18 @@ import { getDb, insertCompletion, insertEvent } from "./db/index.js";
 import { recordCompletionFromSseBuffer } from "./sseCompletion.js";
 import { getListenHost, getRuntimeListenHost } from "./serverPrefs.js";
 import { noteSseDataLine } from "./liveActivity.js";
+import { isLmCompletionPath } from "./lmCompletionPath.js";
+
+function insertProxyHttpError(fields: Record<string, unknown>): void {
+  insertEvent(getDb(), "http_error", { proxy: true, ...fields });
+}
+
+function endBadGateway(clientRes: http.ServerResponse): void {
+  if (!clientRes.headersSent) {
+    clientRes.writeHead(502);
+  }
+  clientRes.end("Bad gateway");
+}
 
 function pickAgent(url: URL): typeof http | typeof https {
   return url.protocol === "https:" ? https : http;
@@ -27,12 +39,8 @@ function tryRecordCompletion(
   viaProxy: boolean
 ): void {
   if (statusCode < 200 || statusCode >= 300) {
-    if (
-      path.includes("chat/completions") ||
-      path.includes("/completions")
-    ) {
-      insertEvent(getDb(), "http_error", {
-        proxy: true,
+    if (isLmCompletionPath(path)) {
+      insertProxyHttpError({
         path,
         status: statusCode,
         snippet: bodyText.slice(0, 500),
@@ -40,7 +48,7 @@ function tryRecordCompletion(
     }
     return;
   }
-  if (!path.includes("chat/completions") && !path.includes("/completions")) {
+  if (!isLmCompletionPath(path)) {
     return;
   }
   let json: Record<string, unknown>;
@@ -103,13 +111,14 @@ export function startLmProxy(listenPortOverride?: number): http.Server {
         let lineCarry = "";
         clientRes.writeHead(status, outHeaders);
         upstreamRes.on("data", (c: Buffer) => {
-          const s = lineCarry + c.toString("utf8");
+          const chunk = c.toString("utf8");
+          const s = lineCarry + chunk;
           const parts = s.split("\n");
           lineCarry = parts.pop() ?? "";
           for (const line of parts) {
             if (line.startsWith("data: ")) noteSseDataLine(pathWithQuery, line);
           }
-          buf += c.toString("utf8");
+          buf += chunk;
           clientRes.write(c);
         });
         upstreamRes.on("end", () => {
@@ -129,27 +138,14 @@ export function startLmProxy(listenPortOverride?: number): http.Server {
       }
 
       upstreamRes.on("error", (err) => {
-        insertEvent(getDb(), "http_error", {
-          proxy: true,
-          message: err.message,
-        });
-        if (!clientRes.headersSent) {
-          clientRes.writeHead(502);
-        }
-        clientRes.end("Bad gateway");
+        insertProxyHttpError({ message: err.message });
+        endBadGateway(clientRes);
       });
     });
 
     upstreamReq.on("error", (err) => {
-      insertEvent(getDb(), "http_error", {
-        proxy: true,
-        upstream: true,
-        message: err.message,
-      });
-      if (!clientRes.headersSent) {
-        clientRes.writeHead(502);
-      }
-      clientRes.end("Bad gateway");
+      insertProxyHttpError({ upstream: true, message: err.message });
+      endBadGateway(clientRes);
     });
 
     clientReq.pipe(upstreamReq);

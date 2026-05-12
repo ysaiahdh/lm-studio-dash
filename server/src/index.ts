@@ -8,7 +8,7 @@ import { env } from "./env.js";
 import { getDb } from "./db/index.js";
 import { registerApiRoutes } from "./routes/api.js";
 import { maybeInjectLoopbackApiKey } from "./auth.js";
-import { startSampler } from "./metricsSampler.js";
+import { startSampler, stopSampler } from "./metricsSampler.js";
 import { closeLmProxy, startProxyIfEnabled } from "./proxyRuntime.js";
 import { getListenHost, setRuntimeListenHost } from "./serverPrefs.js";
 import { appendDashboardLogChunk } from "./dashboardLogBuffer.js";
@@ -83,7 +83,7 @@ async function main(): Promise<void> {
   startProxyIfEnabled();
 
   const shutdown = async () => {
-    clearInterval(sampler);
+    stopSampler();
     await closeLmProxy();
     await app.close();
     process.exit(0);

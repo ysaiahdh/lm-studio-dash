@@ -1,4 +1,4 @@
-import { loadServerPrefs, type LivePreviewMode } from "./serverPrefs.js";
+import { getLivePreviewMode, type LivePreviewMode } from "./serverPrefs.js";
 import { isLmCompletionPath } from "./lmCompletionPath.js";
 
 type LiveEntry = {
@@ -10,11 +10,7 @@ type LiveEntry = {
 
 const byModel = new Map<string, LiveEntry>();
 
-export function getLivePreviewMode(): LivePreviewMode {
-  return loadServerPrefs().livePreviewMode ?? "metadata";
-}
-
-function upsert(model: string, snippet?: string): void {
+function upsert(model: string, mode: LivePreviewMode, snippet?: string): void {
   const prev = byModel.get(model);
   const now = Date.now();
   byModel.set(model, {
@@ -22,15 +18,23 @@ function upsert(model: string, snippet?: string): void {
     lastTs: now,
     chunks: (prev?.chunks ?? 0) + 1,
     snippet:
-      getLivePreviewMode() === "full"
+      mode === "full"
         ? (snippet ?? prev?.snippet ?? "").slice(-2000)
-        : getLivePreviewMode() === "redacted" && snippet
+        : mode === "redacted" && snippet
           ? redact(snippet)
           : undefined,
   });
-  if (byModel.size > 64) {
-    const sorted = [...byModel.entries()].sort((a, b) => a[1].lastTs - b[1].lastTs);
-    for (const [k] of sorted.slice(0, byModel.size - 64)) byModel.delete(k);
+  while (byModel.size > 64) {
+    let oldestKey: string | null = null;
+    let oldestTs = Infinity;
+    for (const [k, v] of byModel) {
+      if (v.lastTs < oldestTs) {
+        oldestTs = v.lastTs;
+        oldestKey = k;
+      }
+    }
+    if (oldestKey == null) break;
+    byModel.delete(oldestKey);
   }
 }
 
@@ -57,8 +61,8 @@ export function noteSseDataLine(path: string, line: string): void {
     }
     const m = model ?? "_unknown";
     const mode = getLivePreviewMode();
-    if (mode === "metadata") upsert(m);
-    else upsert(m, deltaText || undefined);
+    if (mode === "metadata") upsert(m, mode);
+    else upsert(m, mode, deltaText || undefined);
   } catch {
     /* ignore */
   }

@@ -1114,25 +1114,28 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     const pass = new PassThrough();
     const status = upstream.status;
     const streamT0 = Date.now();
-    let buf = "";
+    const sseChunks: Buffer[] = [];
     const nodeIn = Readable.fromWeb(
       upstream.body as import("stream/web").ReadableStream<Uint8Array>
     );
     nodeIn.on("data", (c: Buffer) => {
-      const chunk = c.toString("utf8");
-      buf += chunk;
       pass.write(c);
+      sseChunks.push(c);
     });
     nodeIn.on("end", () => {
-      recordCompletionFromSseBuffer(
-        buf,
-        "/dashboard/chat",
-        status,
-        false,
-        conversation_id ?? null,
-        Date.now() - streamT0
-      );
+      const bufStr = Buffer.concat(sseChunks).toString("utf8");
+      const elapsed = Date.now() - streamT0;
       pass.end();
+      setImmediate(() => {
+        recordCompletionFromSseBuffer(
+          bufStr,
+          "/dashboard/chat",
+          status,
+          false,
+          conversation_id ?? null,
+          elapsed
+        );
+      });
     });
     nodeIn.on("error", (err: Error) => {
       insertEvent(getDb(), "http_error", {

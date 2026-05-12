@@ -269,6 +269,7 @@ describe("POST /api/lm/chat-stream", () => {
     expect(upstreamBody.stream_options?.include_usage).toBe(true);
     expect(res.statusCode).toBe(200);
     expect(res.body).toContain("Hi");
+    await new Promise<void>((resolve) => setImmediate(resolve));
     const { getDb } = await import("../src/db/index.ts");
     const row = getDb()
       .prepare(

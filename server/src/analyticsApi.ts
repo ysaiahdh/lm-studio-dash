@@ -3,7 +3,7 @@ import { z } from "zod";
 import { env } from "./env.js";
 import { assertReadAuth } from "./auth.js";
 import { getDb } from "./db/index.js";
-import { loadServerPrefs, getRuntimeListenHost, getListenHost } from "./serverPrefs.js";
+import { loadServerPrefs, getRuntimeListenHost, getListenHost, getLivePreviewMode } from "./serverPrefs.js";
 import { effectiveProxyEnabled, effectiveProxyPort } from "./runtimeSettings.js";
 import { effectiveSampleIntervalMs } from "./effectiveTelemetry.js";
 import { getLiveActivitySnapshot } from "./liveActivity.js";
@@ -472,7 +472,7 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
       proxyEnabled: effectiveProxyEnabled(),
       proxyPort: effectiveProxyEnabled() ? effectiveProxyPort() : null,
       sampleIntervalMs: effectiveSampleIntervalMs(),
-      livePreviewMode: loadServerPrefs().livePreviewMode ?? "metadata",
+      livePreviewMode: getLivePreviewMode(),
     };
   });
 
@@ -480,7 +480,7 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
     assertReadAuth(req);
     return {
       entries: getLiveActivitySnapshot(),
-      mode: loadServerPrefs().livePreviewMode ?? "metadata",
+      mode: getLivePreviewMode(),
     };
   });
 }

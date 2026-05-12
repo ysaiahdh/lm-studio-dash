@@ -56,6 +56,14 @@ const DEFAULT_PREFS: AppPrefs = {
   livePreviewMode: "metadata",
 };
 
+/** In-process copy of last loaded/saved prefs; avoids disk reads on hot paths (SSE live preview). */
+let serverPrefsMemoryCache: AppPrefs | null = null;
+
+/** Drop cached prefs (e.g. tests that rewrite `server-prefs.json` on disk). */
+export function invalidateServerPrefsMemoryCache(): void {
+  serverPrefsMemoryCache = null;
+}
+
 function resolveDbPath(): string {
   return path.isAbsolute(env.DB_PATH)
     ? path.resolve(env.DB_PATH)
@@ -186,13 +194,16 @@ export function mergeTelemetryPrefs(
 }
 
 export function loadServerPrefs(): AppPrefs {
+  if (serverPrefsMemoryCache) {
+    return structuredClone(serverPrefsMemoryCache);
+  }
   const file = prefsFilePath();
   try {
     const raw = fs.readFileSync(file, "utf8");
     const j = JSON.parse(raw) as Record<string, unknown>;
     const dlo = j.defaultLoadOptions;
     const recent = j.recentModelKeys;
-    return {
+    const loaded: AppPrefs = {
       serveOnLan:
         typeof j.serveOnLan === "boolean" ? j.serveOnLan : DEFAULT_PREFS.serveOnLan,
       themeMode: parseTheme(j.themeMode),
@@ -205,15 +216,26 @@ export function loadServerPrefs(): AppPrefs {
       runtime: parseRuntime(j.runtime),
       telemetry: parseTelemetry(j.telemetry),
     };
+    serverPrefsMemoryCache = loaded;
+    return structuredClone(loaded);
   } catch {
     return { ...DEFAULT_PREFS };
   }
+}
+
+/** Hot-path: live preview mode without cloning full prefs. */
+export function getLivePreviewMode(): LivePreviewMode {
+  if (serverPrefsMemoryCache) {
+    return serverPrefsMemoryCache.livePreviewMode ?? "metadata";
+  }
+  return loadServerPrefs().livePreviewMode ?? "metadata";
 }
 
 export function saveServerPrefs(prefs: AppPrefs): void {
   const file = prefsFilePath();
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(prefs, null, 2), "utf8");
+  serverPrefsMemoryCache = structuredClone(prefs);
 }
 
 export function patchServerPrefs(partial: Partial<AppPrefs>): AppPrefs {

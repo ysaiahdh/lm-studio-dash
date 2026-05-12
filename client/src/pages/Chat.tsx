@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { apiFetch, getApiKey } from "../lib/api";
+import { toErrMessage } from "../lib/errors";
 import { extractLoadedModelKeys } from "../lib/psKeys";
 import { PanelHelp } from "../components/PanelHelp";
 import { Button } from "@/components/ui/button";
@@ -101,6 +102,9 @@ export default function Chat() {
   const [turns, setTurns] = useState<TurnMetric[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  /** Coalesce token deltas to at most one React commit per animation frame. */
+  const streamFlushRaf = useRef<number | null>(null);
+  const streamPendingRef = useRef("");
 
   const refreshModels = useCallback(async () => {
     setErr(null);
@@ -110,7 +114,7 @@ export default function Chat() {
       setLoadedKeys(keys);
       setModel((m) => (m && keys.includes(m) ? m : keys[0] ?? ""));
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(toErrMessage(e));
     }
   }, []);
 
@@ -150,6 +154,11 @@ export default function Chat() {
   const startFresh = () => {
     abortRef.current?.abort();
     abortRef.current = null;
+    if (streamFlushRaf.current != null) {
+      cancelAnimationFrame(streamFlushRaf.current);
+      streamFlushRaf.current = null;
+    }
+    streamPendingRef.current = "";
     conversationIdRef.current = newConversationId();
     setLines([]);
     setTurns([]);
@@ -200,22 +209,46 @@ export default function Chat() {
       }
       if (!res.body) throw new Error("No response body");
       let assembled = "";
+      streamPendingRef.current = "";
+      if (streamFlushRaf.current != null) {
+        cancelAnimationFrame(streamFlushRaf.current);
+        streamFlushRaf.current = null;
+      }
       await consumeSseDataLines(res.body.getReader(), (payload) => {
         const piece = parseDeltaContent(payload);
         if (piece) {
           assembled += piece;
-          setStreaming(assembled);
+          streamPendingRef.current = assembled;
+          if (streamFlushRaf.current == null) {
+            streamFlushRaf.current = requestAnimationFrame(() => {
+              streamFlushRaf.current = null;
+              setStreaming(streamPendingRef.current);
+            });
+          }
         }
         const usage = parseUsage(payload);
         if (usage) setTurns((prev) => [...prev, usage]);
       });
+      if (streamFlushRaf.current != null) {
+        cancelAnimationFrame(streamFlushRaf.current);
+        streamFlushRaf.current = null;
+      }
       setLines((prev) => [...prev, { role: "assistant", content: assembled }]);
       setStreaming("");
     } catch (e) {
-      if (e instanceof Error && e.name === "AbortError") return;
-      const msg = e instanceof Error ? e.message : String(e);
+      if (streamFlushRaf.current != null) {
+        cancelAnimationFrame(streamFlushRaf.current);
+        streamFlushRaf.current = null;
+      }
+      streamPendingRef.current = "";
+      if (e instanceof Error && e.name === "AbortError") {
+        setStreaming("");
+        return;
+      }
+      const msg = toErrMessage(e);
       setErr(msg);
       setLines((prev) => prev.slice(0, -1));
+      setStreaming("");
     } finally {
       setBusy(false);
       abortRef.current = null;

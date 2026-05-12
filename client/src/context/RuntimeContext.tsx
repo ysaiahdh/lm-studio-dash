@@ -24,10 +24,15 @@ export type RuntimeConfig = {
   lmsPsCacheMs?: number;
   lmDashPowermetrics?: string;
   lmDashPowermetricsIntervalMs?: number;
+  lmDashPowermetricsFan?: string;
   lmDashMacmon?: string;
+  lmDashMacmonIntervalMs?: number;
   lmDashMacmonUrl?: string | null;
   lmDashMacmonSampleMs?: number;
   lmDashMacmonPipeSamples?: number;
+  retentionDays?: number;
+  telemetryEnvDefaults?: Record<string, unknown>;
+  telemetryPrefKeys?: string[];
   mutationsRequireApiKey: boolean;
   requireApiKeyForReads: boolean;
   listenPort?: number;
@@ -41,7 +46,7 @@ type RuntimeContextValue = {
 
 const RuntimeContext = createContext<RuntimeContextValue | null>(null);
 
-const POLL_MS = 8000;
+const POLL_MS = 12_000;
 
 export function RuntimeProvider({ children }: { children: ReactNode }) {
   const [health, setHealth] = useState<RuntimeHealth | null>(null);
@@ -62,10 +67,19 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const ac = new AbortController();
-    void refresh(ac.signal);
-    const id = setInterval(() => void refresh(ac.signal), POLL_MS);
+    const poll = () => {
+      if (document.hidden) return;
+      void refresh(ac.signal);
+    };
+    void poll();
+    const id = setInterval(poll, POLL_MS);
+    const onVis = () => {
+      if (!document.hidden) void refresh(ac.signal);
+    };
+    document.addEventListener("visibilitychange", onVis);
     return () => {
       clearInterval(id);
+      document.removeEventListener("visibilitychange", onVis);
       ac.abort();
     };
   }, [refresh]);

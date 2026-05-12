@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
-import { ArrowRight, FlaskConical, KeyRound, Palette, ServerCog } from "lucide-react";
+import { ArrowRight, FlaskConical, Gauge, KeyRound, Palette, ServerCog } from "lucide-react";
 import { apiFetch, getApiKey, setApiKey } from "../lib/api";
 import { PanelHelp } from "../components/PanelHelp";
 import { help } from "../lib/helpCopy";
@@ -15,13 +15,32 @@ import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
+import { toErrMessage } from "../lib/errors";
+import {
+  TelemetrySettingsPanel,
+  type TelemetryEnvDefaults,
+  type TriMode,
+} from "../components/TelemetrySettingsPanel";
 
 type Config = {
   lmBaseUrl: string;
   hasLmToken: boolean;
   lmApiTokenFromPrefs: boolean;
   sampleIntervalMs: number;
+  lmPollIntervalMs: number;
+  metricsJsonMaxChars: number;
+  lmsPsCacheMs: number;
+  lmDashPowermetrics: TriMode;
+  lmDashPowermetricsIntervalMs: number;
+  lmDashPowermetricsFan: TriMode;
+  lmDashMacmon: TriMode;
+  lmDashMacmonIntervalMs: number;
+  lmDashMacmonUrl: string | null;
+  lmDashMacmonSampleMs: number;
+  lmDashMacmonPipeSamples: number;
   retentionDays: number;
+  telemetryEnvDefaults: TelemetryEnvDefaults;
+  telemetryPrefKeys: (keyof TelemetryEnvDefaults)[];
   proxyEnabled: boolean;
   proxyPort: number | null;
   proxyLocalUrl: string | null;
@@ -29,6 +48,9 @@ type Config = {
   envProxyPort: number;
   proxyEnabledOverriddenByPrefs: boolean;
   dashboardLocalUrl: string;
+  dashboardLanIpv4: string[];
+  dashboardLanUrls: string[];
+  proxyLanUrls: string[] | null;
   requireApiKeyForReads: boolean;
   mutationsRequireApiKey: boolean;
   serveOnLan: boolean;
@@ -96,6 +118,8 @@ function Segmented<T extends string>({
 
 export function SettingsPanel() {
   const reportError = useReportError();
+  const reportSettingsError = (e: unknown) =>
+    reportError(toErrMessage(e), { title: "Settings" });
   const { close } = useSettingsOverlay();
   const { preference, setPreference } = useTheme();
   const { prefs, setPrefs } = useUiPrefs();
@@ -119,7 +143,7 @@ export function SettingsPanel() {
       setCfg(c);
       setLiveMode(c.livePreviewMode ?? "metadata");
     } catch (e) {
-      reportError(e instanceof Error ? e.message : String(e), { title: "Settings" });
+      reportSettingsError(e);
     }
   };
 
@@ -148,7 +172,7 @@ export function SettingsPanel() {
       setNote(`OK: ${path}`);
       await loadCfg();
     } catch (e) {
-      reportError(e instanceof Error ? e.message : String(e), { title: "Settings" });
+      reportSettingsError(e);
     }
   };
 
@@ -166,7 +190,7 @@ export function SettingsPanel() {
       await loadCfg();
       setNote(res.message ?? (res.restartRequired ? "Saved. Restart required." : "Saved."));
     } catch (e) {
-      reportError(e instanceof Error ? e.message : String(e), { title: "Settings" });
+      reportSettingsError(e);
     }
   };
 
@@ -180,7 +204,7 @@ export function SettingsPanel() {
       setNote("Saved live preview mode.");
       await loadCfg();
     } catch (e) {
-      reportError(e instanceof Error ? e.message : String(e), { title: "Settings" });
+      reportSettingsError(e);
     }
   };
 
@@ -211,7 +235,7 @@ export function SettingsPanel() {
       );
       await loadCfg();
     } catch (e) {
-      reportError(e instanceof Error ? e.message : String(e), { title: "Settings" });
+      reportSettingsError(e);
     }
   };
 
@@ -229,7 +253,7 @@ export function SettingsPanel() {
       );
       await loadCfg();
     } catch (e) {
-      reportError(e instanceof Error ? e.message : String(e), { title: "Settings" });
+      reportSettingsError(e);
     }
   };
 
@@ -255,7 +279,7 @@ export function SettingsPanel() {
       );
       await loadCfg();
     } catch (e) {
-      reportError(e instanceof Error ? e.message : String(e), { title: "Settings" });
+      reportSettingsError(e);
     }
   };
 
@@ -270,7 +294,7 @@ export function SettingsPanel() {
       setNote("Removed LM Studio token from server preferences (environment fallback applies if set).");
       await loadCfg();
     } catch (e) {
-      reportError(e instanceof Error ? e.message : String(e), { title: "Settings" });
+      reportSettingsError(e);
     }
   };
 
@@ -286,7 +310,7 @@ export function SettingsPanel() {
       );
       setChatOut(JSON.stringify(res, null, 2));
     } catch (e) {
-      reportError(e instanceof Error ? e.message : String(e), { title: "Chat test" });
+      reportError(toErrMessage(e), { title: "Chat test" });
     }
   };
 
@@ -314,7 +338,7 @@ export function SettingsPanel() {
         </header>
 
         <Tabs defaultValue="appearance" className="w-full space-y-6">
-          <TabsList className="grid h-auto w-full grid-cols-2 gap-1 rounded-xl border border-border/60 bg-muted/25 p-1 sm:grid-cols-4">
+          <TabsList className="grid h-auto w-full grid-cols-2 gap-1 rounded-xl border border-border/60 bg-muted/25 p-1 sm:grid-cols-3 lg:grid-cols-5">
             <TabsTrigger
               value="appearance"
               className="gap-1.5 rounded-lg py-2 text-xs sm:text-sm"
@@ -330,6 +354,14 @@ export function SettingsPanel() {
             <TabsTrigger value="server" className="gap-1.5 rounded-lg py-2 text-xs sm:text-sm" id="settings-tab-server">
               <ServerCog className="h-3.5 w-3.5 opacity-80" />
               Server
+            </TabsTrigger>
+            <TabsTrigger
+              value="telemetry"
+              className="gap-1.5 rounded-lg py-2 text-xs sm:text-sm"
+              id="settings-tab-telemetry"
+            >
+              <Gauge className="h-3.5 w-3.5 opacity-80" />
+              Telemetry
             </TabsTrigger>
             <TabsTrigger value="tools" className="gap-1.5 rounded-lg py-2 text-xs sm:text-sm" id="settings-tab-tools">
               <FlaskConical className="h-3.5 w-3.5 opacity-80" />
@@ -595,7 +627,7 @@ export function SettingsPanel() {
                   <>
                     <div className="rounded-lg border border-border/50 bg-muted/10 p-3">
                       <p className="text-[0.65rem] font-semibold uppercase tracking-wide text-muted-foreground">
-                        Local dashboard URL
+                        This machine (loopback)
                       </p>
                       <div className="mt-1 flex flex-wrap items-center gap-2">
                         <code className="break-all rounded-md bg-background/80 px-2 py-1 font-mono text-[0.75rem] text-foreground">
@@ -615,7 +647,82 @@ export function SettingsPanel() {
                           Copy
                         </Button>
                       </div>
+                      <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                        Shown as <code className="rounded bg-muted px-1 font-mono text-[0.65rem]">127.0.0.1</code> when
+                        the process binds <code className="rounded bg-muted px-1 font-mono text-[0.65rem]">0.0.0.0</code>
+                        .
+                      </p>
                     </div>
+
+                    <div className="rounded-lg border border-border/50 bg-muted/10 p-3">
+                      <p className="text-[0.65rem] font-semibold uppercase tracking-wide text-muted-foreground">
+                        LAN (IPv4) — other devices on your network
+                      </p>
+                      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                        Discovered from this host&apos;s interfaces (not <code className="font-mono text-[0.65rem]">0.0.0.0</code>
+                        ). Works when{" "}
+                        <span className="font-medium text-foreground/90">Allow LAN access</span> is on and the server
+                        listens on all interfaces (or on that IP).
+                      </p>
+                      {cfg.dashboardLanUrls.length === 0 ? (
+                        <p className="mt-2 text-sm text-muted-foreground">
+                          No non-loopback IPv4 found (offline, or IPv6-only / unusual layout).
+                        </p>
+                      ) : (
+                        <ul className="mt-3 space-y-2">
+                          {cfg.dashboardLanUrls.map((url) => (
+                            <li key={url} className="flex flex-wrap items-start gap-2">
+                              <code className="min-w-0 flex-1 break-all rounded-md bg-background/80 px-2 py-1 font-mono text-[0.75rem] text-foreground">
+                                {url}
+                              </code>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-8 shrink-0"
+                                onClick={() => {
+                                  void navigator.clipboard.writeText(url).then(() => {
+                                    setNote("Copied LAN URL.");
+                                  });
+                                }}
+                              >
+                                Copy
+                              </Button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    {cfg.proxyLanUrls && cfg.proxyLanUrls.length > 0 ? (
+                      <div className="rounded-lg border border-border/50 bg-muted/10 p-3">
+                        <p className="text-[0.65rem] font-semibold uppercase tracking-wide text-muted-foreground">
+                          LAN (IPv4) — LM proxy
+                        </p>
+                        <ul className="mt-2 space-y-2">
+                          {cfg.proxyLanUrls.map((url) => (
+                            <li key={url} className="flex flex-wrap items-start gap-2">
+                              <code className="min-w-0 flex-1 break-all rounded-md bg-background/80 px-2 py-1 font-mono text-[0.75rem] text-foreground">
+                                {url}
+                              </code>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-8 shrink-0"
+                                onClick={() => {
+                                  void navigator.clipboard.writeText(url).then(() => {
+                                    setNote("Copied proxy LAN URL.");
+                                  });
+                                }}
+                              >
+                                Copy
+                              </Button>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
 
                     <Field
                       label="LM Studio HTTP proxy"
@@ -716,7 +823,16 @@ export function SettingsPanel() {
                 {cfg ? (
                   <ul className="space-y-1.5 rounded-lg border border-border/40 bg-muted/10 p-4 font-mono text-[0.72rem] leading-relaxed text-muted-foreground">
                     <li>
-                      Dashboard URL: <span className="break-all text-foreground">{cfg.dashboardLocalUrl}</span>
+                      Dashboard (this machine):{" "}
+                      <span className="break-all text-foreground">{cfg.dashboardLocalUrl}</span>
+                    </li>
+                    <li>
+                      LAN IPv4 URLs:{" "}
+                      {cfg.dashboardLanUrls.length ? (
+                        <span className="break-all text-foreground">{cfg.dashboardLanUrls.join(", ")}</span>
+                      ) : (
+                        <span className="text-foreground">none detected</span>
+                      )}
                     </li>
                     <li>
                       LM_BASE_URL: <span className="break-all text-foreground">{cfg.lmBaseUrl}</span>
@@ -725,8 +841,13 @@ export function SettingsPanel() {
                       lms binary: <span className="break-all text-foreground">{cfg.resolvedLmsBinary}</span>
                     </li>
                     <li>LM API token: {cfg.hasLmToken ? "configured" : "not set"} (prefs: {cfg.lmApiTokenFromPrefs ? "yes" : "no"})</li>
-                    <li>Sample interval: {cfg.sampleIntervalMs} ms</li>
+                    <li>Sample interval: {cfg.sampleIntervalMs} ms (LM poll {cfg.lmPollIntervalMs} ms)</li>
+                    <li>Metrics JSON cap: {cfg.metricsJsonMaxChars} chars</li>
                     <li>Retention: {cfg.retentionDays} days</li>
+                    <li>
+                      macmon: {cfg.lmDashMacmon} ({cfg.lmDashMacmonIntervalMs} ms) · powermetrics: {cfg.lmDashPowermetrics}{" "}
+                      ({cfg.lmDashPowermetricsIntervalMs} ms, fan {cfg.lmDashPowermetricsFan})
+                    </li>
                     <li>Mutations require API key: {cfg.mutationsRequireApiKey ? "yes" : "no"}</li>
                     <li>Reads require API key: {cfg.requireApiKeyForReads ? "yes" : "no"}</li>
                     <li>
@@ -752,6 +873,40 @@ export function SettingsPanel() {
                     </pre>
                   </div>
                 ) : null}
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="telemetry" className="mt-0 space-y-6 outline-none" id="settings-telemetry">
+            <Card className="overflow-hidden border-border/70 shadow-md">
+              <CardHeader className="border-b border-border/50 bg-gradient-to-br from-muted/30 to-transparent pb-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">
+                      Sampling &amp; hardware telemetry
+                    </h2>
+                    <CardDescription className="mt-1 text-xs leading-relaxed sm:text-sm">
+                      Tune intervals, caps, and optional macOS collectors. Values merge{" "}
+                      <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">server-prefs.json</code> over
+                      process environment; each field shows its matching{" "}
+                      <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">LM_*</code> /{" "}
+                      <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">SAMPLE_*</code> variable.
+                    </CardDescription>
+                  </div>
+                  <PanelHelp content={help.settingsTelemetry} label="About telemetry settings" />
+                </div>
+              </CardHeader>
+              <CardContent className="p-5 pt-2 sm:p-6 sm:pt-3">
+                {cfg ? (
+                  <TelemetrySettingsPanel
+                    cfg={cfg}
+                    onUpdated={loadCfg}
+                    setNote={setNote}
+                    reportError={reportSettingsError}
+                  />
+                ) : (
+                  <p className="text-sm text-muted-foreground">Loading server config…</p>
+                )}
               </CardContent>
             </Card>
           </TabsContent>

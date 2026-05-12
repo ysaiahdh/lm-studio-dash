@@ -14,7 +14,7 @@ import {
 } from "recharts";
 import { SampleTooltip } from "../components/charts/SampleTooltip";
 import { apiFetch } from "../lib/api";
-import { isAbortError } from "../lib/errors";
+import { isAbortError, toErrMessage } from "../lib/errors";
 import { formatBps, formatChartAxisTime } from "../lib/format";
 import { dataExtent } from "../lib/chartDomain";
 import { PanelHelp } from "../components/PanelHelp";
@@ -233,7 +233,7 @@ export default function Hardware() {
         setLatest(live.row ?? null);
       } catch (e) {
         if (isAbortError(e)) return;
-        reportError(e instanceof Error ? e.message : String(e), { title: "Hardware metrics" });
+        reportError(toErrMessage(e), { title: "Hardware metrics" });
       }
     },
     [range.from, range.to, modelKey, reportError]

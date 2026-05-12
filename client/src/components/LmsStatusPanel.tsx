@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { apiFetch } from "../lib/api";
 import { useReportError } from "../context/ErrorToastContext";
+import { toErrMessage } from "../lib/errors";
 
 type Props = {
   summaryLabel?: string;
@@ -25,7 +26,7 @@ export function LmsStatusPanel({ summaryLabel = "LMS", className = "", panelClas
         setText(null);
       } else setText(r.text ?? "");
     } catch (e) {
-      reportError(e instanceof Error ? e.message : String(e), { title: "LMS server status" });
+      reportError(toErrMessage(e), { title: "LMS server status" });
       setText(null);
     } finally {
       setLoading(false);

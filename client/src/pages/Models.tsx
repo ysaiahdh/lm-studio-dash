@@ -10,6 +10,7 @@ import { DownloadModelsPanel } from "../components/DownloadModelsPanel";
 import { PanelHelp } from "../components/PanelHelp";
 import { help } from "../lib/helpCopy";
 import { useReportError } from "../context/ErrorToastContext";
+import { toErrMessage } from "../lib/errors";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
@@ -192,7 +193,7 @@ export default function Models() {
         };
       });
     } catch (e) {
-      reportError(e instanceof Error ? e.message : String(e), { title: "Models" });
+      reportError(toErrMessage(e), { title: "Models" });
     }
   }, [reportError]);
 
@@ -251,7 +252,7 @@ export default function Models() {
         } catch (e) {
           if (ac.signal.aborted) return;
           setHfById({});
-          setHfErr(e instanceof Error ? e.message : String(e));
+          setHfErr(toErrMessage(e));
         }
       })();
     }
@@ -291,7 +292,7 @@ export default function Models() {
       setMsg("Saved default load options to server.");
       await refresh();
     } catch (e) {
-      reportError(e instanceof Error ? e.message : String(e), { title: "Models" });
+      reportError(toErrMessage(e), { title: "Models" });
     }
   };
 
@@ -322,7 +323,7 @@ export default function Models() {
       if (mk && !loadForm.estimateOnly) await pushRecent(mk);
       await refresh();
     } catch (e) {
-      reportError(e instanceof Error ? e.message : String(e), { title: "Models" });
+      reportError(toErrMessage(e), { title: "Models" });
     }
   };
 
@@ -336,7 +337,7 @@ export default function Models() {
       setMsg(`unload exit code: ${res.code}`);
       await refresh();
     } catch (e) {
-      reportError(e instanceof Error ? e.message : String(e), { title: "Models" });
+      reportError(toErrMessage(e), { title: "Models" });
     }
   };
 
@@ -351,7 +352,7 @@ export default function Models() {
       setMsg(`unload all exit code: ${res.code}`);
       await refresh();
     } catch (e) {
-      reportError(e instanceof Error ? e.message : String(e), { title: "Models" });
+      reportError(toErrMessage(e), { title: "Models" });
     }
   };
 
@@ -380,7 +381,7 @@ export default function Models() {
           );
       } catch (e) {
         if (opts?.announce)
-          reportError(e instanceof Error ? e.message : String(e), { title: "Load estimate" });
+          reportError(toErrMessage(e), { title: "Load estimate" });
       }
     },
     [loadForm.modelKey, reportError, effectiveModelKeyForLms]
@@ -427,7 +428,7 @@ export default function Models() {
       );
       setMsg((res.stdout || "") + (res.stderr || ""));
     } catch (e) {
-      reportError(e instanceof Error ? e.message : String(e), { title: "Load estimate" });
+      reportError(toErrMessage(e), { title: "Load estimate" });
     }
   };
 
@@ -444,7 +445,7 @@ export default function Models() {
       setMsg("Removed path (if it existed).");
       await refresh();
     } catch (e) {
-      reportError(e instanceof Error ? e.message : String(e), { title: "Models" });
+      reportError(toErrMessage(e), { title: "Models" });
     }
   };
 

@@ -9,7 +9,7 @@ import {
   YAxis,
 } from "recharts";
 import { apiFetch } from "../lib/api";
-import { isAbortError } from "../lib/errors";
+import { isAbortError, toErrMessage } from "../lib/errors";
 import { parseActiveModelsJson } from "../lib/activeModels";
 import { coerceNumber, formatBytesGiB, formatBps } from "../lib/format";
 import { ConnectionDetailsDialog } from "../components/ConnectionDetailsDialog";
@@ -101,16 +101,25 @@ export default function Overview() {
       setLive(l);
     } catch (e) {
       if (isAbortError(e)) return;
-      reportError(e instanceof Error ? e.message : String(e), { title: "Overview" });
+      reportError(toErrMessage(e), { title: "Overview" });
     }
   }, [reportError]);
 
   useEffect(() => {
     const ac = new AbortController();
-    void tick(ac.signal);
-    const id = setInterval(() => void tick(ac.signal), 5000);
+    const poll = () => {
+      if (document.hidden) return;
+      void tick(ac.signal);
+    };
+    void poll();
+    const id = setInterval(poll, 10_000);
+    const onVis = () => {
+      if (!document.hidden) void tick(ac.signal);
+    };
+    document.addEventListener("visibilitychange", onVis);
     return () => {
       clearInterval(id);
+      document.removeEventListener("visibilitychange", onVis);
       ac.abort();
     };
   }, [tick]);
@@ -125,7 +134,7 @@ export default function Overview() {
         reportError(r.error, { title: "Raw loaded models" });
       } else setPsData(r.data ?? null);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = toErrMessage(e);
       setPsErr(msg);
       reportError(msg, { title: "Raw loaded models" });
     } finally {

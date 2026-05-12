@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PanelHelp } from "../components/PanelHelp";
 import { help } from "../lib/helpCopy";
 import { streamAuthSse } from "../lib/sse";
-import { isAbortError } from "../lib/errors";
+import { isAbortError, toErrMessage } from "../lib/errors";
 import { apiFetch } from "../lib/api";
 import { useReportError } from "../context/ErrorToastContext";
 import { Button } from "@/components/ui/button";
@@ -63,7 +63,7 @@ export default function Logs() {
         );
       } catch (e) {
         if (isAbortError(e)) return;
-        reportError(e instanceof Error ? e.message : String(e), { title: "LM Studio log stream" });
+        reportError(toErrMessage(e), { title: "LM Studio log stream" });
       } finally {
         setRunning(false);
         acRef.current = null;
@@ -89,20 +89,26 @@ export default function Logs() {
     if (dashPaused) return;
     const ac = new AbortController();
     const pull = () => {
+      if (document.hidden) return;
       void (async () => {
         try {
           const r = await apiFetch<{ lines: string[] }>("/api/dashboard/logs", { signal: ac.signal });
           setDashLines(r.lines ?? []);
         } catch (e) {
           if (isAbortError(e)) return;
-          reportError(e instanceof Error ? e.message : String(e), { title: "Dashboard server logs" });
+          reportError(toErrMessage(e), { title: "Dashboard server logs" });
         }
       })();
     };
     pull();
-    const id = window.setInterval(pull, 2000);
+    const id = window.setInterval(pull, 5000);
+    const onVis = () => {
+      if (!document.hidden) pull();
+    };
+    document.addEventListener("visibilitychange", onVis);
     return () => {
       window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVis);
       ac.abort();
     };
   }, [dashPaused, reportError]);

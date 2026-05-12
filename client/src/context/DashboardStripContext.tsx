@@ -27,7 +27,7 @@ type Ctx = {
 
 const DashboardStripContext = createContext<Ctx | null>(null);
 
-const POLL_MS = 6000;
+const POLL_MS = 12_000;
 
 export function DashboardStripProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<DashboardStripPayload | null>(null);
@@ -58,10 +58,19 @@ export function DashboardStripProvider({ children }: { children: ReactNode }) {
       return;
     }
     const ac = new AbortController();
-    void refresh(ac.signal);
-    const id = setInterval(() => void refresh(ac.signal), POLL_MS);
+    const poll = () => {
+      if (document.hidden) return;
+      void refresh(ac.signal);
+    };
+    void poll();
+    const id = setInterval(poll, POLL_MS);
+    const onVis = () => {
+      if (!document.hidden) void refresh(ac.signal);
+    };
+    document.addEventListener("visibilitychange", onVis);
     return () => {
       clearInterval(id);
+      document.removeEventListener("visibilitychange", onVis);
       ac.abort();
     };
   }, [refresh, stripHidden]);

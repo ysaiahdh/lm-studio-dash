@@ -4,6 +4,7 @@ import { streamDownloadSse } from "../lib/sse";
 import { PanelHelp } from "./PanelHelp";
 import { help } from "../lib/helpCopy";
 import { useReportError } from "../context/ErrorToastContext";
+import { toErrMessage } from "../lib/errors";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -54,7 +55,7 @@ export function DownloadModelsPanel() {
         )
       );
     } catch (e) {
-      reportError(e instanceof Error ? e.message : String(e), { title: "HF metadata" });
+      reportError(toErrMessage(e), { title: "HF metadata" });
     }
   };
 
@@ -71,7 +72,7 @@ export function DownloadModelsPanel() {
       setSuggestions(Array.isArray(res.models) ? res.models : []);
     } catch (e) {
       setSuggestions([]);
-      reportError(e instanceof Error ? e.message : String(e), { title: "HF search" });
+      reportError(toErrMessage(e), { title: "HF search" });
     } finally {
       setSuggestLoading(false);
     }
@@ -111,7 +112,7 @@ export function DownloadModelsPanel() {
         setLog((l) => `${l}[${ev}] ${JSON.stringify(data)}\n`);
       });
     } catch (e) {
-      reportError(e instanceof Error ? e.message : String(e), { title: "Downloads" });
+      reportError(toErrMessage(e), { title: "Downloads" });
     } finally {
       setBusy(false);
     }

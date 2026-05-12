@@ -38,7 +38,9 @@ type ConfigSnapshot = {
   listenHost: string;
   listenPort: number;
   dashboardLocalUrl: string;
+  dashboardLanUrls: string[];
   proxyLocalUrl: string | null;
+  proxyLanUrls: string[] | null;
   lmBaseUrl: string;
   retentionDays: number;
   proxyEnabled: boolean;
@@ -103,7 +105,9 @@ export default function Info() {
           listenHost: c.listenHost,
           listenPort: c.listenPort,
           dashboardLocalUrl: c.dashboardLocalUrl,
+          dashboardLanUrls: c.dashboardLanUrls,
           proxyLocalUrl: c.proxyLocalUrl,
+          proxyLanUrls: c.proxyLanUrls,
           lmBaseUrl: c.lmBaseUrl,
           retentionDays: c.retentionDays,
           proxyEnabled: c.proxyEnabled,
@@ -188,20 +192,44 @@ export default function Info() {
             {snapErr && <p className="text-sm text-destructive">{snapErr}</p>}
             {!snapshot && !snapErr && <SnapshotSkeleton />}
             {snapshot && (
-              <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="min-w-0">
-                  <p className="text-[0.65rem] font-semibold uppercase tracking-wide text-muted-foreground">
-                    Local address
-                  </p>
-                  <p className="mt-1 break-all font-mono text-sm font-medium text-foreground">
-                    {snapshot.dashboardLocalUrl}
-                  </p>
-                  <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-                    When the server binds all interfaces, this uses loopback so you can paste it into your browser on
-                    this machine.
-                  </p>
+              <div className="mt-3 space-y-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <p className="text-[0.65rem] font-semibold uppercase tracking-wide text-muted-foreground">
+                      This machine (loopback)
+                    </p>
+                    <p className="mt-1 break-all font-mono text-sm font-medium text-foreground">
+                      {snapshot.dashboardLocalUrl}
+                    </p>
+                    <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                      When the server binds all interfaces, this uses{" "}
+                      <code className="rounded bg-muted px-1 font-mono text-[0.65rem]">127.0.0.1</code> so you can paste
+                      it on this Mac or PC.
+                    </p>
+                  </div>
+                  <CopyValueButton label="dashboard URL" value={snapshot.dashboardLocalUrl} />
                 </div>
-                <CopyValueButton label="dashboard URL" value={snapshot.dashboardLocalUrl} />
+                <div className="border-t border-border/60 pt-4">
+                  <p className="text-[0.65rem] font-semibold uppercase tracking-wide text-muted-foreground">
+                    LAN (IPv4) from this host
+                  </p>
+                  {snapshot.dashboardLanUrls.length === 0 ? (
+                    <p className="mt-2 text-sm text-muted-foreground">
+                      No non-loopback IPv4 detected (offline or unusual network layout).
+                    </p>
+                  ) : (
+                    <ul className="mt-2 space-y-2">
+                      {snapshot.dashboardLanUrls.map((url) => (
+                        <li key={url} className="flex flex-wrap items-start gap-2">
+                          <span className="min-w-0 flex-1 break-all font-mono text-xs font-medium text-foreground">
+                            {url}
+                          </span>
+                          <CopyValueButton label="LAN URL" value={url} />
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               </div>
             )}
           </CardContent>

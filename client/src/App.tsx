@@ -10,7 +10,6 @@ const Chat = lazy(() => import("./pages/Chat"));
 const Activity = lazy(() => import("./pages/Activity"));
 const Logs = lazy(() => import("./pages/Logs"));
 const Info = lazy(() => import("./pages/Info"));
-const SettingsRouteOpener = lazy(() => import("./components/SettingsRouteOpener"));
 
 function RouteFallback() {
   return (
@@ -35,7 +34,7 @@ export default function App() {
           <Route path="downloads" element={<Downloads />} />
           <Route path="logs" element={<Logs />} />
           <Route path="info" element={<Info />} />
-          <Route path="settings" element={<SettingsRouteOpener />} />
+          <Route path="settings" element={<Navigate to={{ pathname: "/", search: "?settings=1" }} replace />} />
           <Route path="metrics" element={<Navigate to="/hardware" replace />} />
         </Route>
       </Routes>

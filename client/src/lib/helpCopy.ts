@@ -6,7 +6,7 @@ export const help: Record<string, PanelHelpContent> = {
       "Shows whether LM Studio’s REST API responded at the last sampler tick, plus bind address and proxy mode.",
     dataSource: "Latest row in SQLite `metric_samples` (`lm_api_ok`) and fields from `GET /api/overview/dashboard`.",
     underTheHood: [
-      "Each interval the sampler calls LM Studio at `{LM_BASE_URL}/api/v0/models`.",
+      "On the LM poll cadence (defaults to at least 15s when `LM_POLL_INTERVAL_MS` is unset, independent of the faster hardware sample tick), the sampler calls `lms ps` and LM Studio at `{LM_BASE_URL}/api/v0/models`.",
       "Reachability is a snapshot, not a continuous monitor.",
     ],
     caveats: "If the sampler is slow or stopped, this pill can lag real LM Studio state.",
@@ -183,9 +183,13 @@ export const help: Record<string, PanelHelpContent> = {
     underTheHood: ["Requires read auth when `REQUIRE_API_KEY_FOR_READS` or browser key is used."],
   },
   infoLocalUrl: {
-    purpose: "A stable URL you can open in a browser on this machine to reach the dashboard UI.",
-    dataSource: "`GET /api/config` field `dashboardLocalUrl` (derived from bind host and `PORT`).",
-    underTheHood: ["When bind is `0.0.0.0` or `::`, the link uses `127.0.0.1` for convenience."],
+    purpose: "A stable URL on this machine plus LAN IPv4 URLs discovered from the host network interfaces.",
+    dataSource:
+      "`GET /api/config`: `dashboardLocalUrl` (bind-aware, often 127.0.0.1), `dashboardLanIpv4`, `dashboardLanUrls`.",
+    underTheHood: [
+      "When bind is `0.0.0.0` or `::`, loopback URL uses `127.0.0.1` for same-machine use.",
+      "LAN list uses `os.networkInterfaces()` non-internal IPv4 (e.g. 192.168.x.x).",
+    ],
   },
   modelsInventory: {
     purpose: "Disk inventory and VRAM/runtime state from LM Studio CLI.",
@@ -257,7 +261,19 @@ export const help: Record<string, PanelHelpContent> = {
     underTheHood: [
       "Effective values merge `runtime` prefs with `PROXY_*` and `LM_API_TOKEN` environment variables.",
       "Saving proxy settings restarts the proxy listener in the Node process.",
+      "`dashboardLanUrls` / `proxyLanUrls` list non-loopback IPv4s from `os.networkInterfaces()` for other devices on the LAN.",
     ],
+  },
+  settingsTelemetry: {
+    purpose:
+      "Adjust sampler cadence, LM Studio polling, metrics retention, and optional macOS hardware collectors without editing `.env` on every machine.",
+    dataSource: "`GET /api/config` exposes effective values plus `telemetryEnvDefaults` and `telemetryPrefKeys`; `POST /api/settings/telemetry` updates `server-prefs.json`.",
+    underTheHood: [
+      "Each knob maps to an environment variable (for example `SAMPLE_INTERVAL_MS`, `LM_DASH_MACMON_INTERVAL_MS`); prefs override env for that process.",
+      "Sample interval changes reschedule the sampler timer without restarting Node.",
+      "Binary paths (`LM_DASH_MACMON_PATH`, `LM_DASH_POWERMETRICS_PATH`) remain env-only for security.",
+    ],
+    caveats: "`lmPollIntervalMs` must stay greater than or equal to the effective sample interval.",
   },
   settingsProxyDoc: {
     purpose: "How LAN access, LM base URL, and the optional accounting proxy relate.",

@@ -1,5 +1,5 @@
-import { lazy, Suspense, useId } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { lazy, Suspense, useCallback, useEffect, useId } from "react";
+import { NavLink, Outlet, useLocation, useSearchParams } from "react-router-dom";
 import { Settings } from "lucide-react";
 import { getPageTitle, PRIMARY_NAV_TABS } from "../nav/config";
 import { NavIcon } from "../nav/icons";
@@ -15,7 +15,23 @@ const SettingsPanelLazy = lazy(() =>
 
 export default function Layout() {
   const { isOpen, open, close, toggle } = useSettingsOverlay();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const onSettingsSheetOpenChange = useCallback(
+    (next: boolean) => {
+      if (next) open();
+      else close();
+    },
+    [open, close],
+  );
   const location = useLocation();
+
+  useEffect(() => {
+    if (searchParams.get("settings") !== "1") return;
+    open();
+    const next = new URLSearchParams(searchParams);
+    next.delete("settings");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams, open]);
   const title = getPageTitle(location.pathname);
   const brandGradId = `bm-${useId().replace(/:/g, "")}`;
 
@@ -132,14 +148,11 @@ export default function Layout() {
 
       <StatusBar />
 
-      <Sheet open={isOpen} onOpenChange={(next) => (next ? open() : close())}>
+      <Sheet open={isOpen} onOpenChange={onSettingsSheetOpenChange}>
         <SheetContent
           side="right"
           id="settings-sheet-panel"
           className="flex w-full flex-col overflow-y-auto p-0 sm:max-w-2xl"
-          onInteractOutside={(e) => e.preventDefault()}
-          onPointerDownOutside={(e) => e.preventDefault()}
-          onEscapeKeyDown={(e) => e.preventDefault()}
         >
           <SheetTitle className="sr-only">Settings</SheetTitle>
           <SheetDescription className="sr-only">

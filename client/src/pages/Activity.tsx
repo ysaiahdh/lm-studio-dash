@@ -11,7 +11,7 @@ import {
   YAxis,
 } from "recharts";
 import { apiFetch } from "../lib/api";
-import { isAbortError } from "../lib/errors";
+import { isAbortError, toErrMessage } from "../lib/errors";
 import { formatChartAxisTime } from "../lib/format";
 import { PanelHelp } from "../components/PanelHelp";
 import { help } from "../lib/helpCopy";
@@ -175,7 +175,7 @@ export default function Activity() {
         setCal(c.rows);
       } catch (e) {
         if (isAbortError(e)) return;
-        reportError(e instanceof Error ? e.message : String(e), { title: "Activity" });
+        reportError(toErrMessage(e), { title: "Activity" });
         setSummary(null);
         setTs([]);
         setModels([]);

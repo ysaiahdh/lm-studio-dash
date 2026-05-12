@@ -1,0 +1,18 @@
+# Optional merge: mount the *host* directory that contains the `lms` binary into the container.
+#
+# Works only when the binary matches the container OS (Linux ELF in a Linux container).
+# Docker Desktop on macOS cannot run the macOS `lms` binary — use `make dev` / `npm start`
+# on the host there, or rely on LM Studio’s HTTP API only inside Docker.
+#
+# Example (Linux host, CLI under ~/.cache/lm-studio/bin):
+#   export HOST_LMS_DIR="$HOME/.cache/lm-studio/bin"
+#   docker compose -f docker-compose.yml -f docker-compose.host-lms.yml up --build -d
+#
+# LMS_PATH is set to the path *inside* the container below.
+
+services:
+  lm-studio-dash:
+    environment:
+      LMS_PATH: /host-lms/lms
+    volumes:
+      - ${HOST_LMS_DIR:?Set HOST_LMS_DIR to the host folder containing lms, e.g. $HOME/.cache/lm-studio/bin}:/host-lms:ro

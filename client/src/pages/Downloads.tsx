@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { apiFetch } from "../lib/api";
 import { streamDownloadSse } from "../lib/sse";
+import { PanelHelp } from "../components/PanelHelp";
+import { help } from "../lib/helpCopy";
 
 export default function Downloads() {
   const [name, setName] = useState("");
@@ -62,15 +64,11 @@ export default function Downloads() {
 
   return (
     <div className="grid">
-      <div>
-        <h1 className="page-title">Downloads</h1>
-        <p className="page-sub">
-          Uses <code>lms get --yes</code> with optional <code>--mlx</code> / <code>--gguf</code>.
-          Set your dashboard <strong>API key</strong> under Settings so writes are allowed.
-        </p>
-      </div>
       <div className="card">
-        <h3 style={{ marginTop: 0 }}>Download</h3>
+        <div className="chart-title-row">
+          <h3 style={{ marginTop: 0 }}>Download</h3>
+          <PanelHelp content={help.downloadsStream} label="About downloads" />
+        </div>
         <div className="grid" style={{ gap: "0.5rem", maxWidth: 560 }}>
           <label>
             Model name or HF id

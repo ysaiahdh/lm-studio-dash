@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { apiFetch, getApiKey, setApiKey } from "../lib/api";
+import { PanelHelp } from "../components/PanelHelp";
+import { help } from "../lib/helpCopy";
 
 type Config = {
   lmBaseUrl: string;
@@ -15,6 +17,8 @@ type Config = {
   envHost: string;
   networkRestartPending: boolean;
   themeMode: "system" | "light" | "dark";
+  resolvedLmsBinary: string;
+  livePreviewMode: "metadata" | "redacted" | "full";
 };
 
 export default function Settings() {
@@ -24,6 +28,7 @@ export default function Settings() {
   const [note, setNote] = useState<string | null>(null);
   const [chatModel, setChatModel] = useState("");
   const [chatOut, setChatOut] = useState<string | null>(null);
+  const [liveMode, setLiveMode] = useState<Config["livePreviewMode"]>("metadata");
 
   useEffect(() => {
     setKeyInput(getApiKey());
@@ -34,6 +39,7 @@ export default function Settings() {
     try {
       const c = await apiFetch<Config>("/api/config");
       setCfg(c);
+      setLiveMode(c.livePreviewMode ?? "metadata");
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
@@ -80,6 +86,21 @@ export default function Settings() {
     }
   };
 
+  const saveLivePreview = async () => {
+    setErr(null);
+    setNote(null);
+    try {
+      await apiFetch("/api/settings/live-preview", {
+        method: "POST",
+        json: { livePreviewMode: liveMode },
+      });
+      setNote("Saved live preview mode.");
+      await loadCfg();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const runChatTest = async () => {
     setErr(null);
     setChatOut(null);
@@ -101,21 +122,15 @@ export default function Settings() {
     typeof window !== "undefined" ? window.location.hostname : "this-mac";
 
   return (
-    <div className="grid" style={{ maxWidth: 720 }}>
-      <div>
-        <h1 className="page-title">Settings</h1>
-        <p className="page-sub">
-          API access, networking, and diagnostics. Theme (Auto / Light / Dark) lives in the
-          sidebar; with an API key saved here it also syncs to <code>server-prefs.json</code>{" "}
-          so other browsers pick up the same default when they have no local override.
-        </p>
-      </div>
-      <div className="card">
-        <h2 style={{ marginTop: 0 }}>Browser API key</h2>
+    <div className="grid page-narrow">
+      <section className="card">
+        <div className="chart-title-row">
+          <h2 style={{ margin: 0 }}>Browser API key</h2>
+          <PanelHelp content={help.settingsApiKey} label="About API access" />
+        </div>
         <p className="muted">
-          Mutating routes require <code>API_KEY</code> on the server plus the same value
-          here as <code>X-API-Key</code>. If <code>REQUIRE_API_KEY_FOR_READS=true</code>,
-          reads also require the key.
+          Mutations require server <code>API_KEY</code> and matching <code>X-API-Key</code> here.
+          Reads can be locked with <code>REQUIRE_API_KEY_FOR_READS</code>.
         </p>
         <label>
           API key
@@ -133,18 +148,16 @@ export default function Settings() {
         </div>
         {note && <p className="ok">{note}</p>}
         {err && <p className="error">{err}</p>}
-      </div>
-      <div className="card">
-        <h3 style={{ marginTop: 0 }}>Local network</h3>
-        <p className="muted">
-          When enabled, the dashboard binds to <code>HOST</code> from the environment
-          (default <code>0.0.0.0</code>) so other devices on your LAN can open the UI and
-          API. When disabled, it listens on <code>127.0.0.1</code> only. The choice is
-          saved next to your database as <code>server-prefs.json</code>.
-        </p>
+      </section>
+
+      <section className="card">
+        <div className="chart-title-row">
+          <h2 style={{ margin: 0 }}>Network bind (LAN)</h2>
+          <PanelHelp content={help.settingsNetwork} label="About LAN bind" />
+        </div>
         {cfg && (
           <>
-            <label className="row" style={{ gap: "0.6rem", alignItems: "center" }}>
+            <label className="row" style={{ gap: "0.6rem", alignItems: "center", marginTop: "0.5rem" }}>
               <input
                 type="checkbox"
                 checked={cfg.serveOnLan ?? true}
@@ -159,19 +172,66 @@ export default function Settings() {
             </p>
             {cfg.networkRestartPending && (
               <p className="warn" style={{ marginTop: "0.5rem" }}>
-                Restart the dashboard server (or <code>docker compose restart</code>) so the
-                new bind address takes effect.
+                Restart the dashboard server so the new bind address takes effect.
               </p>
             )}
           </>
         )}
-      </div>
-      <div className="card">
-        <h3 style={{ marginTop: 0 }}>Server config</h3>
+      </section>
+
+      <section className="card">
+        <div className="chart-title-row">
+          <h2 style={{ margin: 0 }}>Live preview privacy</h2>
+          <PanelHelp content={help.settingsLivePreview} label="About live preview" />
+        </div>
+        <p className="muted">
+          Controls how much streamed completion text is retained for the Overview live strip when
+          traffic flows through the dashboard proxy.
+        </p>
+        <label>
+          Mode
+          <select
+            value={liveMode}
+            onChange={(e) => setLiveMode(e.target.value as Config["livePreviewMode"])}
+          >
+            <option value="metadata">Metadata only (default)</option>
+            <option value="redacted">Redacted snippets</option>
+            <option value="full">Full stream (retained briefly)</option>
+          </select>
+        </label>
+        <div className="row" style={{ marginTop: "0.65rem" }}>
+          <button type="button" className="primary" onClick={() => void saveLivePreview()}>
+            Save live preview mode
+          </button>
+        </div>
+      </section>
+
+      <section className="card">
+        <div className="chart-title-row">
+          <h2 style={{ margin: 0 }}>LM URL, proxy, and models root</h2>
+          <PanelHelp content={help.settingsProxyDoc} label="LAN vs LM URL vs proxy" />
+        </div>
+        <ul className="muted" style={{ margin: "0.5rem 0 0", paddingLeft: "1.2rem" }}>
+          <li>
+            <strong>LM base URL</strong> (<code>LM_BASE_URL</code>) is where this server calls LM
+            Studio REST (health checks, sampler, chat test).
+          </li>
+          <li>
+            <strong>Dashboard bind</strong> is where the UI/API listen — separate from LM Studio’s
+            own port.
+          </li>
+          <li>
+            <strong>Optional proxy</strong> (<code>PROXY_ENABLED</code>) is an additional HTTP port
+            that forwards to LM Studio and records completions for analytics.
+          </li>
+        </ul>
         {cfg && (
-          <ul>
+          <ul style={{ marginTop: "0.75rem" }}>
             <li>
               LM base URL: <code>{cfg.lmBaseUrl}</code>
+            </li>
+            <li>
+              Resolved <code>lms</code> path: <code>{cfg.resolvedLmsBinary}</code>
             </li>
             <li>LM API token configured: {cfg.hasLmToken ? "yes" : "no"}</li>
             <li>Sample interval: {cfg.sampleIntervalMs} ms</li>
@@ -179,8 +239,7 @@ export default function Settings() {
             <li>Mutations require API key: {cfg.mutationsRequireApiKey ? "yes" : "no"}</li>
             <li>Reads require API key: {cfg.requireApiKeyForReads ? "yes" : "no"}</li>
             <li>
-              Server theme default: <code>{cfg.themeMode}</code> (used when no browser
-              preference is stored)
+              Server theme default: <code>{cfg.themeMode}</code> (top bar also stores browser theme)
             </li>
             <li>
               Proxy enabled: {cfg.proxyEnabled ? "yes" : "no"}
@@ -188,25 +247,28 @@ export default function Settings() {
             </li>
           </ul>
         )}
-        <div className="row" style={{ marginTop: "0.75rem" }}>
-          <button type="button" onClick={() => void serverAction("/api/lms/server/start")}>
-            lms server start
-          </button>
-          <button
-            type="button"
-            className="danger"
-            onClick={() => void serverAction("/api/lms/server/stop")}
-          >
-            lms server stop
-          </button>
+        <pre className="log" style={{ marginTop: "0.75rem" }}>
+          http://{hostHint}:{cfg?.proxyPort ?? "<PROXY_PORT>"}
+        </pre>
+      </section>
+
+      <section className="card">
+        <div className="chart-title-row">
+          <h2 style={{ margin: 0 }}>Model defaults</h2>
+          <PanelHelp content={help.settingsModelDefaults} label="About model defaults" />
         </div>
-      </div>
-      <div className="card">
-        <h3 style={{ marginTop: 0 }}>Observed completion (token metrics)</h3>
         <p className="muted">
-          Calls LM Studio <code>/api/v0/chat/completions</code> and records usage in SQLite.
-          Requires a loaded model id matching the server.
+          Defaults are edited from the Models page (load form) and stored in <code>server-prefs.json</code>{" "}
+          via <code>POST /api/settings/model-defaults</code>.
         </p>
+      </section>
+
+      <section className="card">
+        <div className="chart-title-row">
+          <h2 style={{ margin: 0 }}>Diagnostics</h2>
+          <PanelHelp content={help.modelsLoad} label="About chat test" />
+        </div>
+        <p className="muted">Calls LM Studio chat completions and records usage in SQLite.</p>
         <label>
           Model id
           <input
@@ -215,28 +277,19 @@ export default function Settings() {
             placeholder="e.g. llama-3.1-8b-instruct"
           />
         </label>
-        <div className="row" style={{ marginTop: "0.75rem" }}>
+        <div className="row" style={{ marginTop: "0.75rem", flexWrap: "wrap", gap: "0.5rem" }}>
           <button type="button" className="primary" onClick={() => void runChatTest()}>
             Send test chat
           </button>
+          <button type="button" onClick={() => void serverAction("/api/lms/server/start")}>
+            lms server start
+          </button>
+          <button type="button" className="danger" onClick={() => void serverAction("/api/lms/server/stop")}>
+            lms server stop
+          </button>
         </div>
         {chatOut && <pre className="log" style={{ marginTop: "0.75rem" }}>{chatOut}</pre>}
-      </div>
-      <div className="card">
-        <h3 style={{ marginTop: 0 }}>Optional proxy (LAN token accounting)</h3>
-        <p className="muted">
-          When <code>PROXY_ENABLED=true</code> and <code>PROXY_PORT</code> is set, the
-          dashboard forwards HTTP to LM Studio and records completion usage. Point API
-          clients at:
-        </p>
-        <pre className="log">
-          http://{hostHint}:{cfg?.proxyPort ?? "<PROXY_PORT>"}
-        </pre>
-        <p className="muted">
-          macOS may prompt to allow incoming connections for Node on first LAN access.
-          System Settings → Network → Firewall → Options.
-        </p>
-      </div>
+      </section>
     </div>
   );
 }

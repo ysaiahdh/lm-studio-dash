@@ -54,4 +54,30 @@ export function migrate(db: Database.Database): void {
       lms_errors INTEGER NOT NULL DEFAULT 0
     );
   `);
+  ensureMetricSampleColumns(db);
+}
+
+function ensureMetricSampleColumns(db: Database.Database): void {
+  const names = new Set(
+    (db.prepare(`PRAGMA table_info(metric_samples)`).all() as { name: string }[]).map(
+      (r) => r.name
+    )
+  );
+  const add = (col: string, decl: string) => {
+    if (!names.has(col)) {
+      db.exec(`ALTER TABLE metric_samples ADD COLUMN ${col} ${decl}`);
+      names.add(col);
+    }
+  };
+  add("cpu_perf_percent", "REAL");
+  add("cpu_eff_percent", "REAL");
+  add("gpu_fan_rpm", "REAL");
+  add("gpu_fan_unit", "TEXT");
+  add("power_system_watts", "REAL");
+  add("power_cpu_watts", "REAL");
+  add("power_gpu_watts", "REAL");
+  add("active_models_json", "TEXT");
+  add("primary_loaded_model", "TEXT");
+  add("loaded_model_count", "INTEGER");
+  add("gpu_controllers_json", "TEXT");
 }

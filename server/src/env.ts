@@ -28,6 +28,7 @@ const envSchema = z.object({
     .default("false")
     .transform((v) => v === "true"),
   CORS_ORIGIN: z.string().default("*"),
+  LMSTUDIO_MODELS_ROOT: z.string().optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;

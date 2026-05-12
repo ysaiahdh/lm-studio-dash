@@ -1,5 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiFetch } from "../lib/api";
+import { PanelHelp } from "../components/PanelHelp";
+import { help } from "../lib/helpCopy";
+
+const invHelp = help.modelsInventory;
 
 type LoadForm = {
   modelKey: string;
@@ -11,11 +15,41 @@ type LoadForm = {
   estimateOnly: boolean;
 };
 
+type ServerConfig = {
+  defaultLoadOptions: {
+    gpu?: string;
+    contextLength?: number;
+    parallel?: number;
+    ttl?: number;
+    identifier?: string;
+  } | null;
+  recentModelKeys: string[];
+  modelsRoot: string;
+};
+
+function collectPaths(v: unknown, out: Set<string>, depth = 0): void {
+  if (depth > 12) return;
+  if (typeof v === "string") {
+    if (v.includes("/") || v.endsWith(".gguf") || v.includes("\\")) out.add(v);
+    return;
+  }
+  if (Array.isArray(v)) {
+    for (const x of v) collectPaths(x, out, depth + 1);
+    return;
+  }
+  if (v && typeof v === "object") {
+    for (const x of Object.values(v as Record<string, unknown>)) collectPaths(x, out, depth + 1);
+  }
+}
+
 export default function Models() {
   const [ls, setLs] = useState<unknown>(null);
   const [ps, setPs] = useState<unknown>(null);
+  const [cfg, setCfg] = useState<ServerConfig | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [showRaw, setShowRaw] = useState(false);
+  const [removePath, setRemovePath] = useState("");
   const [loadForm, setLoadForm] = useState<LoadForm>({
     modelKey: "",
     gpu: "",
@@ -27,30 +61,87 @@ export default function Models() {
   });
   const [unloadKey, setUnloadKey] = useState("");
 
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     setErr(null);
     try {
-      const a = await apiFetch<{ data: unknown }>("/api/lms/ls");
-      const b = await apiFetch<{ data: unknown }>("/api/lms/ps");
+      const [a, b, c] = await Promise.all([
+        apiFetch<{ data: unknown }>("/api/lms/ls"),
+        apiFetch<{ data: unknown }>("/api/lms/ps"),
+        apiFetch<ServerConfig>("/api/config"),
+      ]);
       setLs(a.data);
       setPs(b.data);
+      setCfg(c);
+      setLoadForm((f) => {
+        const d = c.defaultLoadOptions;
+        if (!d) return f;
+        return {
+          ...f,
+          gpu: d.gpu ?? f.gpu,
+          contextLength: d.contextLength != null ? String(d.contextLength) : f.contextLength,
+          parallel: d.parallel != null ? String(d.parallel) : f.parallel,
+          ttl: d.ttl != null ? String(d.ttl) : f.ttl,
+          identifier: d.identifier ?? f.identifier,
+        };
+      });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const diskPaths = useMemo(() => {
+    const s = new Set<string>();
+    collectPaths(ls, s);
+    return [...s].sort().slice(0, 48);
+  }, [ls]);
+
+  const pretty = useMemo(() => JSON.stringify({ ls, ps }, null, 2), [ls, ps]);
+
+  const pushRecent = async (modelKey: string) => {
+    const cur = cfg?.recentModelKeys ?? [];
+    const next = [modelKey, ...cur.filter((k) => k !== modelKey)].slice(0, 32);
+    await apiFetch("/api/settings/model-defaults", {
+      method: "POST",
+      json: { recentModelKeys: next },
+    });
+  };
+
+  const saveLoadDefaults = async () => {
+    setMsg(null);
+    setErr(null);
+    try {
+      await apiFetch("/api/settings/model-defaults", {
+        method: "POST",
+        json: {
+          defaultLoadOptions: {
+            gpu: loadForm.gpu.trim() || undefined,
+            contextLength: loadForm.contextLength.trim()
+              ? Number(loadForm.contextLength)
+              : undefined,
+            parallel: loadForm.parallel.trim() ? Number(loadForm.parallel) : undefined,
+            ttl: loadForm.ttl.trim() ? Number(loadForm.ttl) : undefined,
+            identifier: loadForm.identifier.trim() || undefined,
+          },
+        },
+      });
+      setMsg("Saved default load options to server.");
+      await refresh();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
   };
 
-  useEffect(() => {
-    void refresh();
-  }, []);
-
-  const pretty = useMemo(() => JSON.stringify({ ls, ps }, null, 2), [ls, ps]);
-
   const doLoad = async () => {
     setMsg(null);
     setErr(null);
     try {
+      const mk = loadForm.modelKey.trim();
       const body: Record<string, unknown> = {
-        modelKey: loadForm.modelKey.trim(),
+        modelKey: mk,
         estimateOnly: loadForm.estimateOnly,
       };
       if (loadForm.gpu.trim()) body.gpu = loadForm.gpu.trim();
@@ -64,6 +155,7 @@ export default function Models() {
         { method: "POST", json: body }
       );
       setMsg(`load exit code: ${res.code}`);
+      if (mk && !loadForm.estimateOnly) await pushRecent(mk);
       await refresh();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -101,25 +193,97 @@ export default function Models() {
     }
   };
 
+  const doRemove = async () => {
+    setMsg(null);
+    setErr(null);
+    try {
+      await apiFetch("/api/models/remove-download", {
+        method: "POST",
+        json: { absolutePath: removePath.trim() },
+      });
+      setMsg("Removed path (if it existed).");
+      setRemovePath("");
+      await refresh();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   return (
     <div className="grid">
-      <div>
-        <h1 className="page-title">Models</h1>
-        <p className="page-sub">
-          Inventory, load, and unload via <code>lms</code>. Mutations require your dashboard API
-          key under Settings.
-        </p>
-      </div>
-      <div className="row">
+      <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
         <button type="button" className="primary" onClick={() => void refresh()}>
           Refresh
         </button>
         {err && <span className="error">{err}</span>}
         {msg && <span className="muted">{msg}</span>}
       </div>
+
+      {!!cfg?.recentModelKeys?.length && (
+        <div className="card">
+          <div className="chart-title-row">
+            <h3 style={{ margin: 0 }}>Recent model keys</h3>
+            <PanelHelp content={invHelp} label="About inventory" />
+          </div>
+          <div className="row" style={{ flexWrap: "wrap", gap: "0.35rem", marginTop: "0.65rem" }}>
+            {cfg.recentModelKeys.map((k) => (
+              <button
+                key={k}
+                type="button"
+                className="segment"
+                onClick={() => setLoadForm((f) => ({ ...f, modelKey: k }))}
+              >
+                {k.length > 42 ? `${k.slice(0, 20)}…${k.slice(-14)}` : k}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {diskPaths.length > 0 && (
+        <div className="card">
+          <div className="chart-title-row">
+            <h3 style={{ margin: 0 }}>Detected paths (from ls JSON)</h3>
+            <PanelHelp content={invHelp} label="About paths" />
+          </div>
+          <div
+            className="model-card-grid"
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))",
+              gap: "0.5rem",
+              marginTop: "0.65rem",
+            }}
+          >
+            {diskPaths.map((p) => (
+              <button
+                key={p}
+                type="button"
+                className="card"
+                style={{
+                  textAlign: "left",
+                  padding: "0.55rem 0.65rem",
+                  cursor: "pointer",
+                  borderRadius: "10px",
+                }}
+                onClick={() => setLoadForm((f) => ({ ...f, modelKey: p }))}
+              >
+                <div style={{ fontSize: "0.72rem", fontWeight: 650, color: "var(--muted)" }}>Use as key</div>
+                <div style={{ fontSize: "0.8rem", wordBreak: "break-all" }} title={p}>
+                  {p.length > 80 ? `${p.slice(0, 38)}…` : p}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="grid cols-2">
         <div className="card">
-          <h3 style={{ marginTop: 0 }}>Load model</h3>
+          <div className="chart-title-row">
+            <h3 style={{ marginTop: 0 }}>Load model</h3>
+            <PanelHelp content={help.modelsLoad} label="About load" />
+          </div>
           <div className="grid" style={{ gap: "0.5rem" }}>
             <label>
               Model key
@@ -128,7 +292,7 @@ export default function Models() {
                 onChange={(e) =>
                   setLoadForm((f) => ({ ...f, modelKey: e.target.value }))
                 }
-                placeholder="publisher/model-id"
+                placeholder="publisher/model-id or absolute path"
               />
             </label>
             <label>
@@ -186,18 +350,24 @@ export default function Models() {
               />
               Estimate only
             </label>
-            <div className="row">
+            <div className="row" style={{ flexWrap: "wrap", gap: "0.5rem" }}>
               <button type="button" className="primary" onClick={() => void doLoad()}>
                 Load
               </button>
               <button type="button" onClick={() => void estimate()}>
                 Estimate
               </button>
+              <button type="button" onClick={() => void saveLoadDefaults()}>
+                Save as defaults
+              </button>
             </div>
           </div>
         </div>
         <div className="card">
-          <h3 style={{ marginTop: 0 }}>Unload</h3>
+          <div className="chart-title-row">
+            <h3 style={{ marginTop: 0 }}>Unload</h3>
+            <PanelHelp content={help.modelsLoad} label="About unload" />
+          </div>
           <label>
             Model key (optional if unloading all)
             <input
@@ -206,7 +376,7 @@ export default function Models() {
               placeholder="model key from ps"
             />
           </label>
-          <div className="row" style={{ marginTop: "0.75rem" }}>
+          <div className="row" style={{ marginTop: "0.75rem", flexWrap: "wrap", gap: "0.5rem" }}>
             <button type="button" className="danger" onClick={() => void doUnload()}>
               Unload
             </button>
@@ -216,9 +386,39 @@ export default function Models() {
           </div>
         </div>
       </div>
+
       <div className="card">
-        <h3 style={{ marginTop: 0 }}>Inventory snapshot</h3>
-        <pre className="log">{pretty}</pre>
+        <div className="chart-title-row">
+          <h3 style={{ marginTop: 0 }}>Remove download (disk)</h3>
+          <PanelHelp content={help.modelsRemove} label="About delete" />
+        </div>
+        <p className="muted" style={{ marginTop: 0, fontSize: "0.82rem" }}>
+          Resolved models root: <code>{cfg?.modelsRoot ?? "…"}</code>
+        </p>
+        <label>
+          Absolute path (must resolve under models root)
+          <input
+            value={removePath}
+            onChange={(e) => setRemovePath(e.target.value)}
+            placeholder="/Users/…/.lmstudio/models/…"
+          />
+        </label>
+        <div className="row" style={{ marginTop: "0.65rem" }}>
+          <button type="button" className="danger" onClick={() => void doRemove()} disabled={!removePath.trim()}>
+            Delete path
+          </button>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="chart-title-row">
+          <h3 style={{ marginTop: 0 }}>Raw inventory</h3>
+          <PanelHelp content={invHelp} label="About raw JSON" />
+        </div>
+        <button type="button" style={{ marginTop: "0.35rem" }} onClick={() => setShowRaw((v) => !v)}>
+          {showRaw ? "Hide" : "Show"} JSON
+        </button>
+        {showRaw && <pre className="log" style={{ marginTop: "0.75rem" }}>{pretty}</pre>}
       </div>
     </div>
   );

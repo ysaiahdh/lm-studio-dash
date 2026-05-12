@@ -1,0 +1,379 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { env } from "./env.js";
+import { assertReadAuth } from "./auth.js";
+import { getDb } from "./db/index.js";
+import { loadServerPrefs, getRuntimeListenHost, getListenHost } from "./serverPrefs.js";
+import { lmsPsJson, lmsServerStatus } from "./lmsRunner.js";
+import { getLiveActivitySnapshot } from "./liveActivity.js";
+
+const rangeQuery = z.object({
+  from: z.coerce.number(),
+  to: z.coerce.number(),
+  model: z.string().optional(),
+  models: z.string().optional(),
+  viaProxy: z.enum(["true", "false", "any"]).optional().default("any"),
+  pathPrefix: z.string().optional(),
+});
+
+function modelFilterClause(models: string[] | undefined): { sql: string; args: (string | number)[] } {
+  if (!models?.length) return { sql: "", args: [] };
+  const ph = models.map(() => "?").join(", ");
+  return { sql: ` AND model IN (${ph})`, args: models };
+}
+
+function parseModels(q: z.infer<typeof rangeQuery>): string[] | undefined {
+  const raw = q.models?.split(",").map((s) => s.trim()).filter(Boolean) ?? [];
+  if (raw.length) return raw;
+  if (q.model?.trim()) return [q.model.trim()];
+  return undefined;
+}
+
+function viaProxyClause(v: string): { sql: string; args: (string | number)[] } {
+  if (v === "true") return { sql: " AND via_proxy = 1", args: [] };
+  if (v === "false") return { sql: " AND via_proxy = 0", args: [] };
+  return { sql: "", args: [] };
+}
+
+function pathPrefixClause(prefix: string | undefined): { sql: string; args: (string | number)[] } {
+  if (!prefix?.trim()) return { sql: "", args: [] };
+  return { sql: " AND path LIKE ?", args: [`${prefix.trim()}%`] };
+}
+
+export function registerAnalyticsApi(app: FastifyInstance): void {
+  app.get("/api/analytics/summary", async (req, reply) => {
+    assertReadAuth(req);
+    const q = rangeQuery.safeParse(req.query);
+    if (!q.success) {
+      reply.code(400);
+      return { error: q.error.flatten() };
+    }
+    const { from, to } = q.data;
+    if (to <= from) {
+      reply.code(400);
+      return { error: "Invalid time range" };
+    }
+    const models = parseModels(q.data);
+    const mf = modelFilterClause(models);
+    const vf = viaProxyClause(q.data.viaProxy);
+    const pf = pathPrefixClause(q.data.pathPrefix);
+    const db = getDb();
+    const args: (string | number)[] = [from, to, ...mf.args, ...vf.args, ...pf.args];
+    const row = db
+      .prepare(
+        `SELECT
+           COUNT(*) AS n,
+           COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+           COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+           COALESCE(AVG(tps), 0) AS avg_tps,
+           COALESCE(AVG(CASE WHEN tps IS NOT NULL THEN tps END), 0) AS avg_tps_nonempty
+         FROM completion_observations
+         WHERE ts >= ? AND ts <= ?${mf.sql}${vf.sql}${pf.sql}`
+      )
+      .get(...args) as {
+      n: number;
+      prompt_tokens: number;
+      completion_tokens: number;
+      avg_tps: number;
+      avg_tps_nonempty: number;
+    };
+
+    const errors = db
+      .prepare(
+        `SELECT COUNT(*) AS c FROM events WHERE ts >= ? AND ts <= ? AND type = 'http_error'`
+      )
+      .get(from, to) as { c: number };
+
+    const uniqModels = db
+      .prepare(
+        `SELECT COUNT(DISTINCT model) AS c FROM completion_observations
+         WHERE ts >= ? AND ts <= ? AND model IS NOT NULL AND TRIM(model) != ''${mf.sql}${vf.sql}${pf.sql}`
+      )
+      .get(from, to, ...mf.args, ...vf.args, ...pf.args) as { c: number };
+
+    return {
+      ...row,
+      median_tps: null as number | null,
+      http_errors: errors.c,
+      unique_models: uniqModels.c,
+    };
+  });
+
+  app.get("/api/analytics/timeseries", async (req, reply) => {
+    assertReadAuth(req);
+    const q = rangeQuery.merge(
+      z.object({ maxPoints: z.coerce.number().min(16).max(800).default(200) })
+    ).safeParse(req.query);
+    if (!q.success) {
+      reply.code(400);
+      return { error: q.error.flatten() };
+    }
+    const { from, to, maxPoints } = q.data;
+    if (to <= from) {
+      reply.code(400);
+      return { error: "Invalid time range" };
+    }
+    const models = parseModels(q.data);
+    const mf = modelFilterClause(models);
+    const vf = viaProxyClause(q.data.viaProxy);
+    const pf = pathPrefixClause(q.data.pathPrefix);
+    const span = to - from;
+    const bucketMs = Math.max(60_000, Math.floor(span / maxPoints));
+    const db = getDb();
+    const args = [from, bucketMs, bucketMs, from, from, to, ...mf.args, ...vf.args, ...pf.args];
+    const rows = db
+      .prepare(
+        `SELECT
+           ((CAST(ts AS INTEGER) - ?) / ?) * ? + ? AS bucket_ts,
+           COUNT(*) AS completion_n,
+           COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+           COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+           COALESCE(AVG(tps), 0) AS avg_tps,
+           COALESCE(MAX(tps), 0) AS max_tps
+         FROM completion_observations
+         WHERE ts >= ? AND ts <= ?${mf.sql}${vf.sql}${pf.sql}
+         GROUP BY bucket_ts
+         ORDER BY bucket_ts ASC`
+      )
+      .all(...args);
+    return { bucketMs, rows };
+  });
+
+  app.get("/api/analytics/models", async (req, reply) => {
+    assertReadAuth(req);
+    const q = rangeQuery.safeParse(req.query);
+    if (!q.success) {
+      reply.code(400);
+      return { error: q.error.flatten() };
+    }
+    const { from, to } = q.data;
+    if (to <= from) {
+      reply.code(400);
+      return { error: "Invalid time range" };
+    }
+    const vf = viaProxyClause(q.data.viaProxy);
+    const pf = pathPrefixClause(q.data.pathPrefix);
+    const db = getDb();
+    const rows = db
+      .prepare(
+        `SELECT
+           model,
+           COUNT(*) AS n,
+           COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+           COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+           COALESCE(AVG(tps), 0) AS avg_tps
+         FROM completion_observations
+         WHERE ts >= ? AND ts <= ? AND model IS NOT NULL AND TRIM(model) != ''${vf.sql}${pf.sql}
+         GROUP BY model
+         ORDER BY completion_tokens DESC
+         LIMIT 40`
+      )
+      .all(from, to, ...vf.args, ...pf.args);
+    return { rows };
+  });
+
+  app.get("/api/analytics/leaderboards", async (req, reply) => {
+    assertReadAuth(req);
+    const q = rangeQuery.safeParse(req.query);
+    if (!q.success) {
+      reply.code(400);
+      return { error: q.error.flatten() };
+    }
+    const { from, to } = q.data;
+    if (to <= from) {
+      reply.code(400);
+      return { error: "Invalid time range" };
+    }
+    const db = getDb();
+    const byTokens = db
+      .prepare(
+        `SELECT model, SUM(completion_tokens) AS completion_tokens, COUNT(*) AS n
+         FROM completion_observations
+         WHERE ts >= ? AND ts <= ? AND model IS NOT NULL AND TRIM(model) != ''
+         GROUP BY model ORDER BY completion_tokens DESC LIMIT 10`
+      )
+      .all(from, to);
+    const byTps = db
+      .prepare(
+        `SELECT model, AVG(tps) AS avg_tps, COUNT(*) AS n
+         FROM completion_observations
+         WHERE ts >= ? AND ts <= ? AND model IS NOT NULL AND TRIM(model) != '' AND tps IS NOT NULL
+         GROUP BY model HAVING COUNT(*) >= 3
+         ORDER BY avg_tps DESC LIMIT 10`
+      )
+      .all(from, to);
+    return { topByCompletionTokens: byTokens, topByAvgTps: byTps };
+  });
+
+  app.get("/api/analytics/calendar", async (req, reply) => {
+    assertReadAuth(req);
+    const q = rangeQuery.safeParse(req.query);
+    if (!q.success) {
+      reply.code(400);
+      return { error: q.error.flatten() };
+    }
+    const { from, to } = q.data;
+    const db = getDb();
+    const rows = db
+      .prepare(
+        `SELECT
+           CAST(strftime('%H', datetime(CAST(ts AS REAL) / 1000, 'unixepoch')) AS INTEGER) AS hour,
+           CAST(strftime('%w', datetime(CAST(ts AS REAL) / 1000, 'unixepoch')) AS INTEGER) AS dow,
+           COUNT(*) AS n,
+           COALESCE(SUM(completion_tokens), 0) AS completion_tokens
+         FROM completion_observations
+         WHERE ts >= ? AND ts <= ?
+         GROUP BY hour, dow`
+      )
+      .all(from, to);
+    return { rows };
+  });
+
+  app.get("/api/metrics/hardware", async (req, reply) => {
+    assertReadAuth(req);
+    const q = z
+      .object({
+        from: z.coerce.number(),
+        to: z.coerce.number(),
+        maxPoints: z.coerce.number().min(32).max(1200).default(480),
+        modelKey: z.string().optional(),
+      })
+      .safeParse(req.query);
+    if (!q.success) {
+      reply.code(400);
+      return { error: q.error.flatten() };
+    }
+    const { from, to, maxPoints, modelKey } = q.data;
+    if (to <= from) {
+      reply.code(400);
+      return { error: "Invalid time range" };
+    }
+    const span = to - from;
+    const bucketMs = Math.max(60_000, Math.floor(span / maxPoints));
+    const db = getDb();
+    const mk = modelKey?.trim();
+    const modelClause = mk
+      ? ` AND (primary_loaded_model = ? OR EXISTS (SELECT 1 FROM json_each(COALESCE(active_models_json, '[]')) j WHERE j.value = ?))`
+      : "";
+    const args = mk ? [from, bucketMs, bucketMs, from, from, to, mk, mk] : [from, bucketMs, bucketMs, from, from, to];
+    const sql = `SELECT
+           ((CAST(ts AS INTEGER) - ?) / ?) * ? + ? AS bucket_ts,
+           AVG(cpu_percent) AS cpu_percent,
+           AVG(cpu_perf_percent) AS cpu_perf_percent,
+           AVG(cpu_eff_percent) AS cpu_eff_percent,
+           AVG(mem_used_bytes) AS mem_used_bytes,
+           AVG(net_rx_bps) AS net_rx_bps,
+           AVG(net_tx_bps) AS net_tx_bps,
+           AVG(disk_free_bytes) AS disk_free_bytes,
+           AVG(gpu_util) AS gpu_util,
+           AVG(gpu_fan_rpm) AS gpu_fan_rpm,
+           AVG(power_system_watts) AS power_system_watts,
+           AVG(power_cpu_watts) AS power_cpu_watts,
+           AVG(power_gpu_watts) AS power_gpu_watts,
+           MIN(lm_api_ok) AS lm_api_ok
+         FROM metric_samples
+         WHERE ts >= ? AND ts <= ?${modelClause}
+         GROUP BY bucket_ts
+         ORDER BY bucket_ts ASC`;
+    const rows = db.prepare(sql).all(...args);
+    return { bucketMs, rows, modelKey: modelKey?.trim() ?? null };
+  });
+
+  app.get("/api/overview/dashboard", async (req) => {
+    assertReadAuth(req);
+    const now = Date.now();
+    const h1 = now - 3600000;
+    const h24 = now - 86400000;
+    const db = getDb();
+
+    const latest = db
+      .prepare(
+        `SELECT ts, cpu_percent, cpu_perf_percent, cpu_eff_percent, mem_used_bytes, mem_total_bytes,
+                disk_free_bytes, net_rx_bps, net_tx_bps, gpu_util, gpu_fan_rpm, gpu_fan_unit,
+                power_system_watts, power_cpu_watts, power_gpu_watts,
+                primary_loaded_model, loaded_model_count, active_models_json, lm_api_ok
+         FROM metric_samples ORDER BY ts DESC LIMIT 1`
+      )
+      .get();
+
+    const sum1h = db
+      .prepare(
+        `SELECT COUNT(*) AS n, COALESCE(SUM(prompt_tokens),0) AS pt, COALESCE(SUM(completion_tokens),0) AS ct,
+                COALESCE(AVG(tps),0) AS avg_tps
+         FROM completion_observations WHERE ts >= ?`
+      )
+      .get(h1) as { n: number; pt: number; ct: number; avg_tps: number };
+
+    const sum24h = db
+      .prepare(
+        `SELECT COUNT(*) AS n, COALESCE(SUM(prompt_tokens),0) AS pt, COALESCE(SUM(completion_tokens),0) AS ct,
+                COALESCE(AVG(tps),0) AS avg_tps
+         FROM completion_observations WHERE ts >= ?`
+      )
+      .get(h24) as { n: number; pt: number; ct: number; avg_tps: number };
+
+    const topModels = db
+      .prepare(
+        `SELECT model, SUM(completion_tokens) AS ct, COUNT(*) AS n
+         FROM completion_observations WHERE ts >= ? AND model IS NOT NULL AND TRIM(model) != ''
+         GROUP BY model ORDER BY ct DESC LIMIT 5`
+      )
+      .all(h24);
+
+    const recentErrors = db
+      .prepare(
+        `SELECT id, ts, type, payload FROM events
+         WHERE ts >= ? AND type IN ('http_error','lms_error')
+         ORDER BY ts DESC LIMIT 12`
+      )
+      .all(h24);
+
+    const spark = db
+      .prepare(
+        `SELECT ((CAST(ts AS INTEGER) - ?) / ?) * ? + ? AS bucket_ts,
+                COALESCE(SUM(completion_tokens),0) AS completion_tokens
+         FROM completion_observations WHERE ts >= ? AND ts <= ?
+         GROUP BY bucket_ts ORDER BY bucket_ts ASC`
+      )
+      .all(h24, 3600000, 3600000, h24, h24, now);
+
+    let psSummary: unknown = null;
+    try {
+      psSummary = await lmsPsJson();
+    } catch {
+      psSummary = null;
+    }
+
+    let serverStatus = "";
+    try {
+      serverStatus = await lmsServerStatus();
+    } catch {
+      serverStatus = "";
+    }
+
+    return {
+      latest,
+      completions1h: sum1h,
+      completions24h: sum24h,
+      topModels24h: topModels,
+      recentErrors,
+      spark24h: spark,
+      psSummary,
+      serverStatusText: serverStatus,
+      listenHost: getRuntimeListenHost() ?? getListenHost(),
+      lmBaseUrl: env.LM_BASE_URL,
+      proxyEnabled: env.PROXY_ENABLED,
+      proxyPort: env.PROXY_ENABLED ? (env.PROXY_PORT ?? 8788) : null,
+      sampleIntervalMs: env.SAMPLE_INTERVAL_MS,
+      livePreviewMode: loadServerPrefs().livePreviewMode ?? "metadata",
+    };
+  });
+
+  app.get("/api/live/activity", async (req) => {
+    assertReadAuth(req);
+    return {
+      entries: getLiveActivitySnapshot(),
+      mode: loadServerPrefs().livePreviewMode ?? "metadata",
+    };
+  });
+}

@@ -1,4 +1,7 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { env } from "./env.js";
 
 export type LmsSpawnResult = {
@@ -10,8 +13,63 @@ export type LmsSpawnResult = {
 const DEFAULT_TIMEOUT_MS = 120_000;
 const SHORT_TIMEOUT_MS = 60_000;
 
+/** Well-known install dirs (LM Studio has used more than one layout). */
+const LMS_HOME_REL = [
+  [".cache", "lm-studio", "bin", "lms"],
+  [".lmstudio", "bin", "lms"],
+] as const;
+
+function resolveMaybeHome(p: string): string {
+  if (p.startsWith("~/")) return path.join(os.homedir(), p.slice(2));
+  return p;
+}
+
+function isExistingFile(p: string): boolean {
+  try {
+    return fs.statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function runningInDocker(): boolean {
+  try {
+    return fs.existsSync("/.dockerenv");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolved path or `lms` for PATH lookup. If `LMS_PATH` is unset, scans common
+ * LM Studio install locations under the current user's home directory.
+ */
+export function getResolvedLmsBinary(): string {
+  const raw = env.LMS_PATH?.trim();
+  if (raw) return resolveMaybeHome(raw);
+
+  const home = os.homedir();
+  for (const parts of LMS_HOME_REL) {
+    const p = path.join(home, ...parts);
+    if (isExistingFile(p)) return p;
+  }
+  return "lms";
+}
+
 function lmsBinary(): string {
-  return env.LMS_PATH?.trim() || "lms";
+  return getResolvedLmsBinary();
+}
+
+function spawnLmsError(bin: string, err: NodeJS.ErrnoException): Error {
+  if (err.code === "ENOENT") {
+    const home = os.homedir();
+    const inDocker = runningInDocker();
+    const hint = inDocker
+      ? "Inside Docker, host paths like /Users/... are not visible unless you mount them (see docker-compose.host-lms.yml for Linux hosts). Docker Desktop on macOS cannot run the macOS lms binary in a Linux container — run the server on the host (make dev / npm start) for CLI features."
+      : `Install LM Studio and the CLI, then set LMS_PATH to a real file (try ${path.join(home, ".cache", "lm-studio", "bin", "lms")} or ${path.join(home, ".lmstudio", "bin", "lms")}) or run "lms bootstrap" so your shell PATH includes lms. GUI launches often have a minimal PATH.`;
+    return new Error(`Cannot run lms (ENOENT): nothing found at "${bin}". ${hint}`);
+  }
+  return err;
 }
 
 export function runLms(
@@ -44,7 +102,7 @@ export function runLms(
 
     child.on("error", (err) => {
       clearTimeout(timer);
-      reject(err);
+      reject(spawnLmsError(bin, err as NodeJS.ErrnoException));
     });
 
     child.on("close", (code) => {
@@ -172,12 +230,31 @@ export function streamLmsGet(
 
     child.on("error", (err) => {
       clearTimeout(timer);
-      reject(err);
+      reject(spawnLmsError(bin, err as NodeJS.ErrnoException));
     });
 
     child.on("close", (code) => {
       clearTimeout(timer);
       resolve({ code: code ?? null, stdout, stderr });
     });
+  });
+}
+
+export type LmsLogStreamOpts = {
+  source?: string;
+  filter?: string;
+  jsonLines?: boolean;
+};
+
+/** Long-running `lms log stream`; caller must `kill()` the child when the client disconnects. */
+export function spawnLmsLogStream(opts: LmsLogStreamOpts): ChildProcess {
+  const args = ["log", "stream"];
+  if (opts.source?.trim()) args.push("--source", opts.source.trim());
+  if (opts.filter?.trim()) args.push("--filter", opts.filter.trim());
+  if (opts.jsonLines) args.push("--json");
+  const bin = lmsBinary();
+  return spawn(bin, args, {
+    env: { ...process.env },
+    stdio: ["ignore", "pipe", "pipe"],
   });
 }

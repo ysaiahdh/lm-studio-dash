@@ -1,19 +1,9 @@
 import { getApiKey } from "./api";
 
-export async function streamDownloadSse(
-  query: string,
+async function consumeSseReader(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
   onEvent: (event: string, data: unknown) => void
 ): Promise<void> {
-  const headers: Record<string, string> = {};
-  const key = getApiKey();
-  if (key) headers["X-API-Key"] = key;
-  const res = await fetch(`/api/downloads/stream?${query}`, { headers });
-  if (!res.ok) {
-    const t = await res.text();
-    throw new Error(t || `HTTP ${res.status}`);
-  }
-  const reader = res.body?.getReader();
-  if (!reader) throw new Error("No response body");
   const dec = new TextDecoder();
   let buffer = "";
   let eventName = "message";
@@ -25,8 +15,7 @@ export async function streamDownloadSse(
     while ((idx = buffer.indexOf("\n\n")) >= 0) {
       const raw = buffer.slice(0, idx);
       buffer = buffer.slice(idx + 2);
-      const lines = raw.split("\n");
-      for (const line of lines) {
+      for (const line of raw.split("\n")) {
         if (line.startsWith("event:")) {
           eventName = line.slice(6).trim();
         } else if (line.startsWith("data:")) {
@@ -41,4 +30,38 @@ export async function streamDownloadSse(
       eventName = "message";
     }
   }
+}
+
+async function openSse(
+  url: string,
+  opts?: { signal?: AbortSignal }
+): Promise<ReadableStreamDefaultReader<Uint8Array>> {
+  const headers: Record<string, string> = {};
+  const key = getApiKey();
+  if (key) headers["X-API-Key"] = key;
+  const res = await fetch(url, { headers, signal: opts?.signal });
+  if (!res.ok) {
+    const t = await res.text();
+    throw new Error(t || `HTTP ${res.status}`);
+  }
+  const reader = res.body?.getReader();
+  if (!reader) throw new Error("No response body");
+  return reader;
+}
+
+export async function streamAuthSse(
+  pathWithQuery: string,
+  onEvent: (event: string, data: unknown) => void,
+  opts?: { signal?: AbortSignal }
+): Promise<void> {
+  const reader = await openSse(pathWithQuery, opts);
+  await consumeSseReader(reader, onEvent);
+}
+
+export async function streamDownloadSse(
+  query: string,
+  onEvent: (event: string, data: unknown) => void
+): Promise<void> {
+  const reader = await openSse(`/api/downloads/stream?${query}`);
+  await consumeSseReader(reader, onEvent);
 }

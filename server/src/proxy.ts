@@ -4,6 +4,7 @@ import { URL } from "node:url";
 import { env } from "./env.js";
 import { getDb, insertCompletion, insertEvent } from "./db/index.js";
 import { getListenHost, getRuntimeListenHost } from "./serverPrefs.js";
+import { noteSseDataLine } from "./liveActivity.js";
 
 function pickAgent(url: URL): typeof http | typeof https {
   return url.protocol === "https:" ? https : http;
@@ -140,13 +141,20 @@ export function startLmProxy(): http.Server {
 
       if (isSse) {
         let buf = "";
+        let lineCarry = "";
         clientRes.writeHead(status, outHeaders);
         upstreamRes.on("data", (c: Buffer) => {
-          const s = c.toString("utf8");
-          buf += s;
+          const s = lineCarry + c.toString("utf8");
+          const parts = s.split("\n");
+          lineCarry = parts.pop() ?? "";
+          for (const line of parts) {
+            if (line.startsWith("data: ")) noteSseDataLine(pathWithQuery, line);
+          }
+          buf += c.toString("utf8");
           clientRes.write(c);
         });
         upstreamRes.on("end", () => {
+          if (lineCarry.startsWith("data: ")) noteSseDataLine(pathWithQuery, lineCarry);
           parseSseUsage(buf, pathWithQuery, status);
           clientRes.end();
         });

@@ -14,7 +14,7 @@ export function getDb(): Database.Database {
   db.pragma("journal_mode = WAL");
   migrate(db);
   dbSingleton = db;
-  return db;
+  return dbSingleton;
 }
 
 /** Close singleton (tests only). */
@@ -65,30 +65,45 @@ export function insertCompletion(
   );
 }
 
-export function insertMetricSample(
-  db: Database.Database,
-  row: {
-    cpu_percent: number | null;
-    mem_used_bytes: number | null;
-    mem_total_bytes: number | null;
-    disk_free_bytes: number | null;
-    disk_path: string | null;
-    net_rx_bps: number | null;
-    net_tx_bps: number | null;
-    gpu_util: number | null;
-    ps_json: string | null;
-    models_json: string | null;
-    lm_api_ok: boolean;
-  }
-): void {
+export type MetricSampleRow = {
+  cpu_percent: number | null;
+  cpu_perf_percent?: number | null;
+  cpu_eff_percent?: number | null;
+  mem_used_bytes: number | null;
+  mem_total_bytes: number | null;
+  disk_free_bytes: number | null;
+  disk_path: string | null;
+  net_rx_bps: number | null;
+  net_tx_bps: number | null;
+  gpu_util: number | null;
+  gpu_fan_rpm?: number | null;
+  gpu_fan_unit?: string | null;
+  power_system_watts?: number | null;
+  power_cpu_watts?: number | null;
+  power_gpu_watts?: number | null;
+  active_models_json?: string | null;
+  primary_loaded_model?: string | null;
+  loaded_model_count?: number | null;
+  gpu_controllers_json?: string | null;
+  ps_json: string | null;
+  models_json: string | null;
+  lm_api_ok: boolean;
+};
+
+export function insertMetricSample(db: Database.Database, row: MetricSampleRow): void {
   db.prepare(
     `INSERT INTO metric_samples
-     (ts, cpu_percent, mem_used_bytes, mem_total_bytes, disk_free_bytes, disk_path,
-      net_rx_bps, net_tx_bps, gpu_util, ps_json, models_json, lm_api_ok)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     (ts, cpu_percent, cpu_perf_percent, cpu_eff_percent, mem_used_bytes, mem_total_bytes,
+      disk_free_bytes, disk_path, net_rx_bps, net_tx_bps, gpu_util, gpu_fan_rpm, gpu_fan_unit,
+      power_system_watts, power_cpu_watts, power_gpu_watts,
+      active_models_json, primary_loaded_model, loaded_model_count, gpu_controllers_json,
+      ps_json, models_json, lm_api_ok)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     Date.now(),
     row.cpu_percent,
+    row.cpu_perf_percent ?? null,
+    row.cpu_eff_percent ?? null,
     row.mem_used_bytes,
     row.mem_total_bytes,
     row.disk_free_bytes,
@@ -96,6 +111,15 @@ export function insertMetricSample(
     row.net_rx_bps,
     row.net_tx_bps,
     row.gpu_util,
+    row.gpu_fan_rpm ?? null,
+    row.gpu_fan_unit ?? null,
+    row.power_system_watts ?? null,
+    row.power_cpu_watts ?? null,
+    row.power_gpu_watts ?? null,
+    row.active_models_json ?? null,
+    row.primary_loaded_model ?? null,
+    row.loaded_model_count ?? null,
+    row.gpu_controllers_json ?? null,
     row.ps_json,
     row.models_json,
     row.lm_api_ok ? 1 : 0

@@ -22,7 +22,14 @@ import {
   streamLmsGet,
   buildLoadArgs,
   runLms,
+  getResolvedLmsBinary,
+  spawnLmsLogStream,
 } from "../lmsRunner.js";
+import { registerAnalyticsApi } from "../analyticsApi.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const loadBody = z.object({
   modelKey: z.string().min(1),
@@ -40,12 +47,36 @@ const unloadBody = z.object({
 });
 
 export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
-  app.get("/api/health", async () => ({
-    ok: true,
-    time: Date.now(),
-    lmBaseUrl: env.LM_BASE_URL,
-    listenHost: getRuntimeListenHost() ?? getListenHost(),
-  }));
+  app.get("/api/health", async () => {
+    const row = getDb()
+      .prepare(`SELECT MAX(ts) AS ts FROM metric_samples`)
+      .get() as { ts: number | null };
+    return {
+      ok: true,
+      time: Date.now(),
+      lmBaseUrl: env.LM_BASE_URL,
+      listenHost: getRuntimeListenHost() ?? getListenHost(),
+      lastSampleTs: row.ts,
+    };
+  });
+
+  app.get("/api/meta", async (req) => {
+    assertReadAuth(req);
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const serverPkg = path.join(here, "../../package.json");
+    let serverVersion = "unknown";
+    try {
+      const raw = fs.readFileSync(serverPkg, "utf8");
+      serverVersion = (JSON.parse(raw) as { version?: string }).version ?? "unknown";
+    } catch {
+      /* ignore */
+    }
+    return {
+      serverVersion,
+      node: process.version,
+      platform: process.platform,
+    };
+  });
 
   app.get("/api/config", async (req) => {
     assertReadAuth(req);
@@ -63,6 +94,13 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       envHost: env.HOST,
       networkRestartPending: networkRestartPending(),
       themeMode: loadServerPrefs().themeMode,
+      livePreviewMode: loadServerPrefs().livePreviewMode ?? "metadata",
+      defaultLoadOptions: loadServerPrefs().defaultLoadOptions ?? null,
+      recentModelKeys: loadServerPrefs().recentModelKeys ?? [],
+      modelsRoot: env.LMSTUDIO_MODELS_ROOT
+        ? path.resolve(env.LMSTUDIO_MODELS_ROOT.replace(/^~\//, `${os.homedir()}/`))
+        : path.join(os.homedir(), ".lmstudio", "models"),
+      resolvedLmsBinary: getResolvedLmsBinary(),
     };
   });
 
@@ -107,6 +145,89 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     const prefs = patchServerPrefs({ themeMode: parsed.data.themeMode });
     insertEvent(getDb(), "appearance_pref", { themeMode: prefs.themeMode });
     return { ok: true, themeMode: prefs.themeMode };
+  });
+
+  const livePreviewBody = z.object({
+    livePreviewMode: z.enum(["metadata", "redacted", "full"]),
+  });
+
+  app.post("/api/settings/live-preview", async (req, reply) => {
+    assertWriteAuth(req);
+    const parsed = livePreviewBody.safeParse(req.body);
+    if (!parsed.success) {
+      reply.code(400);
+      return { error: parsed.error.flatten() };
+    }
+    const prefs = patchServerPrefs({ livePreviewMode: parsed.data.livePreviewMode });
+    insertEvent(getDb(), "live_preview_pref", { mode: prefs.livePreviewMode });
+    return { ok: true, livePreviewMode: prefs.livePreviewMode };
+  });
+
+  const modelDefaultsBody = z.object({
+    defaultLoadOptions: z
+      .object({
+        gpu: z.string().optional(),
+        contextLength: z.number().optional(),
+        parallel: z.number().optional(),
+        ttl: z.number().optional(),
+        identifier: z.string().optional(),
+      })
+      .optional(),
+    recentModelKeys: z.array(z.string()).max(32).optional(),
+  });
+
+  app.post("/api/settings/model-defaults", async (req, reply) => {
+    assertWriteAuth(req);
+    const parsed = modelDefaultsBody.safeParse(req.body);
+    if (!parsed.success) {
+      reply.code(400);
+      return { error: parsed.error.flatten() };
+    }
+    const prefs = patchServerPrefs({
+      defaultLoadOptions: parsed.data.defaultLoadOptions ?? undefined,
+      recentModelKeys: parsed.data.recentModelKeys ?? undefined,
+    });
+    insertEvent(getDb(), "model_defaults_pref", {});
+    return { ok: true, defaultLoadOptions: prefs.defaultLoadOptions, recentModelKeys: prefs.recentModelKeys };
+  });
+
+  const removeDownloadBody = z.object({ absolutePath: z.string().min(1) });
+
+  app.post("/api/models/remove-download", async (req, reply) => {
+    assertWriteAuth(req);
+    const parsed = removeDownloadBody.safeParse(req.body);
+    if (!parsed.success) {
+      reply.code(400);
+      return { error: parsed.error.flatten() };
+    }
+    const root =
+      env.LMSTUDIO_MODELS_ROOT != null && env.LMSTUDIO_MODELS_ROOT.trim().length > 0
+        ? path.resolve(env.LMSTUDIO_MODELS_ROOT.replace(/^~\//, `${os.homedir()}/`))
+        : path.join(os.homedir(), ".lmstudio", "models");
+    let realRoot: string;
+    let realTarget: string;
+    try {
+      realRoot = fs.realpathSync.native(root);
+      realTarget = fs.realpathSync.native(path.resolve(parsed.data.absolutePath));
+    } catch {
+      reply.code(400);
+      return { error: "Path not found or inaccessible" };
+    }
+    const prefix = realRoot.endsWith(path.sep) ? realRoot : `${realRoot}${path.sep}`;
+    if (realTarget !== realRoot && !realTarget.startsWith(prefix)) {
+      reply.code(403);
+      return { error: "Path is outside the configured models directory" };
+    }
+    try {
+      const st = fs.statSync(realTarget);
+      if (st.isDirectory()) fs.rmSync(realTarget, { recursive: true, force: true });
+      else fs.unlinkSync(realTarget);
+    } catch (e) {
+      reply.code(500);
+      return { error: e instanceof Error ? e.message : String(e) };
+    }
+    insertEvent(getDb(), "model_removed", { path: realTarget });
+    return { ok: true, removed: realTarget };
   });
 
   app.get("/api/lms/ls", async (req, reply) => {
@@ -269,8 +390,10 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     const db = getDb();
     const row = db
       .prepare(
-        `SELECT id, ts, cpu_percent, mem_used_bytes, mem_total_bytes, disk_free_bytes,
-                disk_path, net_rx_bps, net_tx_bps, gpu_util, lm_api_ok
+        `SELECT id, ts, cpu_percent, cpu_perf_percent, cpu_eff_percent, mem_used_bytes, mem_total_bytes, disk_free_bytes,
+                disk_path, net_rx_bps, net_tx_bps, gpu_util, gpu_fan_rpm, gpu_fan_unit,
+                power_system_watts, power_cpu_watts, power_gpu_watts,
+                primary_loaded_model, loaded_model_count, active_models_json, lm_api_ok
          FROM metric_samples ORDER BY ts DESC LIMIT 1`
       )
       .get();
@@ -294,8 +417,10 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     const db = getDb();
     const rows = db
       .prepare(
-        `SELECT id, ts, cpu_percent, mem_used_bytes, mem_total_bytes, disk_free_bytes,
-                disk_path, net_rx_bps, net_tx_bps, gpu_util, lm_api_ok
+        `SELECT id, ts, cpu_percent, cpu_perf_percent, cpu_eff_percent, mem_used_bytes, mem_total_bytes, disk_free_bytes,
+                disk_path, net_rx_bps, net_tx_bps, gpu_util, gpu_fan_rpm, gpu_fan_unit,
+                power_system_watts, power_cpu_watts, power_gpu_watts,
+                primary_loaded_model, loaded_model_count, active_models_json, lm_api_ok
          FROM metric_samples WHERE ts >= ? AND ts <= ? ORDER BY ts ASC LIMIT ?`
       )
       .all(from, to, limit);
@@ -328,11 +453,17 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
         `SELECT
            ((CAST(ts AS INTEGER) - ?) / ?) * ? + ? AS bucket_ts,
            AVG(cpu_percent) AS cpu_percent,
+           AVG(cpu_perf_percent) AS cpu_perf_percent,
+           AVG(cpu_eff_percent) AS cpu_eff_percent,
            AVG(mem_used_bytes) AS mem_used_bytes,
            AVG(net_rx_bps) AS net_rx_bps,
            AVG(net_tx_bps) AS net_tx_bps,
            AVG(disk_free_bytes) AS disk_free_bytes,
            AVG(gpu_util) AS gpu_util,
+           AVG(gpu_fan_rpm) AS gpu_fan_rpm,
+           AVG(power_system_watts) AS power_system_watts,
+           AVG(power_cpu_watts) AS power_cpu_watts,
+           AVG(power_gpu_watts) AS power_gpu_watts,
            MIN(lm_api_ok) AS lm_api_ok
          FROM metric_samples
          WHERE ts >= ? AND ts <= ?
@@ -346,14 +477,31 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
            ((CAST(ts AS INTEGER) - ?) / ?) * ? + ? AS bucket_ts,
            COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
            COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
-           COUNT(*) AS completion_n
+           COUNT(*) AS completion_n,
+           COALESCE(AVG(tps), 0) AS avg_tps,
+           COALESCE(MAX(tps), 0) AS max_tps
          FROM completion_observations
          WHERE ts >= ? AND ts <= ?
          GROUP BY bucket_ts
          ORDER BY bucket_ts ASC`
       )
       .all(from, bucketMs, bucketMs, from, from, to);
-    return { bucketMs, rows, tokenBuckets };
+    const topModels = db
+      .prepare(
+        `SELECT
+           model,
+           COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+           COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+           COALESCE(AVG(tps), 0) AS avg_tps,
+           COUNT(*) AS n
+         FROM completion_observations
+         WHERE ts >= ? AND ts <= ? AND model IS NOT NULL AND TRIM(model) != ''
+         GROUP BY model
+         ORDER BY completion_tokens DESC
+         LIMIT 12`
+      )
+      .all(from, to);
+    return { bucketMs, rows, tokenBuckets, topModels };
   });
 
   app.get("/api/metrics/completions", async (req, reply) => {
@@ -600,4 +748,69 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
 
     return reply.send(stream);
   });
+
+  app.get("/api/lms/logs/stream", async (req, reply) => {
+    assertReadAuth(req);
+    const q = z
+      .object({
+        source: z.string().optional(),
+        filter: z.string().optional(),
+        json: z.enum(["true", "false"]).optional(),
+      })
+      .safeParse(req.query);
+    if (!q.success) {
+      reply.code(400);
+      return { error: q.error.flatten() };
+    }
+    const child = spawnLmsLogStream({
+      source: q.data.source,
+      filter: q.data.filter,
+      jsonLines: q.data.json === "true",
+    });
+    const stream = new PassThrough();
+    reply
+      .header("Content-Type", "text/event-stream")
+      .header("Cache-Control", "no-cache")
+      .header("Connection", "keep-alive");
+    const sendLine = (channel: "stdout" | "stderr", line: string) => {
+      stream.write(`event: ${channel}\n`);
+      stream.write(`data: ${JSON.stringify({ line })}\n\n`);
+    };
+    let outBuf = "";
+    let errBuf = "";
+    child.stdout?.on("data", (d: Buffer) => {
+      outBuf += d.toString("utf8");
+      let idx: number;
+      while ((idx = outBuf.indexOf("\n")) >= 0) {
+        const line = outBuf.slice(0, idx);
+        outBuf = outBuf.slice(idx + 1);
+        sendLine("stdout", line);
+      }
+    });
+    child.stderr?.on("data", (d: Buffer) => {
+      errBuf += d.toString("utf8");
+      let idx: number;
+      while ((idx = errBuf.indexOf("\n")) >= 0) {
+        const line = errBuf.slice(0, idx);
+        errBuf = errBuf.slice(idx + 1);
+        sendLine("stderr", line);
+      }
+    });
+    child.on("close", () => {
+      if (outBuf.length) sendLine("stdout", outBuf);
+      if (errBuf.length) sendLine("stderr", errBuf);
+      outBuf = "";
+      errBuf = "";
+      stream.end();
+    });
+    child.on("error", () => {
+      stream.end();
+    });
+    req.raw.on("close", () => {
+      child.kill("SIGTERM");
+    });
+    return reply.send(stream);
+  });
+
+  registerAnalyticsApi(app);
 }

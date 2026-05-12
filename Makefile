@@ -10,7 +10,7 @@ SERVICE ?= lm-studio-dash
 # Published HTTP port (match PORT in .env for health checks)
 PORT ?= 8787
 
-.PHONY: help env-check build up down restart rebuild logs logs-once ps top health health-pretty config inspect stats stats-watch disk volume-ls shell exec clean clean-all prune-dangling install dev typecheck build-native test start stop status resources sh
+.PHONY: help env-check build up down restart rebuild logs logs-once ps top health health-pretty config inspect stats stats-watch disk volume-ls shell exec clean clean-all prune-dangling install dev typecheck build-native test start stop status resources sh up-host-lms
 
 .DEFAULT_GOAL := help
 
@@ -34,6 +34,10 @@ build: env-check ## Build image (no start)
 
 up: env-check ## Build if needed and start in background
 	$(COMPOSE) up --build -d
+
+up-host-lms: env-check ## Same as up but mounts HOST_LMS_DIR → /host-lms (Linux host + Linux lms only)
+	@test -n "$(HOST_LMS_DIR)" || (echo 'Set HOST_LMS_DIR to the host folder that contains the lms binary, e.g. export HOST_LMS_DIR=$$HOME/.cache/lm-studio/bin'; exit 1)
+	$(COMPOSE) -f docker-compose.yml -f docker-compose.host-lms.yml up --build -d
 
 start: up ## Alias for make up
 

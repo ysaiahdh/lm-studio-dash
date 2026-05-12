@@ -1,10 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { apiFetch, getApiKey } from "../lib/api";
 import { extractLoadedModelKeys } from "../lib/psKeys";
 import { PanelHelp } from "../components/PanelHelp";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
@@ -210,164 +216,177 @@ export default function Chat() {
   const displayLines: ChatLine[] =
     streaming.length > 0 ? [...lines, { role: "assistant", content: streaming }] : lines;
 
-  return (
-    <div className="mx-auto grid w-full max-w-[1320px] gap-6 px-4 py-6 md:grid-cols-[1fr_280px] md:px-6">
-      <Card className="min-h-[420px] md:min-h-[560px]">
-        <CardHeader className="pb-3">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <CardTitle className="text-lg">Chat</CardTitle>
-              <CardDescription>
-                Streamed completions via dashboard; metrics count only this thread (
-                <code className="text-xs">{conversationIdRef.current.slice(0, 8)}…</code>).
-              </CardDescription>
-            </div>
-            <PanelHelp
-              label="About chat"
-              content={{
-                purpose:
-                  "Send prompts to a loaded LM Studio model. Token counts and TPS here are for this conversation thread only (not global Activity totals).",
-                dataSource: "OpenAI-compatible SSE from LM Studio; usage on final chunk.",
-                underTheHood: [
-                  "POST /api/lm/chat-stream proxies to LM Studio and records SQLite rows with path /dashboard/chat and this thread's conversation id.",
-                ],
-              }}
-            />
-          </div>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-end gap-2">
-            <label className="flex min-w-[12rem] flex-1 flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">Model (loaded)</span>
-              <select
-                className={cn(
-                  "h-9 w-full rounded-md border border-input bg-background px-2 text-sm",
-                  !loadedKeys.length && "opacity-70",
-                )}
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-                disabled={!loadedKeys.length}
-              >
-                {!loadedKeys.length ? <option value="">No models loaded</option> : null}
-                {loadedKeys.map((k) => (
-                  <option key={k} value={k}>
-                    {k.length > 64 ? `${k.slice(0, 61)}…` : k}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex w-24 flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">Max tok</span>
-              <input
-                type="number"
-                min={1}
-                max={8192}
-                className="h-9 rounded-md border border-input bg-background px-2 text-sm"
-                value={maxTokens}
-                onChange={(e) => setMaxTokens(Number(e.target.value) || 512)}
-              />
-            </label>
-            <Button type="button" variant="outline" size="sm" onClick={() => void refreshModels()}>
-              Refresh models
-            </Button>
-            <Button type="button" variant="secondary" size="sm" onClick={startFresh}>
-              New conversation
-            </Button>
-          </div>
-          {!loadedKeys.length ? (
-            <p className="text-sm text-muted-foreground">
-              Load a model on the{" "}
-              <Link to="/models" className="font-medium text-primary underline-offset-4 hover:underline">
-                Models
-              </Link>{" "}
-              page first.
-            </p>
-          ) : null}
-          {err ? <p className="text-sm text-destructive">{err}</p> : null}
-          <ScrollArea className="h-[min(52vh,420px)] rounded-md border bg-muted/20 p-3">
-            <div className="flex flex-col gap-3 pr-2">
-              {displayLines.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No messages yet.</p>
-              ) : (
-                displayLines.map((ln, i) => (
-                  <div
-                    key={`m-${i}`}
-                    className={cn(
-                      "max-w-[95%] rounded-lg px-3 py-2 text-sm leading-relaxed",
-                      ln.role === "user"
-                        ? "ml-auto bg-primary text-primary-foreground"
-                        : "mr-auto border bg-card text-card-foreground",
-                    )}
-                  >
-                    <div className="mb-1 text-[0.65rem] font-semibold uppercase tracking-wide opacity-70">
-                      {ln.role}
-                    </div>
-                    <div className="whitespace-pre-wrap break-words">{ln.content || "…"}</div>
-                  </div>
-                ))
-              )}
-              <div ref={bottomRef} />
-            </div>
-          </ScrollArea>
-          <div className="flex gap-2">
-            <textarea
-              className="min-h-[72px] flex-1 resize-y rounded-md border border-input bg-background px-3 py-2 text-sm"
-              placeholder="Message…"
-              value={draft}
-              disabled={busy || !model}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void send();
-                }
-              }}
-            />
-            <Button type="button" className="self-end" disabled={busy || !model || !draft.trim()} onClick={() => void send()}>
-              {busy ? "Sending…" : "Send"}
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+  function StatRow({ label, value }: { label: string; value: React.ReactNode }) {
+    return (
+      <div className="flex items-baseline justify-between gap-2 border-b border-border/50 py-2 text-sm last:border-b-0 last:pb-0">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="shrink-0 font-mono text-xs font-medium tabular-nums sm:text-sm">{value}</span>
+      </div>
+    );
+  }
 
-      <Card className="h-fit md:sticky md:top-20">
-        <CardHeader className="pb-2">
-          <CardTitle className="text-base">This conversation</CardTitle>
-          <CardDescription className="text-xs">Totals from completion chunks in this tab only.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-2 text-sm">
-          <div className="flex justify-between gap-2">
-            <span className="text-muted-foreground">Assistant turns</span>
-            <span className="font-mono font-medium">{sessionAgg.turns}</span>
+  return (
+    <div className="mx-auto flex w-full min-h-0 max-w-[1080px] flex-1 flex-col">
+      <section
+        className={cn(
+          "flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-sm",
+          "max-h-[calc(100dvh-8.75rem)] lg:max-h-[calc(100dvh-7rem)]",
+        )}
+      >
+        <header className="flex shrink-0 flex-wrap items-start justify-between gap-2 border-b border-border bg-muted/30 px-3 py-2.5 sm:px-4">
+          <div className="min-w-0 space-y-0.5">
+            <h2 className="font-display text-base font-semibold tracking-tight">Chat</h2>
+            <p className="text-xs text-muted-foreground">
+              Metrics scoped to thread{" "}
+              <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.65rem]">
+                {conversationIdRef.current.slice(0, 8)}…
+              </code>
+            </p>
           </div>
-          <Separator />
-          <div className="flex justify-between gap-2">
-            <span className="text-muted-foreground">Prompt tokens (sum)</span>
-            <span className="font-mono font-medium">{sessionAgg.prompt_tokens.toLocaleString()}</span>
+          <PanelHelp
+            label="About chat"
+            content={{
+              purpose:
+                "Send prompts to a loaded LM Studio model. Token counts and TPS here are for this conversation thread only (not global Activity totals).",
+              dataSource: "OpenAI-compatible SSE from LM Studio; usage on final chunk.",
+              underTheHood: [
+                "POST /api/lm/chat-stream proxies to LM Studio and records SQLite rows with path /dashboard/chat and this thread's conversation id.",
+              ],
+            }}
+          />
+        </header>
+
+        <div className="flex min-h-0 flex-1 flex-col md:flex-row md:items-stretch">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className="shrink-0 space-y-2 border-b border-border bg-muted/15 px-3 py-2.5 sm:px-4">
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="flex min-w-[10rem] flex-1 flex-col gap-1 text-xs sm:text-sm">
+                  <span className="text-muted-foreground">Model (loaded)</span>
+                  <select
+                    className={cn(
+                      "h-9 w-full rounded-md border border-input bg-background px-2 text-sm",
+                      !loadedKeys.length && "opacity-70",
+                    )}
+                    value={model}
+                    onChange={(e) => setModel(e.target.value)}
+                    disabled={!loadedKeys.length}
+                  >
+                    {!loadedKeys.length ? <option value="">No models loaded</option> : null}
+                    {loadedKeys.map((k) => (
+                      <option key={k} value={k}>
+                        {k.length > 64 ? `${k.slice(0, 61)}…` : k}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex w-[5.5rem] flex-col gap-1 text-xs sm:text-sm">
+                  <span className="text-muted-foreground">Max tok</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={8192}
+                    className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+                    value={maxTokens}
+                    onChange={(e) => setMaxTokens(Number(e.target.value) || 512)}
+                  />
+                </label>
+                <Button type="button" variant="outline" size="sm" onClick={() => void refreshModels()}>
+                  Refresh
+                </Button>
+                <Button type="button" variant="secondary" size="sm" onClick={startFresh}>
+                  New chat
+                </Button>
+              </div>
+              {!loadedKeys.length ? (
+                <p className="text-xs text-muted-foreground sm:text-sm">
+                  Load a model on the{" "}
+                  <Link to="/models" className="font-medium text-primary underline-offset-4 hover:underline">
+                    Models
+                  </Link>{" "}
+                  page first.
+                </p>
+              ) : null}
+              {err ? <p className="text-xs text-destructive sm:text-sm">{err}</p> : null}
+            </div>
+
+            <div className="min-h-[12rem] flex-1 overflow-y-auto bg-muted/10 px-3 py-3 sm:px-4">
+              <div className="flex flex-col gap-3">
+                {displayLines.length === 0 ? (
+                  <p className="py-6 text-center text-sm text-muted-foreground">No messages yet.</p>
+                ) : (
+                  displayLines.map((ln, i) => (
+                    <div
+                      key={`m-${i}`}
+                      className={cn(
+                        "max-w-[min(100%,42rem)] rounded-lg px-3 py-2 text-sm leading-relaxed",
+                        ln.role === "user"
+                          ? "ml-auto bg-primary text-primary-foreground"
+                          : "mr-auto border border-border bg-background",
+                      )}
+                    >
+                      <div className="mb-1 text-[0.65rem] font-semibold uppercase tracking-wide opacity-70">
+                        {ln.role}
+                      </div>
+                      <div className="whitespace-pre-wrap break-words">{ln.content || "…"}</div>
+                    </div>
+                  ))
+                )}
+                <div ref={bottomRef} />
+              </div>
+            </div>
+
+            <div className="shrink-0 border-t border-border bg-background p-3 sm:px-4">
+              <div className="flex gap-2">
+                <textarea
+                  className="min-h-[4.5rem] flex-1 resize-y rounded-md border border-input bg-background px-3 py-2 text-sm"
+                  placeholder="Message… (Enter send, Shift+Enter newline)"
+                  value={draft}
+                  disabled={busy || !model}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      void send();
+                    }
+                  }}
+                />
+                <Button
+                  type="button"
+                  className="self-end shrink-0"
+                  disabled={busy || !model || !draft.trim()}
+                  onClick={() => void send()}
+                >
+                  {busy ? "…" : "Send"}
+                </Button>
+              </div>
+            </div>
           </div>
-          <div className="flex justify-between gap-2">
-            <span className="text-muted-foreground">Completion tokens (sum)</span>
-            <span className="font-mono font-medium">{sessionAgg.completion_tokens.toLocaleString()}</span>
-          </div>
-          <Separator />
-          <div className="flex justify-between gap-2">
-            <span className="text-muted-foreground">Last TPS</span>
-            <span className="font-mono font-medium">
-              {sessionAgg.lastTps != null ? sessionAgg.lastTps.toFixed(1) : "—"}
-            </span>
-          </div>
-          <div className="flex justify-between gap-2">
-            <span className="text-muted-foreground">Avg TPS (turns w/ data)</span>
-            <span className="font-mono font-medium">
-              {sessionAgg.avgTps != null ? sessionAgg.avgTps.toFixed(1) : "—"}
-            </span>
-          </div>
-          <Separator />
-          <div className="text-xs text-muted-foreground">
-            Last turn: {sessionAgg.lastPrompt ?? "—"} in / {sessionAgg.lastCompletion ?? "—"} out
-          </div>
-        </CardContent>
-      </Card>
+
+          <aside className="flex w-full shrink-0 flex-col border-t border-border bg-muted/25 px-3 py-3 sm:px-4 md:w-[14.5rem] md:border-l md:border-t-0 lg:w-[15.5rem]">
+            <p className="mb-1 text-[0.65rem] font-semibold uppercase tracking-wider text-muted-foreground">
+              This conversation
+            </p>
+            <p className="mb-3 text-[0.7rem] text-muted-foreground">From completion usage in this tab only.</p>
+            <div className="rounded-lg border border-border/60 bg-background/80 px-2.5 py-0.5">
+              <StatRow label="Assistant turns" value={sessionAgg.turns} />
+              <StatRow label="Prompt Σ" value={sessionAgg.prompt_tokens.toLocaleString()} />
+              <StatRow label="Completion Σ" value={sessionAgg.completion_tokens.toLocaleString()} />
+              <StatRow
+                label="Last TPS"
+                value={sessionAgg.lastTps != null ? sessionAgg.lastTps.toFixed(1) : "—"}
+              />
+              <StatRow
+                label="Avg TPS"
+                value={sessionAgg.avgTps != null ? sessionAgg.avgTps.toFixed(1) : "—"}
+              />
+            </div>
+            <Separator className="my-3 opacity-60" />
+            <p className="text-[0.7rem] leading-snug text-muted-foreground">
+              Last turn: {sessionAgg.lastPrompt ?? "—"} in / {sessionAgg.lastCompletion ?? "—"} out
+            </p>
+          </aside>
+        </div>
+      </section>
     </div>
   );
 }

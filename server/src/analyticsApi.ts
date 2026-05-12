@@ -4,6 +4,7 @@ import { env } from "./env.js";
 import { assertReadAuth } from "./auth.js";
 import { getDb } from "./db/index.js";
 import { loadServerPrefs, getRuntimeListenHost, getListenHost } from "./serverPrefs.js";
+import { effectiveProxyEnabled, effectiveProxyPort } from "./runtimeSettings.js";
 import { getLiveActivitySnapshot } from "./liveActivity.js";
 
 const rangeQuery = z.object({
@@ -363,8 +364,8 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
       listenHost: getRuntimeListenHost() ?? getListenHost(),
       listenPort: env.PORT,
       lmBaseUrl: env.LM_BASE_URL,
-      proxyEnabled: env.PROXY_ENABLED,
-      proxyPort: env.PROXY_ENABLED ? (env.PROXY_PORT ?? 8788) : null,
+      proxyEnabled: effectiveProxyEnabled(),
+      proxyPort: effectiveProxyEnabled() ? effectiveProxyPort() : null,
       sampleIntervalMs: env.SAMPLE_INTERVAL_MS,
       livePreviewMode: loadServerPrefs().livePreviewMode ?? "metadata",
     };

@@ -12,6 +12,15 @@ import {
   getListenHost,
   networkRestartPending,
 } from "../serverPrefs.js";
+import { formatDashboardLocalUrl } from "../dashboardUrl.js";
+import {
+  effectiveLmApiToken,
+  effectiveProxyEnabled,
+  effectiveProxyPort,
+  lmApiTokenOverriddenByPrefs,
+  proxyEnabledOverriddenByPrefs,
+} from "../runtimeSettings.js";
+import { restartProxyFromPrefs } from "../proxyRuntime.js";
 import {
   lmsLsJson,
   lmsPsJson,
@@ -97,9 +106,11 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
 
   app.get("/api/config", async (req) => {
     assertReadAuth(req);
+    const bindHost = getRuntimeListenHost() ?? getListenHost();
     return {
       lmBaseUrl: env.LM_BASE_URL,
-      hasLmToken: Boolean(env.LM_API_TOKEN),
+      hasLmToken: Boolean(effectiveLmApiToken()),
+      lmApiTokenFromPrefs: lmApiTokenOverriddenByPrefs(),
       sampleIntervalMs: env.SAMPLE_INTERVAL_MS,
       lmPollIntervalMs: env.LM_POLL_INTERVAL_MS ?? env.SAMPLE_INTERVAL_MS,
       metricsJsonMaxChars: env.METRICS_JSON_MAX_CHARS,
@@ -108,14 +119,22 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       lmDashPowermetricsIntervalMs: env.LM_DASH_POWERMETRICS_INTERVAL_MS,
       lmDashMacmon: env.LM_DASH_MACMON,
       lmDashMacmonUrl: env.LM_DASH_MACMON_URL ?? null,
-      hasHwMetricsFile: Boolean(env.LM_DASH_HW_METRICS_FILE?.trim()),
+      lmDashMacmonSampleMs: env.LM_DASH_MACMON_SAMPLE_MS,
+      lmDashMacmonPipeSamples: env.LM_DASH_MACMON_PIPE_SAMPLES,
       retentionDays: env.METRICS_RETENTION_DAYS,
-      proxyEnabled: env.PROXY_ENABLED,
-      proxyPort: env.PROXY_ENABLED ? (env.PROXY_PORT ?? 8788) : null,
+      dashboardLocalUrl: formatDashboardLocalUrl(bindHost, env.PORT),
+      proxyLocalUrl: effectiveProxyEnabled()
+        ? formatDashboardLocalUrl(bindHost, effectiveProxyPort())
+        : null,
+      proxyEnabled: effectiveProxyEnabled(),
+      proxyPort: effectiveProxyEnabled() ? effectiveProxyPort() : null,
+      envProxyEnabled: env.PROXY_ENABLED,
+      envProxyPort: env.PROXY_PORT ?? 8788,
+      proxyEnabledOverriddenByPrefs: proxyEnabledOverriddenByPrefs(),
       requireApiKeyForReads: env.REQUIRE_API_KEY_FOR_READS,
       mutationsRequireApiKey: Boolean(env.API_KEY?.length),
       serveOnLan: loadServerPrefs().serveOnLan,
-      listenHost: getRuntimeListenHost() ?? getListenHost(),
+      listenHost: bindHost,
       listenPort: env.PORT,
       envHost: env.HOST,
       networkRestartPending: networkRestartPending(),
@@ -150,6 +169,87 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       message: networkRestartPending()
         ? "Restart the dashboard Node process for the new bind address to take effect."
         : "Network setting matches the running server.",
+    };
+  });
+
+  const proxySettingsBody = z.object({
+    followEnvironment: z.boolean().optional(),
+    proxyEnabled: z.boolean().optional(),
+    proxyPort: z.coerce.number().int().min(1024).max(65535).optional(),
+  });
+
+  app.post("/api/settings/proxy", async (req, reply) => {
+    assertWriteAuth(req);
+    const parsed = proxySettingsBody.safeParse(req.body);
+    if (!parsed.success) {
+      reply.code(400);
+      return { error: parsed.error.flatten() };
+    }
+    const { followEnvironment, proxyEnabled, proxyPort } = parsed.data;
+    if (followEnvironment) {
+      patchServerPrefs({
+        runtime: { proxyEnabled: undefined, proxyPort: undefined },
+      });
+    } else {
+      if (typeof proxyEnabled !== "boolean") {
+        reply.code(400);
+        return { error: "Missing proxyEnabled (or set followEnvironment: true)" };
+      }
+      patchServerPrefs({
+        runtime: {
+          proxyEnabled,
+          ...(proxyPort !== undefined ? { proxyPort } : {}),
+        },
+      });
+    }
+    await restartProxyFromPrefs();
+    insertEvent(getDb(), "proxy_pref", {
+      followEnvironment: Boolean(followEnvironment),
+      proxyEnabled: effectiveProxyEnabled(),
+      proxyPort: effectiveProxyPort(),
+    });
+    const bindHost = getRuntimeListenHost() ?? getListenHost();
+    return {
+      ok: true,
+      proxyEnabled: effectiveProxyEnabled(),
+      proxyPort: effectiveProxyEnabled() ? effectiveProxyPort() : null,
+      proxyLocalUrl: effectiveProxyEnabled()
+        ? formatDashboardLocalUrl(bindHost, effectiveProxyPort())
+        : null,
+    };
+  });
+
+  const lmApiTokenBody = z.object({
+    followEnvironment: z.boolean().optional(),
+    lmApiToken: z.string().max(8192).optional(),
+  });
+
+  app.post("/api/settings/lm-api-token", async (req, reply) => {
+    assertWriteAuth(req);
+    const parsed = lmApiTokenBody.safeParse(req.body);
+    if (!parsed.success) {
+      reply.code(400);
+      return { error: parsed.error.flatten() };
+    }
+    const { followEnvironment, lmApiToken } = parsed.data;
+    if (followEnvironment) {
+      patchServerPrefs({ runtime: { lmApiToken: undefined } });
+    } else if (lmApiToken !== undefined) {
+      const trimmed = lmApiToken.trim();
+      if (!trimmed.length) {
+        patchServerPrefs({ runtime: { lmApiToken: undefined } });
+      } else {
+        patchServerPrefs({ runtime: { lmApiToken: trimmed } });
+      }
+    } else {
+      reply.code(400);
+      return { error: "Provide lmApiToken or followEnvironment: true" };
+    }
+    insertEvent(getDb(), "lm_token_pref", { cleared: Boolean(followEnvironment) });
+    return {
+      ok: true,
+      hasLmToken: Boolean(effectiveLmApiToken()),
+      lmApiTokenFromPrefs: lmApiTokenOverriddenByPrefs(),
     };
   });
 
@@ -720,8 +820,9 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
     };
-    if (env.LM_API_TOKEN) {
-      headers.Authorization = `Bearer ${env.LM_API_TOKEN}`;
+    const token = effectiveLmApiToken();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
     }
     const payload = {
       model: body.data.model,
@@ -803,8 +904,9 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
     };
-    if (env.LM_API_TOKEN) {
-      headers.Authorization = `Bearer ${env.LM_API_TOKEN}`;
+    const token = effectiveLmApiToken();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
     }
     const payload = {
       model,

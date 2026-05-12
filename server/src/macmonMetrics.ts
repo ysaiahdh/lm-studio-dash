@@ -5,7 +5,10 @@ import { isAppleSiliconHost } from "./appleSiliconMetrics.js";
 
 const execFileAsync = promisify(execFile);
 
-/** Sudo-less Apple Silicon metrics (see https://github.com/vladkens/macmon — same class as Stats-style IOReport/SMC reads). */
+/**
+ * Sudo-less Apple Silicon metrics via [`macmon`](https://github.com/vladkens/macmon)
+ * (IOReport energy model + GPU performance states — same class as Stats / mac-stats style tools).
+ */
 export type MacmonHardware = {
   gpu_util: number | null;
   power_system_watts: number | null;
@@ -33,6 +36,26 @@ function toNum(v: unknown): number | null {
   return null;
 }
 
+function avgNullable(xs: (number | null)[]): number | null {
+  const vals = xs.filter((x): x is number => x != null && Number.isFinite(x));
+  if (!vals.length) return null;
+  return vals.reduce((a, b) => a + b, 0) / vals.length;
+}
+
+/** Average several pipe lines for stable power / util (macmon itself averages IOReport internally per line). */
+export function mergeMacmonHardware(samples: MacmonHardware[]): MacmonHardware {
+  if (samples.length === 0) return emptyMacmonHardware();
+  if (samples.length === 1) return { ...samples[0]! };
+  return {
+    gpu_util: avgNullable(samples.map((s) => s.gpu_util)),
+    power_system_watts: avgNullable(samples.map((s) => s.power_system_watts)),
+    power_cpu_watts: avgNullable(samples.map((s) => s.power_cpu_watts)),
+    power_gpu_watts: avgNullable(samples.map((s) => s.power_gpu_watts)),
+    hw_cpu_temp_c: avgNullable(samples.map((s) => s.hw_cpu_temp_c)),
+    hw_gpu_temp_c: avgNullable(samples.map((s) => s.hw_gpu_temp_c)),
+  };
+}
+
 /** Parse one line/object from `macmon pipe` or `GET …/json` from `macmon serve`. */
 export function parseMacmonJson(text: string): MacmonHardware {
   const out = emptyMacmonHardware();
@@ -48,11 +71,13 @@ export function parseMacmonJson(text: string): MacmonHardware {
   const top = j as Record<string, unknown>;
 
   const gpuU = top.gpu_usage;
-  /** `(avg_gpu_mhz, load_vs_max)` — see macmon readme; second value maps to util %. */
+  /** `(avg_gpu_mhz, load_vs_max)` — second value is 0–1 ratio in macmon; tolerate legacy 0–100. */
   if (Array.isArray(gpuU) && gpuU.length >= 2) {
     const ratio = toNum(gpuU[1]);
-    if (ratio != null && ratio >= 0 && ratio <= 1.05) {
-      out.gpu_util = Math.min(100, Math.max(0, ratio * 100));
+    if (ratio != null && ratio >= 0) {
+      const utilPct =
+        ratio > 1.25 ? Math.min(100, ratio) : Math.min(100, Math.max(0, ratio * 100));
+      out.gpu_util = utilPct;
     }
   }
 
@@ -106,10 +131,7 @@ export async function sampleMacmonMetrics(env: Env): Promise<MacmonHardware> {
   if (now < macmonMissingUntil) {
     return lastMacmonOk?.data ?? emptyMacmonHardware();
   }
-  if (
-    lastMacmonOk &&
-    now - lastMacmonOk.t < env.LM_DASH_MACMON_INTERVAL_MS
-  ) {
+  if (lastMacmonOk && now - lastMacmonOk.t < env.LM_DASH_MACMON_INTERVAL_MS) {
     return lastMacmonOk.data;
   }
 
@@ -125,12 +147,14 @@ export async function sampleMacmonMetrics(env: Env): Promise<MacmonHardware> {
       text = await res.text();
     } else {
       const bin = macmonBin(env);
-      const iv = Math.max(100, Math.min(2000, env.LM_DASH_MACMON_SAMPLE_MS));
+      const iv = Math.max(200, Math.min(5000, env.LM_DASH_MACMON_SAMPLE_MS));
+      const pipeSamples = Math.max(1, Math.min(12, env.LM_DASH_MACMON_PIPE_SAMPLES));
+      /** Global `-i` then `pipe -s N` matches macmon CLI; each of N lines is one full `get_metrics(i)` sample. */
       const { stdout } = await execFileAsync(
         bin,
-        ["pipe", "-s", "1", "-i", String(iv)],
+        ["-i", String(iv), "pipe", "-s", String(pipeSamples)],
         {
-          timeout: 12_000,
+          timeout: Math.min(60_000, 10_000 + pipeSamples * 9000),
           maxBuffer: 512 * 1024,
           windowsHide: true,
           encoding: "utf8",
@@ -138,7 +162,12 @@ export async function sampleMacmonMetrics(env: Env): Promise<MacmonHardware> {
       );
       text = stdout;
     }
-    const data = parseMacmonJson(text);
+    const lines = text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.startsWith("{"));
+    const parsed = lines.map((l) => parseMacmonJson(l));
+    const data = mergeMacmonHardware(parsed.length ? parsed : [parseMacmonJson(text)]);
     lastMacmonOk = { t: Date.now(), data };
     return data;
   } catch (e) {
@@ -151,7 +180,7 @@ export async function sampleMacmonMetrics(env: Env): Promise<MacmonHardware> {
       if (!loggedMacmonHint) {
         loggedMacmonHint = true;
         console.warn(
-          "[lm-dash] macmon not available for GPU/power/temp (Apple Silicon). Install: brew install macmon. Set LM_DASH_MACMON_URL=http://127.0.0.1:9090/json if using `macmon serve`, or LM_DASH_MACMON_PATH. Doc: https://github.com/vladkens/macmon"
+          "[lm-dash] macmon not found — GPU / chip power / die temps on Apple Silicon need it (same IOReport path as Stats / mac-stats). Install: brew install macmon. Optional: LM_DASH_MACMON_URL=http://127.0.0.1:9090/json with `macmon serve`. Doc: https://github.com/vladkens/macmon"
         );
       }
     }

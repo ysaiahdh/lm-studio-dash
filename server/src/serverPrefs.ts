@@ -16,12 +16,20 @@ export type DefaultLoadOptions = {
   identifier?: string;
 };
 
+/** In-memory overrides persisted in `server-prefs.json` (optional). */
+export type RuntimePrefs = {
+  proxyEnabled?: boolean;
+  proxyPort?: number;
+  lmApiToken?: string;
+};
+
 export type AppPrefs = {
   serveOnLan: boolean;
   themeMode: ThemeMode;
   livePreviewMode?: LivePreviewMode;
   defaultLoadOptions?: DefaultLoadOptions;
   recentModelKeys?: string[];
+  runtime?: RuntimePrefs;
 };
 
 const DEFAULT_PREFS: AppPrefs = {
@@ -50,6 +58,34 @@ function parseLivePreview(v: unknown): LivePreviewMode {
   return "metadata";
 }
 
+function parseRuntime(v: unknown): RuntimePrefs | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as Record<string, unknown>;
+  const out: RuntimePrefs = {};
+  if (typeof o.proxyEnabled === "boolean") out.proxyEnabled = o.proxyEnabled;
+  if (typeof o.proxyPort === "number" && Number.isFinite(o.proxyPort)) {
+    const p = Math.floor(o.proxyPort);
+    if (p >= 1 && p <= 65535) out.proxyPort = p;
+  }
+  if (typeof o.lmApiToken === "string") out.lmApiToken = o.lmApiToken;
+  return Object.keys(out).length ? out : undefined;
+}
+
+function mergeRuntimePrefs(
+  cur: RuntimePrefs | undefined,
+  patch: Partial<Record<keyof RuntimePrefs, RuntimePrefs[keyof RuntimePrefs] | undefined>>
+): RuntimePrefs | undefined {
+  const base: RuntimePrefs = { ...(cur ?? {}) };
+  (Object.entries(patch) as [keyof RuntimePrefs, unknown][]).forEach(([k, v]) => {
+    if (v === undefined) {
+      delete base[k];
+    } else {
+      (base as Record<string, unknown>)[k] = v;
+    }
+  });
+  return Object.keys(base).length > 0 ? base : undefined;
+}
+
 export function loadServerPrefs(): AppPrefs {
   const file = prefsFilePath();
   try {
@@ -67,6 +103,7 @@ export function loadServerPrefs(): AppPrefs {
       recentModelKeys: Array.isArray(recent)
         ? (recent as unknown[]).filter((x): x is string => typeof x === "string").slice(0, 24)
         : undefined,
+      runtime: parseRuntime(j.runtime),
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -90,6 +127,8 @@ export function patchServerPrefs(partial: Partial<AppPrefs>): AppPrefs {
       partial.defaultLoadOptions !== undefined ? partial.defaultLoadOptions : cur.defaultLoadOptions,
     recentModelKeys:
       partial.recentModelKeys !== undefined ? partial.recentModelKeys : cur.recentModelKeys,
+    runtime:
+      partial.runtime !== undefined ? mergeRuntimePrefs(cur.runtime, partial.runtime) : cur.runtime,
   };
   saveServerPrefs(next);
   return next;

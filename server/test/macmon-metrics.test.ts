@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseMacmonJson } from "../src/macmonMetrics.js";
+import { mergeMacmonHardware, parseMacmonJson } from "../src/macmonMetrics.js";
 
 describe("parseMacmonJson", () => {
   it("maps macmon pipe JSON (readme shape)", () => {
@@ -17,5 +17,15 @@ describe("parseMacmonJson", () => {
     const raw = `{"sys_power":0,"all_power":4.2,"cpu_power":1,"gpu_power":0.5,"ane_power":0.1,"gpu_usage":[400,0.1]}`;
     const r = parseMacmonJson(raw);
     expect(r.power_system_watts).toBeCloseTo(4.2, 2);
+  });
+
+  it("mergeMacmonHardware averages numeric fields", () => {
+    const a = parseMacmonJson(`{"gpu_usage":[400,0.1],"cpu_power":1,"gpu_power":1,"sys_power":5}`);
+    const b = parseMacmonJson(`{"gpu_usage":[400,0.3],"cpu_power":3,"gpu_power":3,"sys_power":7}`);
+    const m = mergeMacmonHardware([a, b]);
+    expect(m.gpu_util).toBeCloseTo(20, 5);
+    expect(m.power_cpu_watts).toBeCloseTo(2, 5);
+    expect(m.power_gpu_watts).toBeCloseTo(2, 5);
+    expect(m.power_system_watts).toBeCloseTo(6, 5);
   });
 });

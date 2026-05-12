@@ -35,14 +35,6 @@ vi.mock("../src/appleSiliconMetrics.js", () => ({
   sampleAppleSiliconPowermetrics: sampleAppleSiliconPowermetricsMock,
 }));
 
-vi.mock("../src/hwMetrics.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/hwMetrics.js")>();
-  return {
-    ...actual,
-    readOptionalHwMetricsFile: vi.fn(() => ({})),
-  };
-});
-
 vi.mock("../src/lmsRunner.js", () => ({
   lmsPsJson: (...args: unknown[]) => lmsPsJsonMock(...args),
 }));

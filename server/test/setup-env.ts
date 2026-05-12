@@ -12,6 +12,7 @@ process.env.REQUIRE_API_KEY_FOR_READS = "false";
 process.env.LM_BASE_URL = "http://127.0.0.1:9";
 process.env.HOST = "127.0.0.1";
 process.env.PROXY_ENABLED = "false";
+process.env.PROXY_PORT = "19998";
 process.env.PORT = "19999";
 
 function rmIfExists(p: string) {

@@ -9,7 +9,7 @@ import { getDb } from "./db/index.js";
 import { registerApiRoutes } from "./routes/api.js";
 import { maybeInjectLoopbackApiKey } from "./auth.js";
 import { startSampler } from "./metricsSampler.js";
-import { startLmProxy } from "./proxy.js";
+import { closeLmProxy, startProxyIfEnabled } from "./proxyRuntime.js";
 import { getListenHost, setRuntimeListenHost } from "./serverPrefs.js";
 import { appendDashboardLogChunk } from "./dashboardLogBuffer.js";
 
@@ -80,21 +80,17 @@ async function main(): Promise<void> {
   }
 
   const sampler = startSampler();
+  startProxyIfEnabled();
 
-  let proxyServer: ReturnType<typeof startLmProxy> | null = null;
-  if (env.PROXY_ENABLED) {
-    proxyServer = startLmProxy();
-  }
-
-  const shutdown = () => {
+  const shutdown = async () => {
     clearInterval(sampler);
-    proxyServer?.close();
-    void app.close();
+    await closeLmProxy();
+    await app.close();
     process.exit(0);
   };
 
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", () => void shutdown());
+  process.on("SIGTERM", () => void shutdown());
 }
 
 void main().catch((e) => {

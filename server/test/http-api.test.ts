@@ -11,6 +11,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  const { closeLmProxy } = await import("../src/proxyRuntime.ts");
+  await closeLmProxy();
   await app.close();
   const { closeDb } = await import("../src/db/index.ts");
   closeDb();
@@ -283,5 +285,92 @@ describe("POST /api/lm/chat-stream", () => {
     expect(row?.completion_tokens).toBe(2);
     expect(row?.tps).toBeCloseTo(42.25, 2);
     expect(row?.model).toBe("m-mock");
+  });
+});
+
+describe("GET /api/config", () => {
+  it("includes dashboardLocalUrl and effective proxy fields", async () => {
+    const res = await app.inject({ method: "GET", url: "/api/config" });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body) as {
+      dashboardLocalUrl: string;
+      listenPort: number;
+      proxyEnabled: boolean;
+      envProxyEnabled: boolean;
+    };
+    expect(body.dashboardLocalUrl).toMatch(/^http:\/\//);
+    expect(body.dashboardLocalUrl).toContain(String(process.env.PORT));
+    expect(body.proxyEnabled).toBe(body.envProxyEnabled);
+  });
+});
+
+describe("POST /api/settings/proxy", () => {
+  const headers = {
+    "content-type": "application/json",
+    "x-api-key": "vitest-api-key",
+  };
+
+  it("rejects without API key", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/settings/proxy",
+      headers: { "content-type": "application/json" },
+      payload: JSON.stringify({ proxyEnabled: true }),
+    });
+    expect(res.statusCode).toBe(401);
+  });
+
+  it("enables proxy then follows environment defaults", async () => {
+    const on = await app.inject({
+      method: "POST",
+      url: "/api/settings/proxy",
+      headers,
+      payload: JSON.stringify({ proxyEnabled: true }),
+    });
+    expect(on.statusCode).toBe(200);
+    const onBody = JSON.parse(on.body) as { proxyEnabled: boolean; proxyPort: number };
+    expect(onBody.proxyEnabled).toBe(true);
+    expect(onBody.proxyPort).toBe(19998);
+
+    const cfg = await app.inject({ method: "GET", url: "/api/config" });
+    expect(JSON.parse(cfg.body).proxyEnabled).toBe(true);
+
+    const off = await app.inject({
+      method: "POST",
+      url: "/api/settings/proxy",
+      headers,
+      payload: JSON.stringify({ followEnvironment: true }),
+    });
+    expect(off.statusCode).toBe(200);
+    expect(JSON.parse(off.body).proxyEnabled).toBe(false);
+  });
+});
+
+describe("POST /api/settings/lm-api-token", () => {
+  const headers = {
+    "content-type": "application/json",
+    "x-api-key": "vitest-api-key",
+  };
+
+  it("stores trimmed token in prefs then clears via followEnvironment", async () => {
+    const set = await app.inject({
+      method: "POST",
+      url: "/api/settings/lm-api-token",
+      headers,
+      payload: JSON.stringify({ lmApiToken: "  secret-token  " }),
+    });
+    expect(set.statusCode).toBe(200);
+    const st = JSON.parse(set.body) as { hasLmToken: boolean; lmApiTokenFromPrefs: boolean };
+    expect(st.hasLmToken).toBe(true);
+    expect(st.lmApiTokenFromPrefs).toBe(true);
+
+    const clear = await app.inject({
+      method: "POST",
+      url: "/api/settings/lm-api-token",
+      headers,
+      payload: JSON.stringify({ followEnvironment: true }),
+    });
+    expect(clear.statusCode).toBe(200);
+    expect(JSON.parse(clear.body).lmApiTokenFromPrefs).toBe(false);
   });
 });

@@ -72,7 +72,7 @@ function tryRecordCompletion(
   });
 }
 
-export function startLmProxy(): http.Server {
+export function startLmProxy(listenPortOverride?: number): http.Server {
   const target = new URL(env.LM_BASE_URL);
   const agent = pickAgent(target);
 
@@ -155,7 +155,7 @@ export function startLmProxy(): http.Server {
     clientReq.pipe(upstreamReq);
   });
 
-  const port = env.PROXY_PORT ?? 8788;
+  const port = listenPortOverride ?? env.PROXY_PORT ?? 8788;
   const bindHost = getRuntimeListenHost() ?? getListenHost();
   server.listen(port, bindHost, () => {
     console.log(

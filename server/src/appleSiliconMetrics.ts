@@ -182,7 +182,7 @@ export async function sampleAppleSiliconPowermetrics(env: Env): Promise<AppleSil
       if (!loggedSuperuserHint) {
         loggedSuperuserHint = true;
         console.warn(
-          "[lm-dash] powermetrics needs root for CPU/GPU power on Apple Silicon. Options: run the server with sudo, grant passwordless sudo for /usr/bin/powermetrics, or set LM_DASH_POWERMETRICS=off and use LM_DASH_HW_METRICS_FILE."
+          "[lm-dash] powermetrics needs root for CPU/GPU power on Apple Silicon. For sudo-less chip power and GPU load, install macmon (`brew install macmon`) and keep LM_DASH_MACMON=auto, or set LM_DASH_POWERMETRICS=off if you do not use it."
         );
       }
     }

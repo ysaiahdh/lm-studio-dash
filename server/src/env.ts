@@ -45,12 +45,6 @@ const envSchema = z
     CORS_ORIGIN: z.string().default("*"),
     LMSTUDIO_MODELS_ROOT: z.string().optional(),
     /**
-     * Optional JSON file merged each sample: power_*, gpu_util, gpu_fan_speed, gpu_fan_unit.
-     * On macOS, accurate CPU/GPU/package power often needs a sidecar (e.g. powermetrics) writing this file;
-     * native battery.rate only reflects discharge on laptops and is null on many desktops.
-     */
-    LM_DASH_HW_METRICS_FILE: z.string().optional(),
-    /**
      * Apple Silicon only: merge one-shot `powermetrics` sample (CPU/GPU power mW, GPU idle → util).
      * off = never spawn; auto|on = try `/usr/bin/powermetrics` (requires root); on same as auto here.
      */
@@ -75,8 +69,10 @@ const envSchema = z
     LM_DASH_MACMON_PATH: z.string().optional(),
     /** Min ms between macmon samples. */
     LM_DASH_MACMON_INTERVAL_MS: z.coerce.number().min(500).max(120_000).default(3000),
-    /** Sampling window passed to `macmon pipe -i` (ms). */
-    LM_DASH_MACMON_SAMPLE_MS: z.coerce.number().min(100).max(5000).default(400),
+    /** Per-sample window passed to macmon `get_metrics` via global `-i` (ms); macmon averages several IOReport deltas internally. */
+    LM_DASH_MACMON_SAMPLE_MS: z.coerce.number().min(200).max(5000).default(900),
+    /** Lines read from `macmon pipe` per poll (each line is one full macmon sample); averaged for stability. */
+    LM_DASH_MACMON_PIPE_SAMPLES: z.coerce.number().min(1).max(12).default(4),
   })
   .superRefine((data, ctx) => {
     const lmPoll = data.LM_POLL_INTERVAL_MS;

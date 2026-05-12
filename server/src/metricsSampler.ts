@@ -2,9 +2,9 @@ import si from "systeminformation";
 import fs from "node:fs";
 import path from "node:path";
 import { env } from "./env.js";
+import { effectiveLmApiToken } from "./runtimeSettings.js";
 import { getDb, insertMetricSample, insertEvent, pruneOldSamples, rollupDay } from "./db/index.js";
 import { lmsPsJson } from "./lmsRunner.js";
-import { readOptionalHwMetricsFile } from "./hwMetrics.js";
 import { sampleAppleSiliconPowermetrics } from "./appleSiliconMetrics.js";
 import { sampleMacmonMetrics, emptyMacmonHardware } from "./macmonMetrics.js";
 import { sampleDarwinBatteryFlowFromIoreg } from "./darwinBatteryPower.js";
@@ -43,8 +43,9 @@ export function getSamplerLmHealth(): {
 async function fetchLmModelsJson(): Promise<{ ok: boolean; text: string }> {
   const url = new URL("/api/v0/models", env.LM_BASE_URL).toString();
   const headers: Record<string, string> = {};
-  if (env.LM_API_TOKEN) {
-    headers.Authorization = `Bearer ${env.LM_API_TOKEN}`;
+  const token = effectiveLmApiToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
   }
   try {
     const res = await fetch(url, { headers });
@@ -382,16 +383,6 @@ export async function collectSample(): Promise<void> {
     } catch {
       /* ignore */
     }
-  }
-
-  const fileHw = readOptionalHwMetricsFile() ?? {};
-  if (powerSystemW == null && fileHw.power_system_watts != null) powerSystemW = fileHw.power_system_watts;
-  if (powerCpuW == null && fileHw.power_cpu_watts != null) powerCpuW = fileHw.power_cpu_watts;
-  if (powerGpuW == null && fileHw.power_gpu_watts != null) powerGpuW = fileHw.power_gpu_watts;
-  if (gpuUtil == null && fileHw.gpu_util != null) gpuUtil = fileHw.gpu_util;
-  if (gpuFanSpeed == null && fileHw.gpu_fan_speed != null) {
-    gpuFanSpeed = fileHw.gpu_fan_speed;
-    gpuFanUnit = fileHw.gpu_fan_unit ?? inferFanUnit(fileHw.gpu_fan_speed);
   }
 
   if (process.platform === "darwin" && gpuFanSpeed == null && env.LM_DASH_POWERMETRICS_FAN !== "off") {

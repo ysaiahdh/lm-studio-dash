@@ -1,8 +1,7 @@
 /**
  * Manual QA (not automated): verify power_system_watts / power_cpu_watts / power_gpu_watts and
- * gpu_fan_speed + gpu_fan_unit on Apple Silicon (powermetrics with sudo and/or LM_DASH_HW_METRICS_FILE).
- * Also verify LM_DASH_HW_METRICS_FILE JSON overrides (gpu_util, gpu_fan_speed, gpu_fan_unit),
- * /api/health lastLmPollTs when LM_POLL_INTERVAL_MS > SAMPLE_INTERVAL_MS,
+ * gpu_fan_speed + gpu_fan_unit on Apple Silicon (macmon + optional powermetrics with sudo).
+ * Also verify /api/health lastLmPollTs when LM_POLL_INTERVAL_MS > SAMPLE_INTERVAL_MS,
  * and truncated models_json/ps_json rows when responses exceed METRICS_JSON_MAX_CHARS.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";

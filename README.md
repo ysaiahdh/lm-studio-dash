@@ -53,18 +53,18 @@ npm start
 
 See [.env.example](.env.example). The server reads **`server-prefs.json`** next to the database for LAN bind and related prefs.
 
-Other useful env knobs (see `.env.example`): **`LM_POLL_INTERVAL_MS`** / **`LMS_PS_CACHE_MS`** to throttle `lms ps` + model polling vs hardware sampling, and **`METRICS_JSON_MAX_CHARS`** to cap stored `ps_json` / `models_json` payloads.
+Other useful env knobs (see `.env.example`): **`LM_POLL_INTERVAL_MS`** / **`LMS_PS_CACHE_MS`** to throttle `lms ps` + model polling vs hardware sampling, and **`METRICS_JSON_MAX_CHARS`** to cap stored `ps_json` / `models_json` payloads. Defaults favor **10s** hardware rows, **30s** LM poll floor when unset, and spaced **macmon** / **powermetrics** intervals so collectors stay light on laptops.
 
 ### Hardware metrics (Apple Silicon)
 
 The **Hardware** page and `metric_samples` power/GPU fields use the same **sudo-less IOReport energy path** as menu-bar tools such as [Stats](https://mac-stats.com/) (via **[macmon](https://github.com/vladkens/macmon)**):
 
 1. **Install macmon** (recommended): `brew install macmon` so `macmon` is on **`PATH`**, or set **`LM_DASH_MACMON_PATH`** to the binary.
-2. **`LM_DASH_MACMON`** — `auto` (default), `on`, or `off`. In `auto`/`on`, the sampler runs **`macmon -i <ms> pipe -s <n>`** and averages several JSON lines for stable **CPU/GPU/package power**, **GPU load** (`gpu_usage`), and **die temperatures**.
-3. **`LM_DASH_MACMON_SAMPLE_MS`** (default **900**) — per-sample window passed to macmon’s `-i`. **`LM_DASH_MACMON_PIPE_SAMPLES`** (default **4**) — number of pipe lines averaged per poll.
+2. **`LM_DASH_MACMON`** — `auto` (default), `on`, or `off`. In `auto`/`on`, the sampler runs **`macmon -i <ms> pipe -s <n>`**; default **`LM_DASH_MACMON_PIPE_SAMPLES`** is **1** (one line per poll) to limit IOReport work — raise it if you want multi-line averaging.
+3. **`LM_DASH_MACMON_SAMPLE_MS`** (default **1200**) — per-sample window passed to macmon’s `-i`. **`LM_DASH_MACMON_PIPE_SAMPLES`** (default **1**) — pipe lines read per poll (averaged when > 1).
 4. **`LM_DASH_MACMON_URL`** — optional `http://127.0.0.1:9090/json` if you run **`macmon serve`** instead of `pipe`.
 
-**Optional root `powermetrics`** (`LM_DASH_POWERMETRICS`, default `auto`): can supplement package power / GPU energy when the Node process runs **as root** (or passwordless sudo for `/usr/bin/powermetrics`). **`LM_DASH_POWERMETRICS_FAN`** (default `auto`): second SMC pass for **fan RPM** — also needs root; macmon’s JSON does **not** include fans.
+**Optional root `powermetrics`** (`LM_DASH_POWERMETRICS`, default `auto`): can supplement package power / GPU energy when the Node process runs **as root** (or passwordless sudo for `/usr/bin/powermetrics`). **`LM_DASH_POWERMETRICS_FAN`** (default **`off`**): optional second SMC pass for **fan RPM** — also needs root; macmon’s JSON does **not** include fans.
 
 **Fan without root:** sometimes **`systeminformation`** reports a value on **`graphics.controllers`**; otherwise fan stays empty unless you run the server with sufficient privileges for SMC.
 

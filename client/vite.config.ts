@@ -1,29 +1,48 @@
+import path from "node:path";
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
+import { loadEnv } from "vite";
 
-export default defineConfig({
-  plugins: [react()],
-  test: {
-    environment: "jsdom",
-    setupFiles: ["src/setupTests.ts"],
-    include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
-  },
-  build: {
-    rollupOptions: {
-      output: {
-        manualChunks(id) {
-          if (id.includes("node_modules/recharts")) return "recharts";
+export default defineConfig(({ mode }) => {
+  const rootEnv = loadEnv(mode, path.join(__dirname, ".."), "");
+  const apiPort = rootEnv.PORT || "8787";
+  return {
+    resolve: {
+      alias: {
+        "@": path.join(__dirname, "src"),
+      },
+    },
+    plugins: [react()],
+    test: {
+      environment: "jsdom",
+      setupFiles: ["src/setupTests.ts"],
+      include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes("node_modules/recharts")) return "recharts";
+          },
         },
       },
     },
-  },
-  server: {
-    port: 5173,
-    proxy: {
-      "/api": {
-        target: "http://127.0.0.1:8787",
-        changeOrigin: true,
+    server: {
+      port: 5173,
+      proxy: {
+        "/api": {
+          target: `http://127.0.0.1:${apiPort}`,
+          changeOrigin: true,
+          configure(proxy) {
+            proxy.on("proxyReq", (proxyReq) => {
+              const key = rootEnv.API_KEY?.trim();
+              if (!key) return;
+              if (proxyReq.getHeader("x-api-key")) return;
+              proxyReq.setHeader("X-API-Key", key);
+            });
+          },
+        },
       },
     },
-  },
+  };
 });

@@ -1,58 +1,99 @@
 # LM Studio Dash
 
-Local web dashboard for LM Studio on macOS: `lms` CLI control, SQLite metrics, optional LAN HTTP proxy for token usage.
+Small web dashboard that sits next to LM Studio: health and hardware samples in SQLite, model inventory and load/unload via the `lms` CLI, optional HTTP proxy so you can count completion tokens from other machines, and a React UI (including a LAN bind toggle persisted on disk).
 
-## Prerequisites
+## Requirements
 
-- LM Studio installed; `lms` on your PATH (open LM Studio at least once).
-- Node 20+.
+- **LM Studio** on the machine you care about; `lms` available on `PATH` after you have opened LM Studio at least once.
+- **Node.js 20+** for local development or for building the static client the server can serve.
+- **Docker** (optional) if you want the Compose workflow below.
 
-## Setup
+## Configuration
 
-```bash
-cp .env.example .env
-# Set API_KEY — required for load/unload/downloads/server/chat-test from the UI.
-npm install
-npm run build
-API_KEY=your-secret npm start
-```
-
-Then open `http://127.0.0.1:8787` (or your Mac’s LAN IP on port `PORT`). In **Settings**, paste the same API key so the browser sends `X-API-Key`.
-
-Development:
-
-```bash
-npm run dev
-```
-
-Vite proxies `/api` to `http://127.0.0.1:8787` — ensure the server dev port matches `client/vite.config.ts`.
-
-## LAN and macOS firewall
-
-The server listens on an address derived from **Settings → Local network** (saved as `server-prefs.json` beside the database): either all interfaces via the `HOST` environment variable (default `0.0.0.0`) or loopback-only (`127.0.0.1`). After changing the toggle, **restart** the Node process or Docker container so the bind takes effect. Allow incoming connections for Node in **System Settings → Network → Firewall** if prompted.
-
-## Optional proxy
-
-Set `PROXY_ENABLED=true` and `PROXY_PORT` (e.g. `8788`). Point API clients at `http://<this-mac>:8788` instead of LM Studio’s port so completions are logged to SQLite.
-
-## Docker (recommended isolation)
-
-Build and run with Compose (persists SQLite in a named volume):
+Copy the example env file and set at least **`API_KEY`** (mutations from the UI require the same value as the `X-API-Key` header):
 
 ```bash
 cp .env.example .env
-# Set API_KEY. For Docker Desktop (Mac/Windows), LM_BASE_URL defaults to host.docker.internal.
-docker compose up --build -d
 ```
 
-**Makefile** (same repo): `make help`, `make up`, `make down`, `make health`, `make stats`, `make logs`, `make inspect`, `make exec CMD='ls /app/data'`, etc.
+All variables are documented in [.env.example](.env.example). The server also reads **`server-prefs.json`** next to the database for “serve on LAN” and theme defaults.
 
-Open `http://127.0.0.1:${PORT:-8787}`.
+## Docker (default workflow)
 
-**Hardening in `docker-compose.yml`:** `read_only: true`, `tmpfs` for `/tmp`, `security_opt: no-new-privileges`, non-root runtime via `docker-entrypoint.sh` (starts as root only long enough to `chown` the data volume, then drops to user `dash`).
+Targets assume you run `make` from the repository root. **`make help`** lists every target and the variables you can override (`PORT`, `COMPOSE`, `SERVICE`).
 
-**Important — `lms` CLI:** The image is **Linux**. The `lms` binary bundled with **macOS** LM Studio cannot run inside this container. The app still reaches LM Studio’s **HTTP API** on the host via `LM_BASE_URL=http://host.docker.internal:1234`. For **full** `lms get` / `lms load` / etc., either run the dashboard **natively on the host**, or run LM Studio + `lms` on a **Linux** host and point `LM_BASE_URL` (and optionally mount a Linux `lms` into the image and set `LMS_PATH`).
+Bring the stack up (builds if needed, runs in the background):
 
-## Environment
+```bash
+make up
+```
 
-See [.env.example](.env.example).
+Check that the API answers:
+
+```bash
+make health
+```
+
+Other common commands:
+
+| Command | Purpose |
+|--------|---------|
+| `make logs` | Follow container logs |
+| `make logs-once` | Last 200 lines, then exit |
+| `make ps` | Compose status (ports, state) |
+| `make restart` | Restart the dashboard service |
+| `make rebuild` | No-cache image build and recreate container |
+| `make stats` | One-shot CPU / memory for the container |
+| `make stats-watch` | Live `docker stats` until you Ctrl+C |
+| `make shell` | Interactive shell inside the container |
+| `make exec CMD='…'` | Single command, e.g. `make exec CMD='ls -la /app/data'` |
+| `make inspect` | Image, start time, OOM flag |
+| `make config` | Resolved Compose YAML |
+| `make down` | Stop containers; named volume for SQLite is kept |
+| `make clean` | Same as `down` (volume kept) |
+| `make clean-all` | Stops and **removes** volumes — destructive; prompts first |
+
+Default URL: **`http://127.0.0.1:8787`** unless you changed `PORT` in `.env`. For health checks against another port: `make health PORT=9000`.
+
+The Compose file runs the app read-only with a `tmpfs` `/tmp`, `no-new-privileges`, and a non-root user after the entrypoint adjusts ownership on the data volume. SQLite lives in a named volume (`lm_dash_data` in the shipped compose file).
+
+### Docker and `lms`
+
+The image is **Linux**. The `lms` binary that ships with **macOS** LM Studio does not run inside this container. The dashboard still talks to LM Studio’s **HTTP API** using `LM_BASE_URL` (for Docker Desktop on Mac, `http://host.docker.internal:1234` is the usual value). For **`lms get`**, **`lms load`**, and similar CLI flows from inside the container you need a **Linux** LM Studio/`lms` setup or run the Node server **on the host** instead of Docker.
+
+## Local development (no Docker)
+
+Install dependencies, typecheck, build client + server, run tests:
+
+```bash
+make install
+make typecheck
+make build-native
+make test
+```
+
+Run API + Vite together (Vite proxies `/api` to the server; default server port **8787** must match `client/vite.config.ts` if you change it):
+
+```bash
+make dev
+```
+
+Production-style server on the host (after `make build-native`):
+
+```bash
+npm start
+```
+
+Open **http://127.0.0.1:8787** (or your chosen `PORT`). In **Settings**, store the same **`API_KEY`** you put in `.env` so the browser sends `X-API-Key` on mutating requests.
+
+## LAN binding and firewall
+
+Whether the process listens on loopback only or on your configured `HOST` (often `0.0.0.0`) is controlled in the UI (**Settings → Local network**) and stored in **`server-prefs.json`**. After changing it, **restart** the Node process or `make restart` so the new bind address applies. macOS may ask you to allow incoming connections for Node the first time; use **System Settings → Network → Firewall** if you need to adjust that.
+
+## Optional HTTP proxy
+
+Set **`PROXY_ENABLED=true`** and **`PROXY_PORT`** in `.env`. Point clients at `http://<this-machine>:<PROXY_PORT>` instead of LM Studio’s port if you want completion traffic to pass through the dashboard so usage is written to SQLite.
+
+## Makefile reference
+
+Run **`make help`** for the full sorted list. Quick sanity check that `.env` exists: **`make env-check`**.

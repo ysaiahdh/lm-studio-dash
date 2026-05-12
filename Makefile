@@ -10,7 +10,7 @@ SERVICE ?= lm-studio-dash
 # Published HTTP port (match PORT in .env for health checks)
 PORT ?= 8787
 
-.PHONY: help env-check build up down restart rebuild logs logs-once ps top health health-pretty config inspect stats stats-watch disk volume-ls shell exec clean clean-all prune-dangling install dev typecheck build-native start stop status resources sh
+.PHONY: help env-check build up down restart rebuild logs logs-once ps top health health-pretty config inspect stats stats-watch disk volume-ls shell exec clean clean-all prune-dangling install dev typecheck build-native test start stop status resources sh
 
 .DEFAULT_GOAL := help
 
@@ -141,3 +141,6 @@ typecheck: ## npm run typecheck
 
 build-native: ## npm run build
 	npm run build
+
+test: ## npm test (Vitest: server + client)
+	npm test

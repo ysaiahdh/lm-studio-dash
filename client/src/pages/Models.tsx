@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { apiFetch } from "../lib/api";
+import { extractLoadedModelKeys } from "../lib/psKeys";
+import { DownloadModelsPanel } from "../components/DownloadModelsPanel";
 import { PanelHelp } from "../components/PanelHelp";
 import { help } from "../lib/helpCopy";
 
 const invHelp = help.modelsInventory;
+
+type Tab = "loaded" | "library" | "download" | "advanced";
 
 type LoadForm = {
   modelKey: string;
@@ -42,7 +47,28 @@ function collectPaths(v: unknown, out: Set<string>, depth = 0): void {
   }
 }
 
+function pathLooksLoaded(path: string, loadedKeys: string[]): boolean {
+  const p = path.toLowerCase();
+  return loadedKeys.some((k) => {
+    const kk = k.toLowerCase();
+    return kk === p || p.includes(kk) || kk.includes(p);
+  });
+}
+
 export default function Models() {
+  const [search, setSearch] = useSearchParams();
+  const tabRaw = (search.get("tab") ?? "loaded").toLowerCase();
+  const tab: Tab =
+    tabRaw === "library" || tabRaw === "download" || tabRaw === "advanced" ? (tabRaw as Tab) : "loaded";
+
+  const setTab = (t: Tab) => {
+    setSearch((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set("tab", t);
+      return next;
+    });
+  };
+
   const [ls, setLs] = useState<unknown>(null);
   const [ps, setPs] = useState<unknown>(null);
   const [cfg, setCfg] = useState<ServerConfig | null>(null);
@@ -50,6 +76,7 @@ export default function Models() {
   const [err, setErr] = useState<string | null>(null);
   const [showRaw, setShowRaw] = useState(false);
   const [removePath, setRemovePath] = useState("");
+  const [libQuery, setLibQuery] = useState("");
   const [loadForm, setLoadForm] = useState<LoadForm>({
     modelKey: "",
     gpu: "",
@@ -59,7 +86,6 @@ export default function Models() {
     identifier: "",
     estimateOnly: false,
   });
-  const [unloadKey, setUnloadKey] = useState("");
 
   const refresh = useCallback(async () => {
     setErr(null);
@@ -93,11 +119,19 @@ export default function Models() {
     void refresh();
   }, [refresh]);
 
+  const loadedKeys = useMemo(() => extractLoadedModelKeys(ps), [ps]);
+
   const diskPaths = useMemo(() => {
     const s = new Set<string>();
     collectPaths(ls, s);
-    return [...s].sort().slice(0, 48);
+    return [...s].sort().slice(0, 128);
   }, [ls]);
+
+  const filteredLibrary = useMemo(() => {
+    const q = libQuery.trim().toLowerCase();
+    if (!q) return diskPaths;
+    return diskPaths.filter((p) => p.toLowerCase().includes(q));
+  }, [diskPaths, libQuery]);
 
   const pretty = useMemo(() => JSON.stringify({ ls, ps }, null, 2), [ls, ps]);
 
@@ -135,11 +169,11 @@ export default function Models() {
     }
   };
 
-  const doLoad = async () => {
+  const doLoad = async (modelKey?: string) => {
     setMsg(null);
     setErr(null);
+    const mk = (modelKey ?? loadForm.modelKey).trim();
     try {
-      const mk = loadForm.modelKey.trim();
       const body: Record<string, unknown> = {
         modelKey: mk,
         estimateOnly: loadForm.estimateOnly,
@@ -162,15 +196,31 @@ export default function Models() {
     }
   };
 
-  const doUnload = async (all?: boolean) => {
+  const doUnloadOne = async (modelKey: string) => {
     setMsg(null);
     setErr(null);
     try {
       const res = await apiFetch<{ code: number | null }>("/api/lms/unload", {
         method: "POST",
-        json: all ? { all: true } : { modelKey: unloadKey.trim() },
+        json: { modelKey },
       });
       setMsg(`unload exit code: ${res.code}`);
+      await refresh();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const doUnloadAll = async () => {
+    if (!window.confirm("Unload all models from LM Studio?")) return;
+    setMsg(null);
+    setErr(null);
+    try {
+      const res = await apiFetch<{ code: number | null }>("/api/lms/unload", {
+        method: "POST",
+        json: { all: true },
+      });
+      setMsg(`unload all exit code: ${res.code}`);
       await refresh();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -193,13 +243,16 @@ export default function Models() {
     }
   };
 
-  const doRemove = async () => {
+  const doRemove = async (absolutePath?: string) => {
+    const target = (absolutePath ?? removePath).trim();
+    if (!target) return;
+    if (!window.confirm(`Permanently delete from disk?\n${target}`)) return;
     setMsg(null);
     setErr(null);
     try {
       await apiFetch("/api/models/remove-download", {
         method: "POST",
-        json: { absolutePath: removePath.trim() },
+        json: { absolutePath: target },
       });
       setMsg("Removed path (if it existed).");
       setRemovePath("");
@@ -210,216 +263,287 @@ export default function Models() {
   };
 
   return (
-    <div className="grid">
-      <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
+    <div className="grid models-hub">
+      <div className="models-hub-toolbar row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
+        <div className="models-hub-tabs segmented" role="tablist" aria-label="Models sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "loaded"}
+            className={"segment" + (tab === "loaded" ? " segment-active" : "")}
+            onClick={() => setTab("loaded")}
+          >
+            Loaded ({loadedKeys.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "library"}
+            className={"segment" + (tab === "library" ? " segment-active" : "")}
+            onClick={() => setTab("library")}
+          >
+            Library ({diskPaths.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "download"}
+            className={"segment" + (tab === "download" ? " segment-active" : "")}
+            onClick={() => setTab("download")}
+          >
+            Download
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "advanced"}
+            className={"segment" + (tab === "advanced" ? " segment-active" : "")}
+            onClick={() => setTab("advanced")}
+          >
+            Advanced
+          </button>
+        </div>
         <button type="button" className="primary" onClick={() => void refresh()}>
           Refresh
         </button>
-        {err && <span className="error">{err}</span>}
-        {msg && <span className="muted">{msg}</span>}
       </div>
+      {err && <p className="error">{err}</p>}
+      {msg && <p className="muted">{msg}</p>}
 
-      {!!cfg?.recentModelKeys?.length && (
+      {tab === "loaded" && (
         <div className="card">
           <div className="chart-title-row">
-            <h3 style={{ margin: 0 }}>Recent model keys</h3>
-            <PanelHelp content={invHelp} label="About inventory" />
+            <h3 style={{ margin: 0 }}>Loaded in LM Studio</h3>
+            <PanelHelp content={invHelp} label="About loaded models" />
           </div>
-          <div className="row" style={{ flexWrap: "wrap", gap: "0.35rem", marginTop: "0.65rem" }}>
-            {cfg.recentModelKeys.map((k) => (
-              <button
-                key={k}
-                type="button"
-                className="segment"
-                onClick={() => setLoadForm((f) => ({ ...f, modelKey: k }))}
-              >
-                {k.length > 42 ? `${k.slice(0, 20)}…${k.slice(-14)}` : k}
-              </button>
-            ))}
-          </div>
+          {loadedKeys.length === 0 ? (
+            <p className="muted" style={{ marginTop: "0.65rem" }}>
+              Nothing reported from <code>lms ps</code>. Load a model from the Library or Advanced tab.
+            </p>
+          ) : (
+            <>
+              <div className="row" style={{ marginTop: "0.5rem", justifyContent: "flex-end" }}>
+                <button type="button" className="danger" onClick={() => void doUnloadAll()}>
+                  Unload all
+                </button>
+              </div>
+              <ul className="models-hub-list">
+                {loadedKeys.map((k) => (
+                  <li key={k} className="models-hub-row">
+                    <code className="models-hub-key" title={k}>
+                      {k}
+                    </code>
+                    <button type="button" className="danger" onClick={() => void doUnloadOne(k)}>
+                      Unload
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </div>
       )}
 
-      {diskPaths.length > 0 && (
+      {tab === "library" && (
         <div className="card">
           <div className="chart-title-row">
-            <h3 style={{ margin: 0 }}>Detected paths (from ls JSON)</h3>
-            <PanelHelp content={invHelp} label="About paths" />
+            <h3 style={{ margin: 0 }}>On disk (from ls JSON)</h3>
+            <PanelHelp content={invHelp} label="About library" />
           </div>
-          <div
-            className="model-card-grid"
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))",
-              gap: "0.5rem",
-              marginTop: "0.65rem",
-            }}
-          >
-            {diskPaths.map((p) => (
-              <button
-                key={p}
-                type="button"
-                className="card"
-                style={{
-                  textAlign: "left",
-                  padding: "0.55rem 0.65rem",
-                  cursor: "pointer",
-                  borderRadius: "10px",
-                }}
-                onClick={() => setLoadForm((f) => ({ ...f, modelKey: p }))}
-              >
-                <div style={{ fontSize: "0.72rem", fontWeight: 650, color: "var(--muted)" }}>Use as key</div>
-                <div style={{ fontSize: "0.8rem", wordBreak: "break-all" }} title={p}>
-                  {p.length > 80 ? `${p.slice(0, 38)}…` : p}
-                </div>
-              </button>
-            ))}
-          </div>
+          <label style={{ marginTop: "0.5rem", display: "block" }}>
+            Filter paths
+            <input value={libQuery} onChange={(e) => setLibQuery(e.target.value)} placeholder="Substring match" />
+          </label>
+          {filteredLibrary.length === 0 ? (
+            <p className="muted" style={{ marginTop: "0.65rem" }}>
+              No paths match.
+            </p>
+          ) : (
+            <ul className="models-hub-list" style={{ marginTop: "0.65rem" }}>
+              {filteredLibrary.map((p) => {
+                const loaded = pathLooksLoaded(p, loadedKeys);
+                return (
+                  <li key={p} className="models-hub-row">
+                    <div>
+                      {loaded && <span className="models-hub-badge">Loaded</span>}
+                      <code className="models-hub-key" title={p}>
+                        {p.length > 96 ? `${p.slice(0, 46)}…${p.slice(-36)}` : p}
+                      </code>
+                    </div>
+                    <div className="row" style={{ gap: "0.35rem", flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="primary"
+                        onClick={() => {
+                          setLoadForm((f) => ({ ...f, modelKey: p }));
+                          setTab("advanced");
+                        }}
+                      >
+                        Use in load form
+                      </button>
+                      <button
+                        type="button"
+                        className="danger"
+                        disabled={loaded}
+                        title={loaded ? "Unload before deleting from disk" : undefined}
+                        onClick={() => void doRemove(p)}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
       )}
 
-      <div className="grid cols-2">
-        <div className="card">
-          <div className="chart-title-row">
-            <h3 style={{ marginTop: 0 }}>Load model</h3>
-            <PanelHelp content={help.modelsLoad} label="About load" />
+      {tab === "download" && <DownloadModelsPanel />}
+
+      {tab === "advanced" && (
+        <>
+          {!!cfg?.recentModelKeys?.length && (
+            <div className="card">
+              <div className="chart-title-row">
+                <h3 style={{ margin: 0 }}>Recent model keys</h3>
+                <PanelHelp content={invHelp} label="About inventory" />
+              </div>
+              <div className="row" style={{ flexWrap: "wrap", gap: "0.35rem", marginTop: "0.65rem" }}>
+                {cfg.recentModelKeys.map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className="segment"
+                    onClick={() => setLoadForm((f) => ({ ...f, modelKey: k }))}
+                  >
+                    {k.length > 42 ? `${k.slice(0, 20)}…${k.slice(-14)}` : k}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="card">
+            <div className="chart-title-row">
+              <h3 style={{ marginTop: 0 }}>Load model</h3>
+              <PanelHelp content={help.modelsLoad} label="About load" />
+            </div>
+            <div className="grid" style={{ gap: "0.5rem" }}>
+              <label>
+                Model key
+                <input
+                  value={loadForm.modelKey}
+                  onChange={(e) =>
+                    setLoadForm((f) => ({ ...f, modelKey: e.target.value }))
+                  }
+                  placeholder="publisher/model-id or absolute path"
+                />
+              </label>
+              <label>
+                GPU offload (off | max | 0–1)
+                <input
+                  value={loadForm.gpu}
+                  onChange={(e) => setLoadForm((f) => ({ ...f, gpu: e.target.value }))}
+                  placeholder="max"
+                />
+              </label>
+              <label>
+                Context length
+                <input
+                  value={loadForm.contextLength}
+                  onChange={(e) =>
+                    setLoadForm((f) => ({ ...f, contextLength: e.target.value }))
+                  }
+                  placeholder="4096"
+                />
+              </label>
+              <label>
+                Parallel predictions
+                <input
+                  value={loadForm.parallel}
+                  onChange={(e) =>
+                    setLoadForm((f) => ({ ...f, parallel: e.target.value }))
+                  }
+                  placeholder="4"
+                />
+              </label>
+              <label>
+                TTL seconds
+                <input
+                  value={loadForm.ttl}
+                  onChange={(e) => setLoadForm((f) => ({ ...f, ttl: e.target.value }))}
+                />
+              </label>
+              <label>
+                API identifier
+                <input
+                  value={loadForm.identifier}
+                  onChange={(e) =>
+                    setLoadForm((f) => ({ ...f, identifier: e.target.value }))
+                  }
+                />
+              </label>
+              <label className="row" style={{ gap: "0.5rem" }}>
+                <input
+                  type="checkbox"
+                  checked={loadForm.estimateOnly}
+                  onChange={(e) =>
+                    setLoadForm((f) => ({ ...f, estimateOnly: e.target.checked }))
+                  }
+                  style={{ width: "auto" }}
+                />
+                Estimate only
+              </label>
+              <div className="row" style={{ flexWrap: "wrap", gap: "0.5rem" }}>
+                <button type="button" className="primary" onClick={() => void doLoad()}>
+                  Load
+                </button>
+                <button type="button" onClick={() => void estimate()}>
+                  Estimate
+                </button>
+                <button type="button" onClick={() => void saveLoadDefaults()}>
+                  Save as defaults
+                </button>
+              </div>
+            </div>
           </div>
-          <div className="grid" style={{ gap: "0.5rem" }}>
+
+          <div className="card">
+            <div className="chart-title-row">
+              <h3 style={{ marginTop: 0 }}>Remove download (disk)</h3>
+              <PanelHelp content={help.modelsRemove} label="About delete" />
+            </div>
+            <p className="muted" style={{ marginTop: 0, fontSize: "0.82rem" }}>
+              Resolved models root: <code>{cfg?.modelsRoot ?? "…"}</code>
+            </p>
             <label>
-              Model key
+              Absolute path (must resolve under models root)
               <input
-                value={loadForm.modelKey}
-                onChange={(e) =>
-                  setLoadForm((f) => ({ ...f, modelKey: e.target.value }))
-                }
-                placeholder="publisher/model-id or absolute path"
+                value={removePath}
+                onChange={(e) => setRemovePath(e.target.value)}
+                placeholder="/Users/…/.lmstudio/models/…"
               />
             </label>
-            <label>
-              GPU offload (off | max | 0–1)
-              <input
-                value={loadForm.gpu}
-                onChange={(e) => setLoadForm((f) => ({ ...f, gpu: e.target.value }))}
-                placeholder="max"
-              />
-            </label>
-            <label>
-              Context length
-              <input
-                value={loadForm.contextLength}
-                onChange={(e) =>
-                  setLoadForm((f) => ({ ...f, contextLength: e.target.value }))
-                }
-                placeholder="4096"
-              />
-            </label>
-            <label>
-              Parallel predictions
-              <input
-                value={loadForm.parallel}
-                onChange={(e) =>
-                  setLoadForm((f) => ({ ...f, parallel: e.target.value }))
-                }
-                placeholder="4"
-              />
-            </label>
-            <label>
-              TTL seconds
-              <input
-                value={loadForm.ttl}
-                onChange={(e) => setLoadForm((f) => ({ ...f, ttl: e.target.value }))}
-              />
-            </label>
-            <label>
-              API identifier
-              <input
-                value={loadForm.identifier}
-                onChange={(e) =>
-                  setLoadForm((f) => ({ ...f, identifier: e.target.value }))
-                }
-              />
-            </label>
-            <label className="row" style={{ gap: "0.5rem" }}>
-              <input
-                type="checkbox"
-                checked={loadForm.estimateOnly}
-                onChange={(e) =>
-                  setLoadForm((f) => ({ ...f, estimateOnly: e.target.checked }))
-                }
-                style={{ width: "auto" }}
-              />
-              Estimate only
-            </label>
-            <div className="row" style={{ flexWrap: "wrap", gap: "0.5rem" }}>
-              <button type="button" className="primary" onClick={() => void doLoad()}>
-                Load
-              </button>
-              <button type="button" onClick={() => void estimate()}>
-                Estimate
-              </button>
-              <button type="button" onClick={() => void saveLoadDefaults()}>
-                Save as defaults
+            <div className="row" style={{ marginTop: "0.65rem" }}>
+              <button type="button" className="danger" onClick={() => void doRemove()} disabled={!removePath.trim()}>
+                Delete path
               </button>
             </div>
           </div>
-        </div>
-        <div className="card">
-          <div className="chart-title-row">
-            <h3 style={{ marginTop: 0 }}>Unload</h3>
-            <PanelHelp content={help.modelsLoad} label="About unload" />
-          </div>
-          <label>
-            Model key (optional if unloading all)
-            <input
-              value={unloadKey}
-              onChange={(e) => setUnloadKey(e.target.value)}
-              placeholder="model key from ps"
-            />
-          </label>
-          <div className="row" style={{ marginTop: "0.75rem", flexWrap: "wrap", gap: "0.5rem" }}>
-            <button type="button" className="danger" onClick={() => void doUnload()}>
-              Unload
-            </button>
-            <button type="button" className="danger" onClick={() => void doUnload(true)}>
-              Unload all
-            </button>
-          </div>
-        </div>
-      </div>
 
-      <div className="card">
-        <div className="chart-title-row">
-          <h3 style={{ marginTop: 0 }}>Remove download (disk)</h3>
-          <PanelHelp content={help.modelsRemove} label="About delete" />
-        </div>
-        <p className="muted" style={{ marginTop: 0, fontSize: "0.82rem" }}>
-          Resolved models root: <code>{cfg?.modelsRoot ?? "…"}</code>
-        </p>
-        <label>
-          Absolute path (must resolve under models root)
-          <input
-            value={removePath}
-            onChange={(e) => setRemovePath(e.target.value)}
-            placeholder="/Users/…/.lmstudio/models/…"
-          />
-        </label>
-        <div className="row" style={{ marginTop: "0.65rem" }}>
-          <button type="button" className="danger" onClick={() => void doRemove()} disabled={!removePath.trim()}>
-            Delete path
-          </button>
-        </div>
-      </div>
-
-      <div className="card">
-        <div className="chart-title-row">
-          <h3 style={{ marginTop: 0 }}>Raw inventory</h3>
-          <PanelHelp content={invHelp} label="About raw JSON" />
-        </div>
-        <button type="button" style={{ marginTop: "0.35rem" }} onClick={() => setShowRaw((v) => !v)}>
-          {showRaw ? "Hide" : "Show"} JSON
-        </button>
-        {showRaw && <pre className="log" style={{ marginTop: "0.75rem" }}>{pretty}</pre>}
-      </div>
+          <div className="card">
+            <div className="chart-title-row">
+              <h3 style={{ marginTop: 0 }}>Raw inventory</h3>
+              <PanelHelp content={invHelp} label="About raw JSON" />
+            </div>
+            <button type="button" style={{ marginTop: "0.35rem" }} onClick={() => setShowRaw((v) => !v)}>
+              {showRaw ? "Hide" : "Show"} JSON
+            </button>
+            {showRaw && <pre className="log" style={{ marginTop: "0.75rem" }}>{pretty}</pre>}
+          </div>
+        </>
+      )}
     </div>
   );
 }

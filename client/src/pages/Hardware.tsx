@@ -169,6 +169,20 @@ export default function Hardware() {
           )}
         </div>
 
+        {!hasPower && rows.length > 0 && (
+          <div className="card" style={{ borderStyle: "dashed" }}>
+            <div className="chart-title-row">
+              <h3 style={{ margin: 0 }}>Power metrics</h3>
+              <PanelHelp content={help.hardwarePower} label="About power metrics" />
+            </div>
+            <p className="muted" style={{ marginTop: "0.5rem", fontSize: "0.86rem" }}>
+              No system / CPU / GPU power samples in this window. On many desktops the sampler cannot read
+              package power. You can merge optional readings from a JSON sidecar by setting{" "}
+              <code>LM_DASH_HW_METRICS_FILE</code> in <code>.env</code> (see <code>.env.example</code>).
+            </p>
+          </div>
+        )}
+
         <div className="card chart-card">
           <div className="chart-head">
             <h3 style={{ margin: 0 }}>CPU load</h3>

@@ -1,5 +1,6 @@
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import type { ReactNode } from "react";
+import { useId } from "react";
 import { useTheme } from "../context/ThemeContext";
 import type { ThemePreference } from "../theme";
 import StatusBar from "./StatusBar";
@@ -122,13 +123,33 @@ function IconLogs() {
 function IconSettings() {
   return (
     <svg className="nav-ico" viewBox="0 0 24 24" aria-hidden>
-      <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" strokeWidth="1.75" />
       <path
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.75"
+        strokeWidth="1.65"
         strokeLinecap="round"
-        d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"
+        strokeLinejoin="round"
+        d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"
+      />
+      <path
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.65"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"
+      />
+    </svg>
+  );
+}
+
+function IconInfo() {
+  return (
+    <svg className="nav-ico nav-ico-sm" viewBox="0 0 24 24" aria-hidden>
+      <circle cx="12" cy="12" r="9.25" fill="none" stroke="currentColor" strokeWidth="1.5" opacity="0.4" />
+      <path
+        fill="currentColor"
+        d="M12 7.25a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4Zm-1 4.5h2v6.25h-2v-6.25Z"
       />
     </svg>
   );
@@ -149,6 +170,7 @@ export default function Layout() {
   const { preference, setPreference } = useTheme();
   const location = useLocation();
   const title = routeTitle[location.pathname] ?? "Dashboard";
+  const brandGradId = `bm-${useId().replace(/:/g, "")}`;
 
   const set = (p: ThemePreference) => () => setPreference(p);
 
@@ -156,43 +178,68 @@ export default function Layout() {
     <div className="app-shell">
       <header className="app-topnav">
         <div className="app-topnav-inner">
-          <NavLink to="/" className="brand-compact" end>
-            <span className="brand-mark brand-mark-sm" aria-hidden />
-            <span className="brand-compact-text">
-              <span className="brand-kicker">LM Studio</span>
-              <span className="brand-title-sm">Control</span>
-            </span>
-          </NavLink>
+          <div className="brand-cluster">
+            <NavLink to="/" end className="brand-compact" aria-label="LM Studio Control home">
+              <span className="brand-mark-svg brand-mark-sm" aria-hidden>
+                <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <rect width="32" height="32" rx="9" fill={`url(#${brandGradId})`} />
+                  <path
+                    d="M9 22V10l7-4 7 4v12l-7 4-7-4Z"
+                    stroke="rgba(255,255,255,0.92)"
+                    strokeWidth="1.35"
+                    strokeLinejoin="round"
+                    fill="rgba(15,23,42,0.12)"
+                  />
+                  <path d="M16 8v16M9 12l7-4 7 4" stroke="rgba(45,212,191,0.95)" strokeWidth="1.2" strokeLinecap="round" />
+                  <defs>
+                    <linearGradient id={brandGradId} x1="6" y1="4" x2="28" y2="30" gradientUnits="userSpaceOnUse">
+                      <stop stopColor="#0f766e" />
+                      <stop offset="1" stopColor="#14b8a6" />
+                    </linearGradient>
+                  </defs>
+                </svg>
+              </span>
+              <span className="brand-compact-text">
+                <span className="brand-kicker">LM Studio</span>
+                <span className="brand-title-sm">Control</span>
+              </span>
+            </NavLink>
+            <NavLink
+              to="/info"
+              className={({ isActive }) => "brand-info-btn" + (isActive ? " brand-info-btn-active" : "")}
+              aria-label="About and documentation"
+              title="Info"
+            >
+              <IconInfo />
+            </NavLink>
+          </div>
           <nav className="topnav-links" aria-label="Primary">
-            <NavLink to="/" end className="topnav-link">
+            <NavLink to="/" end className="topnav-link" aria-label="Overview">
               <IconOverview />
-              <span>Overview</span>
+              <span className="nav-link-label">Overview</span>
             </NavLink>
-            <NavLink to="/models" className="topnav-link">
+            <NavLink to="/models" className="topnav-link" aria-label="Models">
               <IconModels />
-              <span>Models</span>
+              <span className="nav-link-label">Models</span>
             </NavLink>
-            <NavLink to="/activity" className="topnav-link">
+            <NavLink to="/activity" className="topnav-link" aria-label="Activity">
               <IconActivity />
-              <span>Activity</span>
+              <span className="nav-link-label">Activity</span>
             </NavLink>
-            <NavLink to="/hardware" className="topnav-link">
+            <NavLink to="/hardware" className="topnav-link" aria-label="Hardware">
               <IconHardware />
-              <span>Hardware</span>
+              <span className="nav-link-label">Hardware</span>
             </NavLink>
-            <NavLink to="/downloads" className="topnav-link">
+            <NavLink to="/downloads" className="topnav-link" aria-label="Downloads">
               <IconDownloads />
-              <span>Downloads</span>
+              <span className="nav-link-label">Downloads</span>
             </NavLink>
-            <NavLink to="/logs" className="topnav-link">
+            <NavLink to="/logs" className="topnav-link" aria-label="Logs">
               <IconLogs />
-              <span>Logs</span>
+              <span className="nav-link-label">Logs</span>
             </NavLink>
           </nav>
           <div className="topnav-right">
-            <NavLink to="/info" className="topnav-info">
-              Info
-            </NavLink>
             <div className="segmented topnav-theme" role="group" aria-label="Color theme">
               <Seg active={preference === "system"} onClick={set("system")}>
                 Auto
@@ -217,19 +264,9 @@ export default function Layout() {
       </header>
 
       <div className="app-main-col">
-        <header className="shell-header">
-          <div className="shell-header-inner">
-            <div className="shell-breadcrumb">
-              <span className="shell-bc-root">Console</span>
-              <span className="shell-bc-sep" aria-hidden>
-                /
-              </span>
-              <h1 className="shell-bc-page" id="shell-page-title">
-                {title}
-              </h1>
-            </div>
-          </div>
-        </header>
+        <h1 id="shell-page-title" className="sr-only">
+          {title}
+        </h1>
         <main className="main main-scroll" id="main-content" aria-labelledby="shell-page-title">
           <Outlet />
         </main>

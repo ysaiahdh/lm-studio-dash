@@ -15,6 +15,12 @@ import { isAbortError } from "../lib/errors";
 import { formatChartAxisTime } from "../lib/format";
 import { PanelHelp } from "../components/PanelHelp";
 import { help } from "../lib/helpCopy";
+import {
+  appendFilterPreset,
+  readUiPrefs,
+  removeFilterPreset,
+  type ActivityFilterPreset,
+} from "../lib/uiPrefs";
 
 type Tab = "summary" | "throughput" | "models" | "leaderboards" | "calendar";
 
@@ -72,12 +78,15 @@ function TabButton({
 }
 
 export default function Activity() {
-  const [hours, setHours] = useState(24);
+  const prefs0 = readUiPrefs();
+  const [hours, setHours] = useState<number>(prefs0.activityDefaultHours);
   const [modelsCsv, setModelsCsv] = useState("");
   const [viaProxy, setViaProxy] = useState<"any" | "true" | "false">("any");
   const [pathPrefix, setPathPrefix] = useState("");
   const [tab, setTab] = useState<Tab>("summary");
   const [err, setErr] = useState<string | null>(null);
+  const [catalog, setCatalog] = useState<string[]>([]);
+  const [filterPresets, setFilterPresets] = useState<ActivityFilterPreset[]>(prefs0.filterPresets);
 
   const [summary, setSummary] = useState<SummaryRow | null>(null);
 
@@ -162,11 +171,56 @@ export default function Activity() {
     return { grid, max };
   }, [cal]);
 
+  useEffect(() => {
+    const ac = new AbortController();
+    const from = Date.now() - 30 * 24 * 3600000;
+    const qs = new URLSearchParams({
+      from: String(from),
+      to: String(Date.now()),
+      viaProxy: "any",
+    });
+    void apiFetch<{ rows: { model: string }[] }>(`/api/analytics/models?${qs}`, { signal: ac.signal })
+      .then((r) => setCatalog(r.rows.map((x) => x.model).filter(Boolean)))
+      .catch(() => {});
+    return () => ac.abort();
+  }, []);
+
+  const selectedModelSet = useMemo(() => {
+    const s = new Set<string>();
+    for (const part of modelsCsv.split(",")) {
+      const t = part.trim();
+      if (t) s.add(t);
+    }
+    return s;
+  }, [modelsCsv]);
+
+  const modelOptions = useMemo(() => {
+    const s = new Set<string>();
+    for (const row of models) s.add(row.model);
+    for (const m of catalog) s.add(m);
+    for (const m of selectedModelSet) s.add(m);
+    return [...s].sort((a, b) => a.localeCompare(b));
+  }, [models, catalog, selectedModelSet]);
+
+  const applyPreset = useCallback((p: ActivityFilterPreset) => {
+    setHours(p.hours);
+    setViaProxy(p.viaProxy);
+    setModelsCsv(p.modelsCsv);
+    setPathPrefix(p.pathPrefix);
+  }, []);
+
+  const toggleModel = (key: string) => {
+    const next = new Set(selectedModelSet);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    setModelsCsv([...next].join(","));
+  };
+
   const setTabTo = (t: Tab) => () => setTab(t);
 
   return (
-    <div className="grid">
-      <div className="card">
+    <div className="grid activity-shell">
+      <div className="card activity-filter-card">
         <div className="chart-title-row">
           <h3 style={{ margin: 0 }}>Filters</h3>
           <PanelHelp content={help.activityFilters} label="About analytics filters" />
@@ -210,15 +264,77 @@ export default function Activity() {
             />
           </label>
         </div>
+        <details className="activity-model-pick">
+          <summary>
+            Pick models ({selectedModelSet.size} selected) · {modelOptions.length} known names
+          </summary>
+          <div className="activity-model-grid">
+            {modelOptions.map((m) => (
+              <label key={m}>
+                <input
+                  type="checkbox"
+                  checked={selectedModelSet.has(m)}
+                  onChange={() => toggleModel(m)}
+                  style={{ width: "auto", marginTop: "0.15rem" }}
+                />
+                <span style={{ wordBreak: "break-all" }} title={m}>
+                  {m}
+                </span>
+              </label>
+            ))}
+          </div>
+          <div className="row" style={{ marginTop: "0.45rem" }}>
+            <button type="button" onClick={() => setModelsCsv("")}>
+              Clear model filter
+            </button>
+          </div>
+        </details>
+        <div className="filter-preset-row">
+          <span className="muted" style={{ fontSize: "0.78rem" }}>
+            Presets
+          </span>
+          {filterPresets.map((p) => (
+            <span key={p.id} className="filter-preset-chip">
+              <button type="button" onClick={() => applyPreset(p)}>
+                {p.name}
+              </button>
+              <button
+                type="button"
+                aria-label={`Remove preset ${p.name}`}
+                onClick={() => {
+                  removeFilterPreset(p.id);
+                  setFilterPresets(readUiPrefs().filterPresets);
+                }}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+          <button
+            type="button"
+            className="primary"
+            style={{ padding: "0.28rem 0.55rem", fontSize: "0.72rem" }}
+            onClick={() => {
+              const name = window.prompt("Name for this filter set");
+              if (!name?.trim()) return;
+              appendFilterPreset({ name: name.trim(), hours, viaProxy, modelsCsv, pathPrefix });
+              setFilterPresets(readUiPrefs().filterPresets);
+            }}
+          >
+            Save preset
+          </button>
+        </div>
         {err && <p className="error">{err}</p>}
       </div>
 
-      <div className="segmented" role="tablist" aria-label="Activity sections" style={{ width: "fit-content" }}>
-        <TabButton active={tab === "summary"} label="Summary" onClick={setTabTo("summary")} />
-        <TabButton active={tab === "throughput"} label="Throughput" onClick={setTabTo("throughput")} />
-        <TabButton active={tab === "models"} label="Models" onClick={setTabTo("models")} />
-        <TabButton active={tab === "leaderboards"} label="Leaderboards" onClick={setTabTo("leaderboards")} />
-        <TabButton active={tab === "calendar"} label="Calendar" onClick={setTabTo("calendar")} />
+      <div className="activity-tablist-wrap">
+        <div className="segmented" role="tablist" aria-label="Activity sections" style={{ width: "fit-content" }}>
+          <TabButton active={tab === "summary"} label="Summary" onClick={setTabTo("summary")} />
+          <TabButton active={tab === "throughput"} label="Throughput" onClick={setTabTo("throughput")} />
+          <TabButton active={tab === "models"} label="Models" onClick={setTabTo("models")} />
+          <TabButton active={tab === "leaderboards"} label="Leaderboards" onClick={setTabTo("leaderboards")} />
+          <TabButton active={tab === "calendar"} label="Calendar" onClick={setTabTo("calendar")} />
+        </div>
       </div>
 
       {tab === "summary" && (

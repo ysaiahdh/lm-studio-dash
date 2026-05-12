@@ -25,7 +25,7 @@ export default function Info() {
   }, []);
 
   return (
-    <div className="grid page-narrow">
+    <div className="grid info-page">
       <section className="card">
         <div className="chart-title-row" style={{ marginBottom: "0.75rem" }}>
           <h2 style={{ margin: 0 }}>About this dashboard</h2>

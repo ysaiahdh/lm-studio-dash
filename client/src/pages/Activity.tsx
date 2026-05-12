@@ -22,6 +22,8 @@ import {
   type ActivityFilterPreset,
 } from "../lib/uiPrefs";
 
+const PATH_PREFIX_QUICK = ["/v1/chat/completions", "/api/v0/chat/completions", "/v1/embeddings"];
+
 type Tab = "summary" | "throughput" | "models" | "leaderboards" | "calendar";
 
 type SummaryRow = {
@@ -236,14 +238,6 @@ export default function Activity() {
               ))}
             </select>
           </label>
-          <label style={{ minWidth: 220, flex: "1 1 220px" }}>
-            Models (comma-separated)
-            <input
-              value={modelsCsv}
-              onChange={(e) => setModelsCsv(e.target.value)}
-              placeholder="leave empty for all"
-            />
-          </label>
           <label style={{ maxWidth: 160 }}>
             Via proxy
             <select
@@ -262,12 +256,36 @@ export default function Activity() {
               onChange={(e) => setPathPrefix(e.target.value)}
               placeholder="/v1/chat/completions"
             />
+            <div className="path-prefix-chips" role="group" aria-label="Quick path prefixes">
+              {PATH_PREFIX_QUICK.map((pfx) => (
+                <button
+                  key={pfx}
+                  type="button"
+                  className={"segment" + (pathPrefix === pfx ? " segment-active" : "")}
+                  onClick={() => setPathPrefix(pathPrefix === pfx ? "" : pfx)}
+                >
+                  {pfx}
+                </button>
+              ))}
+            </div>
           </label>
         </div>
         <details className="activity-model-pick">
           <summary>
-            Pick models ({selectedModelSet.size} selected) · {modelOptions.length} known names
+            Models filter · {selectedModelSet.size ? `${selectedModelSet.size} in CSV` : "all models"} ·{" "}
+            {modelOptions.length} known names
           </summary>
+          <label style={{ display: "block", marginBottom: "0.45rem" }}>
+            <span className="muted" style={{ fontSize: "0.72rem" }}>
+              Comma-separated (advanced)
+            </span>
+            <input
+              value={modelsCsv}
+              onChange={(e) => setModelsCsv(e.target.value)}
+              placeholder="leave empty for all"
+              style={{ marginTop: "0.2rem" }}
+            />
+          </label>
           <div className="activity-model-grid">
             {modelOptions.map((m) => (
               <label key={m}>

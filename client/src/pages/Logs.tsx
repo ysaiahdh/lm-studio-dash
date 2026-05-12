@@ -84,6 +84,28 @@ export default function Logs() {
           EventSource).
         </p>
         <div className="grid" style={{ gap: "0.5rem", maxWidth: 640, marginTop: "0.75rem" }}>
+          <div className="row log-source-chips" style={{ flexWrap: "wrap", alignItems: "center" }}>
+            <span className="muted" style={{ fontSize: "0.78rem" }}>
+              Source
+            </span>
+            {(
+              [
+                { label: "Any", v: "" },
+                { label: "engine", v: "engine" },
+                { label: "server", v: "server" },
+                { label: "http", v: "http" },
+              ] as const
+            ).map(({ label, v }) => (
+              <button
+                key={v || "any"}
+                type="button"
+                className={"segment" + (source === v ? " segment-active" : "")}
+                onClick={() => setSource(v)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <label>
             Source (optional)
             <input value={source} onChange={(e) => setSource(e.target.value)} placeholder="e.g. engine" />

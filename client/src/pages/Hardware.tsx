@@ -40,6 +40,7 @@ export default function Hardware() {
   const [hours, setHours] = useState(6);
   const [modelKey, setModelKey] = useState("");
   const [modelChoices, setModelChoices] = useState<string[]>([]);
+  const [wideCatalog, setWideCatalog] = useState<string[]>([]);
   const [rows, setRows] = useState<ChartRow[]>([]);
   const [bucketMs, setBucketMs] = useState(60_000);
   const [err, setErr] = useState<string | null>(null);
@@ -49,6 +50,32 @@ export default function Hardware() {
     const from = to - hours * 3600000;
     return { from, to };
   }, [hours]);
+
+  useEffect(() => {
+    const ac = new AbortController();
+    const from = Date.now() - 30 * 24 * 3600000;
+    const qs = new URLSearchParams({
+      from: String(from),
+      to: String(Date.now()),
+      viaProxy: "any",
+    });
+    void apiFetch<{ rows: { model: string }[] }>(`/api/analytics/models?${qs}`, { signal: ac.signal })
+      .then((r) => setWideCatalog(r.rows.map((x) => x.model).filter(Boolean)))
+      .catch(() => {});
+    return () => ac.abort();
+  }, []);
+
+  const modelPickList = useMemo(
+    () => [...new Set([...modelChoices, ...wideCatalog])].sort((a, b) => a.localeCompare(b)),
+    [modelChoices, wideCatalog]
+  );
+
+  const modelSelectValue = useMemo(() => {
+    const t = modelKey.trim();
+    if (!t) return "";
+    if (modelPickList.includes(t)) return t;
+    return "__custom__";
+  }, [modelKey, modelPickList]);
 
   const load = useCallback(
     async (signal: AbortSignal) => {
@@ -145,17 +172,33 @@ export default function Hardware() {
             </label>
             <label style={{ minWidth: 200, flex: "1 1 200px" }}>
               Filter to model (optional)
-              <input
-                list="hw-model-keys"
-                value={modelKey}
-                onChange={(e) => setModelKey(e.target.value)}
-                placeholder="matches primary or active_models_json"
-              />
-              <datalist id="hw-model-keys">
-                {modelChoices.map((m) => (
-                  <option key={m} value={m} />
+              <select
+                value={modelSelectValue}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (v === "") setModelKey("");
+                  else if (v === "__custom__") {
+                    if (modelPickList.includes(modelKey.trim())) setModelKey("");
+                  } else setModelKey(v);
+                }}
+              >
+                <option value="">All models</option>
+                {modelPickList.map((m) => (
+                  <option key={m} value={m} title={m}>
+                    {m.length > 72 ? `${m.slice(0, 34)}…${m.slice(-28)}` : m}
+                  </option>
                 ))}
-              </datalist>
+                <option value="__custom__">Custom key…</option>
+              </select>
+              {(modelSelectValue === "__custom__" ||
+                (modelKey.trim() !== "" && !modelPickList.includes(modelKey.trim()))) && (
+                <input
+                  style={{ marginTop: "0.35rem" }}
+                  value={modelKey}
+                  onChange={(e) => setModelKey(e.target.value)}
+                  placeholder="matches primary or active_models_json"
+                />
+              )}
             </label>
             <span className="muted" style={{ alignSelf: "flex-end", fontSize: "0.85rem" }}>
               {bucketLabel}

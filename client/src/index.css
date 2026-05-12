@@ -712,6 +712,29 @@ a.topnav-link.active .nav-ico {
   max-width: 720px;
 }
 
+.info-page {
+  max-width: 880px;
+  width: 100%;
+  margin-inline: auto;
+}
+
+.path-prefix-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.35rem;
+}
+.path-prefix-chips .segment {
+  font-size: 0.72rem;
+  padding: 0.22rem 0.45rem;
+}
+
+.log-source-chips .segment {
+  font-size: 0.72rem;
+  padding: 0.22rem 0.45rem;
+}
+
 .page-title {
   font-size: 1.45rem;
   font-weight: 700;
@@ -1023,6 +1046,45 @@ html[data-theme="light"] .card::before {
 .models-hub-key {
   font-size: 0.72rem;
   word-break: break-all;
+}
+
+.models-hub-row-stack {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.models-hf-card {
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  padding: 0.45rem 0.55rem;
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg-soft));
+  max-width: min(100%, 420px);
+}
+.models-hf-card-title {
+  font-weight: 650;
+  font-size: 0.78rem;
+  color: var(--text);
+}
+.models-hf-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.65rem;
+  margin-top: 0.2rem;
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+.models-hf-card-link {
+  display: inline-block;
+  margin-top: 0.35rem;
+  font-size: 0.72rem;
+  font-weight: 650;
+  color: var(--accent);
+  text-decoration: none;
+}
+.models-hf-card-link:hover {
+  text-decoration: underline;
 }
 
 .bottombar-lms {

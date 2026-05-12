@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { apiFetch } from "../lib/api";
+import { guessHfRepoIdFromPath } from "../lib/guessHfRepoId";
 import { extractLoadedModelKeys } from "../lib/psKeys";
 import { DownloadModelsPanel } from "../components/DownloadModelsPanel";
 import { PanelHelp } from "../components/PanelHelp";
@@ -55,6 +56,24 @@ function pathLooksLoaded(path: string, loadedKeys: string[]): boolean {
   });
 }
 
+function hfCardSummary(meta: unknown): {
+  title: string;
+  pipeline?: string;
+  likes?: number;
+  downloads?: string;
+} | null {
+  if (!meta || typeof meta !== "object") return null;
+  const o = meta as Record<string, unknown>;
+  if ("error" in o) return null;
+  const id = typeof o.id === "string" ? o.id : "";
+  if (!id) return null;
+  const pipeline = typeof o.pipeline_tag === "string" ? o.pipeline_tag : undefined;
+  const likes = typeof o.likes === "number" ? o.likes : undefined;
+  const downloads =
+    typeof o.downloads === "number" ? o.downloads.toLocaleString() : undefined;
+  return { title: id, pipeline, likes, downloads };
+}
+
 export default function Models() {
   const [search, setSearch] = useSearchParams();
   const tabRaw = (search.get("tab") ?? "loaded").toLowerCase();
@@ -77,6 +96,8 @@ export default function Models() {
   const [showRaw, setShowRaw] = useState(false);
   const [removePath, setRemovePath] = useState("");
   const [libQuery, setLibQuery] = useState("");
+  const [hfById, setHfById] = useState<Record<string, unknown>>({});
+  const [hfErr, setHfErr] = useState<string | null>(null);
   const [loadForm, setLoadForm] = useState<LoadForm>({
     modelKey: "",
     gpu: "",
@@ -132,6 +153,39 @@ export default function Models() {
     if (!q) return diskPaths;
     return diskPaths.filter((p) => p.toLowerCase().includes(q));
   }, [diskPaths, libQuery]);
+
+  useEffect(() => {
+    if (tab !== "library") return;
+    const ac = new AbortController();
+    const ids = [
+      ...new Set(
+        filteredLibrary
+          .map((p) => guessHfRepoIdFromPath(p))
+          .filter((x): x is string => Boolean(x))
+      ),
+    ].slice(0, 24);
+    if (ids.length === 0) {
+      setHfById({});
+      setHfErr(null);
+    } else {
+      setHfErr(null);
+      void (async () => {
+        try {
+          const res = await apiFetch<{ results: Record<string, unknown> }>("/api/hf/models/resolve", {
+            method: "POST",
+            json: { ids },
+            signal: ac.signal,
+          });
+          if (!ac.signal.aborted) setHfById(res.results);
+        } catch (e) {
+          if (ac.signal.aborted) return;
+          setHfById({});
+          setHfErr(e instanceof Error ? e.message : String(e));
+        }
+      })();
+    }
+    return () => ac.abort();
+  }, [tab, filteredLibrary]);
 
   const pretty = useMemo(() => JSON.stringify({ ls, ps }, null, 2), [ls, ps]);
 
@@ -354,6 +408,11 @@ export default function Models() {
             Filter paths
             <input value={libQuery} onChange={(e) => setLibQuery(e.target.value)} placeholder="Substring match" />
           </label>
+          {hfErr && (
+            <p className="muted" style={{ marginTop: "0.5rem", fontSize: "0.82rem" }}>
+              Hugging Face metadata: {hfErr}
+            </p>
+          )}
           {filteredLibrary.length === 0 ? (
             <p className="muted" style={{ marginTop: "0.65rem" }}>
               No paths match.
@@ -362,13 +421,41 @@ export default function Models() {
             <ul className="models-hub-list" style={{ marginTop: "0.65rem" }}>
               {filteredLibrary.map((p) => {
                 const loaded = pathLooksLoaded(p, loadedKeys);
+                const repo = guessHfRepoIdFromPath(p);
+                const hf = repo ? hfById[repo] : undefined;
+                const hfSum = hfCardSummary(hf);
                 return (
                   <li key={p} className="models-hub-row">
-                    <div>
-                      {loaded && <span className="models-hub-badge">Loaded</span>}
-                      <code className="models-hub-key" title={p}>
-                        {p.length > 96 ? `${p.slice(0, 46)}…${p.slice(-36)}` : p}
-                      </code>
+                    <div className="models-hub-row-stack">
+                      <div>
+                        {loaded && <span className="models-hub-badge">Loaded</span>}
+                        <code className="models-hub-key" title={p}>
+                          {p.length > 96 ? `${p.slice(0, 46)}…${p.slice(-36)}` : p}
+                        </code>
+                      </div>
+                      {repo && (
+                        <div className="muted" style={{ fontSize: "0.72rem" }}>
+                          HF guess: <code>{repo}</code>
+                        </div>
+                      )}
+                      {hfSum && (
+                        <div className="models-hf-card">
+                          <div className="models-hf-card-title">{hfSum.title}</div>
+                          <div className="models-hf-card-meta">
+                            {hfSum.pipeline && <span>{hfSum.pipeline}</span>}
+                            {hfSum.likes != null && <span>{hfSum.likes.toLocaleString()} likes</span>}
+                            {hfSum.downloads && <span>{hfSum.downloads} dl</span>}
+                          </div>
+          <a
+                            className="models-hf-card-link"
+                            href={`https://huggingface.co/${hfSum.title}`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            Open on Hugging Face
+                          </a>
+                        </div>
+                      )}
                     </div>
                     <div className="row" style={{ gap: "0.35rem", flexWrap: "wrap" }}>
                       <button

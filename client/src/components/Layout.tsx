@@ -34,6 +34,7 @@ export default function Layout() {
   }, [searchParams, setSearchParams, open]);
   const title = getPageTitle(location.pathname);
   const brandGradId = `bm-${useId().replace(/:/g, "")}`;
+  const isChatRoute = location.pathname === "/chat" || location.pathname.endsWith("/chat");
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -141,7 +142,11 @@ export default function Layout() {
         <h1 id="shell-page-title" className="sr-only">
           {title}
         </h1>
-        <main className="main main-scroll flex-1" id="main-content" aria-labelledby="shell-page-title">
+        <main
+          className={cn("main main-scroll flex-1", isChatRoute && "main-chat-fill")}
+          id="main-content"
+          aria-labelledby="shell-page-title"
+        >
           <Outlet />
         </main>
       </div>

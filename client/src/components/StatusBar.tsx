@@ -36,7 +36,11 @@ export default function StatusBar() {
     m?.loadedCount != null
       ? stripCompact
         ? `${m.loadedCount} loaded`
-        : `${m.loadedCount}×${m.primaryModel ? truncateMiddle(m.primaryModel, 22) : "?"}`
+        : m.loadedCount === 1
+          ? m.primaryModel
+            ? truncateMiddle(m.primaryModel, 28)
+            : "1 model"
+          : `${m.loadedCount} models${m.primaryModel ? ` · ${truncateMiddle(m.primaryModel, 20)}` : ""}`
       : null;
   const hwShort =
     m != null && !stripHidden
@@ -97,17 +101,42 @@ export default function StatusBar() {
             </>
           ) : null}
           {!stripHidden ? (
-          <div className="flex shrink-0 items-center gap-1 whitespace-nowrap font-mono text-[0.62rem]" title="Mean tok/s over completion observations (1h / 24h)">
-            <Gauge className="h-3 w-3 text-primary" aria-hidden />
-            <span className="font-semibold text-muted-foreground/90">Ø tok/s</span>{" "}
-            <span className="tabular-nums text-foreground/90">{fmtTps(m?.avgTps1h ?? null)}</span>
-            {!stripCompact ? (
-              <>
-                <span className="text-border">/</span>
-                <span className="tabular-nums text-foreground/90">{fmtTps(m?.avgTps24h ?? null)}</span>
-              </>
-            ) : null}
-          </div>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <div
+                className="flex shrink-0 cursor-default items-center gap-1 whitespace-nowrap font-mono text-[0.62rem]"
+                title="Mean completion throughput from proxy traffic: last 1 hour vs last 24 hours (tokens per second)."
+              >
+                <Gauge className="h-3 w-3 text-primary" aria-hidden />
+                <span className="font-semibold text-muted-foreground/90">Avg tok/s</span>{" "}
+                <span className="tabular-nums text-foreground/90">
+                  1h {fmtTps(m?.avgTps1h ?? null)}
+                </span>
+                {!stripCompact ? (
+                  <>
+                    <span className="text-border">·</span>
+                    <span className="tabular-nums text-foreground/90">
+                      24h {fmtTps(m?.avgTps24h ?? null)}
+                    </span>
+                  </>
+                ) : null}
+              </div>
+            </TooltipTrigger>
+            <TooltipContent side="top" className="max-w-xs text-xs">
+              {stripCompact ? (
+                <>
+                  Mean tokens per second over completion traffic in the <strong>last hour</strong> only. Switch status
+                  bar to <strong>Full</strong> in Look &amp; feel settings to also show the 24-hour average.
+                </>
+              ) : (
+                <>
+                  Mean tokens per second over completion observations recorded by the dashboard proxy:{" "}
+                  <strong>1h</strong> = rolling last hour, <strong>24h</strong> = rolling last day. Identical values mean
+                  similar average load in both windows.
+                </>
+              )}
+            </TooltipContent>
+          </Tooltip>
           ) : null}
           {!stripHidden && loadsShort ? (
             <>
@@ -123,7 +152,9 @@ export default function StatusBar() {
                   </NavLink>
                 </TooltipTrigger>
                 <TooltipContent side="top" className="max-w-sm text-xs">
-                  Loaded models from last metric sample (see Models for inventory).
+                  {m?.loadedCount === 1
+                    ? "One model reported loaded in the latest sampler snapshot. Open Models for the full inventory."
+                    : `${m?.loadedCount ?? 0} models reported loaded; the name after the dot is the primary / first in the snapshot. Open Models for details.`}
                 </TooltipContent>
               </Tooltip>
             </>

@@ -316,8 +316,12 @@ export default function Info() {
                 </span>
               </li>
               <li>
-                When <code className="rounded bg-muted px-1 font-mono text-xs">API_KEY</code> is set, mutating routes require{" "}
-                <code className="rounded bg-muted px-1 font-mono text-xs">X-API-Key</code>; reads can be locked with{" "}
+                When <code className="rounded bg-muted px-1 font-mono text-xs">API_KEY</code> is set, mutating routes
+                expect <code className="rounded bg-muted px-1 font-mono text-xs">X-API-Key</code> unless the server
+                injects it for loopback or typical private LAN clients (disabled via{" "}
+                <code className="rounded bg-muted px-1 font-mono text-xs">LM_DASH_TRUST_PRIVATE_NETWORK_FOR_API_KEY=false</code>
+                ). With no <code className="rounded bg-muted px-1 font-mono text-xs">API_KEY</code>, mutations are
+                allowed from any client that can reach the port — bind to <code className="rounded bg-muted px-1 font-mono text-xs">127.0.0.1</code> or firewall accordingly. Reads can be locked with{" "}
                 <code className="rounded bg-muted px-1 font-mono text-xs">REQUIRE_API_KEY_FOR_READS</code>.
               </li>
               <li>

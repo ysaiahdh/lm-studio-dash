@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "../lib/api";
 import { streamDownloadSse } from "../lib/sse";
+import { guessHfRepoIdFromModelKey } from "../lib/guessHfRepoId";
 import { PanelHelp } from "./PanelHelp";
 import { help } from "../lib/helpCopy";
 import { useReportError } from "../context/ErrorToastContext";
 import { toErrMessage } from "../lib/errors";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
@@ -15,6 +17,171 @@ type HfSearchRow = {
   likes?: number;
   downloads?: number;
 };
+
+/** First search token as a Hub `org/model` id (paths and blocked orgs match Models rules). */
+export function parseHfModelIdQuery(raw: string): string | null {
+  const head = (raw.trim().split(/[\s,]+/)[0] ?? "").trim();
+  if (!head) return null;
+  return guessHfRepoIdFromModelKey(head);
+}
+
+type HfCardVm = {
+  id: string;
+  href: string;
+  pipeline?: string;
+  library?: string;
+  likes?: number;
+  downloads?: number;
+  gated?: boolean;
+  safetensorsLine?: string;
+  tagSample: string[];
+  siblingCount?: number;
+  license?: string;
+  languages?: string[];
+};
+
+function vmFromHfApi(data: Record<string, unknown>): HfCardVm | null {
+  const id = typeof data.id === "string" ? data.id : "";
+  if (!id) return null;
+  const likes = typeof data.likes === "number" ? data.likes : undefined;
+  const downloads = typeof data.downloads === "number" ? data.downloads : undefined;
+  const pipeline = typeof data.pipeline_tag === "string" ? data.pipeline_tag : undefined;
+  const library = typeof data.library_name === "string" ? data.library_name : undefined;
+  const gated = data.gated === true;
+  const tags = Array.isArray(data.tags)
+    ? data.tags.filter((x): x is string => typeof x === "string")
+    : [];
+  const siblingCount = Array.isArray(data.siblings) ? data.siblings.length : undefined;
+
+  let safetensorsLine: string | undefined;
+  const st = data.safetensors;
+  if (st && typeof st === "object") {
+    const o = st as { parameters?: Record<string, unknown>; total?: number };
+    const parts: string[] = [];
+    if (o.parameters && typeof o.parameters === "object") {
+      for (const [k, v] of Object.entries(o.parameters).slice(0, 4)) {
+        parts.push(`${k}: ${typeof v === "number" ? v.toLocaleString() : String(v)}`);
+      }
+    }
+    if (typeof o.total === "number" && Number.isFinite(o.total)) {
+      parts.push(`total ~${(o.total / 1e9).toFixed(2)}B params`);
+    }
+    if (parts.length) safetensorsLine = parts.join(" · ");
+  }
+
+  let license: string | undefined;
+  let languages: string[] | undefined;
+  const cd = data.cardData;
+  if (cd && typeof cd === "object") {
+    const c = cd as Record<string, unknown>;
+    if (typeof c.license === "string") license = c.license;
+    if (Array.isArray(c.language)) {
+      languages = c.language.filter((x): x is string => typeof x === "string");
+    }
+  }
+
+  return {
+    id,
+    href: `https://huggingface.co/${encodeURI(id)}`,
+    pipeline,
+    library,
+    likes,
+    downloads,
+    gated,
+    safetensorsLine,
+    tagSample: tags.slice(0, 14),
+    siblingCount,
+    license,
+    languages,
+  };
+}
+
+function HfModelSideCard({
+  vm,
+  loading,
+  error,
+  modelIdHint,
+}: {
+  vm: HfCardVm | null;
+  loading: boolean;
+  error: string | null;
+  modelIdHint: string | null;
+}) {
+  return (
+    <Card className="border-border/80 shadow-sm lg:sticky lg:top-4">
+      <CardHeader className="space-y-1 pb-3">
+        <CardTitle className="text-base">Model card</CardTitle>
+        <p className="text-sm text-muted-foreground">
+          From the public{" "}
+          <a className="text-primary underline-offset-2 hover:underline" href="https://huggingface.co/docs/api">
+            Hugging Face Hub API
+          </a>{" "}
+          (<code className="text-xs">/api/models/…</code>), updated as you type a valid <code className="text-xs">org/model</code> id.
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-3 pt-0">
+        {!modelIdHint && !loading && (
+          <p className="text-sm text-muted-foreground">
+            Type or pick a catalog id like <code className="text-xs">microsoft/phi-2</code> to load the card.
+          </p>
+        )}
+        {loading && (
+          <p className="text-sm text-muted-foreground" aria-live="polite">
+            Loading Hub metadata…
+          </p>
+        )}
+        {error && !loading && (
+          <p className="text-sm text-amber-800 dark:text-amber-300" role="alert">
+            {error}
+          </p>
+        )}
+        {vm && !loading && (
+          <div className="models-hf-card max-w-none">
+            <div className="models-hf-card-title">{vm.id}</div>
+            <div className="models-hf-card-meta">
+              {vm.pipeline && <span>{vm.pipeline}</span>}
+              {vm.library && <span>{vm.library}</span>}
+              {vm.likes != null && <span>{vm.likes.toLocaleString()} likes</span>}
+              {vm.downloads != null && <span>{vm.downloads.toLocaleString()} downloads</span>}
+              {vm.siblingCount != null && <span>{vm.siblingCount} files</span>}
+              {vm.gated && <span className="text-amber-700 dark:text-amber-400">Gated</span>}
+            </div>
+            {vm.safetensorsLine && (
+              <p className="mt-2 text-[0.7rem] leading-snug text-muted-foreground">{vm.safetensorsLine}</p>
+            )}
+            {(vm.license || (vm.languages && vm.languages.length > 0)) && (
+              <p className="mt-1.5 text-[0.7rem] leading-snug text-muted-foreground">
+                {vm.license && (
+                  <>
+                    License: <span className="text-foreground">{vm.license}</span>
+                  </>
+                )}
+                {vm.license && vm.languages && vm.languages.length > 0 ? " · " : null}
+                {vm.languages && vm.languages.length > 0 && (
+                  <>
+                    Languages: <span className="text-foreground">{vm.languages.slice(0, 6).join(", ")}</span>
+                  </>
+                )}
+              </p>
+            )}
+            {vm.tagSample.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1">
+                {vm.tagSample.map((tag) => (
+                  <Badge key={tag} variant="outline" className="font-normal text-[0.65rem]">
+                    {tag}
+                  </Badge>
+                ))}
+              </div>
+            )}
+            <a className="models-hf-card-link" href={vm.href} target="_blank" rel="noreferrer">
+              Open on Hugging Face
+            </a>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
 
 /** Hugging Face / `lms get` download UI. */
 export function DownloadModelsPanel() {
@@ -26,57 +193,86 @@ export function DownloadModelsPanel() {
   const [minFreeGb, setMinFreeGb] = useState("8");
   const [log, setLog] = useState("");
   const [busy, setBusy] = useState(false);
-  const [hfMeta, setHfMeta] = useState<string>("");
+  const [hfPayload, setHfPayload] = useState<Record<string, unknown> | null>(null);
+  const [hfLoading, setHfLoading] = useState(false);
+  const [hfErr, setHfErr] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<HfSearchRow[]>([]);
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [suggestLoading, setSuggestLoading] = useState(false);
 
-  const lookupHf = async () => {
-    setHfMeta("");
-    try {
-      const id = name.trim();
-      if (!id) throw new Error("Enter a model id");
-      const q = new URLSearchParams({ id });
-      const data = await apiFetch<Record<string, unknown>>(`/api/hf/model?${q}`);
-      const size =
-        typeof data.safetensors === "object" && data.safetensors
-          ? (data.safetensors as { total?: number }).total
-          : undefined;
-      setHfMeta(
-        JSON.stringify(
-          {
-            id: data.id,
-            pipeline_tag: data.pipeline_tag,
-            safetensors_total: size,
-            downloads: data.downloads,
-          },
-          null,
-          2
-        )
-      );
-    } catch (e) {
-      reportError(toErrMessage(e), { title: "HF metadata" });
-    }
-  };
+  const hfVm = hfPayload ? vmFromHfApi(hfPayload) : null;
+  const normId = parseHfModelIdQuery(name);
 
-  const runSearch = useCallback(async (q: string) => {
-    const t = q.trim();
-    if (t.length < 2) {
-      setSuggestions([]);
+  const fetchHfCard = useCallback(
+    async (id: string, opts?: { signal?: AbortSignal; toastOnError?: boolean }) => {
+      setHfLoading(true);
+      setHfErr(null);
+      try {
+        const q = new URLSearchParams({ id });
+        const data = await apiFetch<Record<string, unknown>>(`/api/hf/model?${q}`, { signal: opts?.signal });
+        if (typeof data.error === "string") throw new Error(data.error);
+        setHfPayload(data);
+      } catch (e) {
+        if (opts?.signal?.aborted) return;
+        setHfPayload(null);
+        const msg = toErrMessage(e);
+        setHfErr(msg);
+        if (opts?.toastOnError) reportError(msg, { title: "HF metadata" });
+      } finally {
+        if (!opts?.signal?.aborted) setHfLoading(false);
+      }
+    },
+    [reportError]
+  );
+
+  useEffect(() => {
+    const norm = parseHfModelIdQuery(name);
+    if (!norm) {
+      setHfPayload(null);
+      setHfErr(null);
+      setHfLoading(false);
       return;
     }
-    setSuggestLoading(true);
-    try {
-      const params = new URLSearchParams({ q: t, limit: "15" });
-      const res = await apiFetch<{ models: HfSearchRow[] }>(`/api/hf/models/search?${params}`);
-      setSuggestions(Array.isArray(res.models) ? res.models : []);
-    } catch (e) {
-      setSuggestions([]);
-      reportError(toErrMessage(e), { title: "HF search" });
-    } finally {
-      setSuggestLoading(false);
+    const ac = new AbortController();
+    const tid = window.setTimeout(() => {
+      void fetchHfCard(norm, { signal: ac.signal });
+    }, 480);
+    return () => {
+      ac.abort();
+      window.clearTimeout(tid);
+    };
+  }, [name, fetchHfCard]);
+
+  const lookupHf = async () => {
+    const id = parseHfModelIdQuery(name);
+    if (!id) {
+      reportError("Enter a Hub model id as org/model (e.g. microsoft/phi-2).", { title: "HF metadata" });
+      return;
     }
-  }, [reportError]);
+    await fetchHfCard(id, { toastOnError: true });
+  };
+
+  const runSearch = useCallback(
+    async (q: string) => {
+      const t = q.trim();
+      if (t.length < 2) {
+        setSuggestions([]);
+        return;
+      }
+      setSuggestLoading(true);
+      try {
+        const params = new URLSearchParams({ q: t, limit: "15" });
+        const res = await apiFetch<{ models: HfSearchRow[] }>(`/api/hf/models/search?${params}`);
+        setSuggestions(Array.isArray(res.models) ? res.models : []);
+      } catch (e) {
+        setSuggestions([]);
+        reportError(toErrMessage(e), { title: "HF search" });
+      } finally {
+        setSuggestLoading(false);
+      }
+    },
+    [reportError]
+  );
 
   useEffect(() => {
     const t = name.trim();
@@ -125,7 +321,13 @@ export function DownloadModelsPanel() {
   };
 
   return (
-    <div ref={rootRef} className="grid gap-4 lg:grid-cols-[1fr_1fr] lg:gap-6 lg:items-start">
+    <div
+      ref={rootRef}
+      className={cn(
+        "grid gap-4 grid-cols-1 items-start",
+        "lg:grid-cols-[minmax(0,1.05fr)_minmax(240px,320px)_minmax(0,1fr)] lg:gap-6"
+      )}
+    >
       <Card className="overflow-visible border-border/80 shadow-sm">
         <CardHeader className="space-y-1 pb-3">
           <div className="flex items-start justify-between gap-2">
@@ -133,7 +335,8 @@ export function DownloadModelsPanel() {
             <PanelHelp content={help.downloadsStream} label="About downloads" />
           </div>
           <p className="text-sm text-muted-foreground">
-            Search picks from the public HF catalog; <code className="text-xs">lms get</code> streams below.
+            Search picks from the public HF catalog; <code className="text-xs">lms get</code> streams in the last
+            column. The <strong>model card</strong> uses the same Hub metadata as the Models library.
           </p>
         </CardHeader>
         <CardContent className="space-y-4 pt-0">
@@ -225,17 +428,10 @@ export function DownloadModelsPanel() {
               {busy ? "Downloading…" : "Start download"}
             </Button>
           </div>
-
-          {hfMeta && (
-            <div>
-              <p className="text-xs font-medium text-muted-foreground">Model JSON (snippet)</p>
-              <pre className="log mt-1 max-h-40 overflow-auto rounded-md border bg-muted/30 p-2 text-[0.72rem]">
-                {hfMeta}
-              </pre>
-            </div>
-          )}
         </CardContent>
       </Card>
+
+      <HfModelSideCard vm={hfVm} loading={hfLoading} error={hfErr} modelIdHint={normId} />
 
       <Card className="border-border/80 shadow-sm">
         <CardHeader className="pb-3">

@@ -1,15 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { apiFetch } from "../lib/api";
 import { dedupeQuantVariantPaths, resolveBareModelKeyToQuantDiskPath } from "../lib/dedupeModelPaths";
 import { clampContextTokens } from "../lib/contextClamp";
-import { guessHfRepoIdFromPath } from "../lib/guessHfRepoId";
+import { dedupeLoadedModelKeys, resolveModelKeyFromLsCatalog } from "../lib/resolveLmsModelKey";
+import { guessHfRepoIdFromPath, guessHfRepoIdFromModelKey } from "../lib/guessHfRepoId";
 import { parseLoadEstimateText } from "../lib/parseLoadEstimate";
 import { extractLoadedModelKeys } from "../lib/psKeys";
+import { copyToClipboard } from "../lib/clipboard";
+import { getLoadedModelContextFromPs } from "../lib/psLoadedDetails";
 import { DownloadModelsPanel } from "../components/DownloadModelsPanel";
 import { PanelHelp } from "../components/PanelHelp";
 import { help } from "../lib/helpCopy";
-import { useReportError } from "../context/ErrorToastContext";
+import { useReportError, useReportSuccess } from "../context/ErrorToastContext";
 import { toErrMessage } from "../lib/errors";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -94,22 +97,26 @@ function parseTab(raw: string | null): Tab {
 
 function mergeEstimateIntoForm(
   prev: LoadForm,
-  parsed: ReturnType<typeof parseLoadEstimateText>
+  parsed: ReturnType<typeof parseLoadEstimateText>,
+  hfClamp?: { min: number; max: number } | null
 ): LoadForm {
   const next = { ...prev };
   if (parsed.gpu?.trim()) next.gpu = parsed.gpu.trim();
-  if (parsed.parallel?.trim()) next.parallel = parsed.parallel.trim();
   if (parsed.ttl?.trim()) next.ttl = parsed.ttl.trim();
   if (parsed.identifier?.trim()) next.identifier = parsed.identifier.trim();
   if (parsed.contextLength?.trim()) {
-    const pn = Number(parsed.contextLength.replace(/,/g, ""));
+    let pn = Number(parsed.contextLength.replace(/,/g, ""));
+    if (hfClamp && hfClamp.max > 0 && Number.isFinite(pn)) {
+      const lo = hfClamp.min > 0 ? hfClamp.min : 1;
+      pn = Math.min(hfClamp.max, Math.max(lo, Math.round(pn)));
+    }
     const curTrim = prev.contextLength.trim();
     const cn = curTrim ? Number(curTrim.replace(/,/g, "")) : NaN;
     if (Number.isFinite(pn) && (!curTrim || !Number.isFinite(cn) || pn >= cn)) {
       next.contextLength = String(pn);
     }
   }
-  if (!next.gpu.trim() && (parsed.contextLength || parsed.parallel)) {
+  if (!next.gpu.trim() && parsed.contextLength) {
     next.gpu = "max";
   }
   return next;
@@ -117,6 +124,7 @@ function mergeEstimateIntoForm(
 
 export default function Models() {
   const reportError = useReportError();
+  const reportSuccess = useReportSuccess();
   const location = useLocation();
   const [search, setSearch] = useSearchParams();
   const tabRaw = (search.get("tab") ?? "loaded").toLowerCase();
@@ -162,7 +170,7 @@ export default function Models() {
     contextLength: "",
     contextMin: "",
     contextMax: "",
-    parallel: "",
+    parallel: "1",
     ttl: "",
     identifier: "",
     estimateOnly: false,
@@ -187,7 +195,7 @@ export default function Models() {
           contextLength: d.contextLength != null ? String(d.contextLength) : f.contextLength,
           contextMin: d.contextLengthMin != null ? String(d.contextLengthMin) : f.contextMin,
           contextMax: d.contextLengthMax != null ? String(d.contextLengthMax) : f.contextMax,
-          parallel: d.parallel != null ? String(d.parallel) : f.parallel,
+          parallel: d.parallel != null ? String(d.parallel) : f.parallel.trim() || "1",
           ttl: d.ttl != null ? String(d.ttl) : f.ttl,
           identifier: d.identifier ?? f.identifier,
         };
@@ -201,7 +209,63 @@ export default function Models() {
     void refresh();
   }, [refresh]);
 
-  const loadedKeys = useMemo(() => extractLoadedModelKeys(ps), [ps]);
+  const loadedKeys = useMemo(
+    () => dedupeLoadedModelKeys(extractLoadedModelKeys(ps), ls),
+    [ps, ls]
+  );
+
+  const loadedContextByKey = useMemo(() => {
+    const m = new Map<string, number | null>();
+    for (const k of loadedKeys) {
+      m.set(k, getLoadedModelContextFromPs(ps, k));
+    }
+    return m;
+  }, [ps, loadedKeys]);
+
+  const copyLoadedModelId = useCallback(
+    async (k: string) => {
+      const ok = await copyToClipboard(k);
+      if (ok) {
+        const preview = k.length > 56 ? `${k.slice(0, 56)}…` : k;
+        reportSuccess(`Copied model id: ${preview}`, { title: "Clipboard" });
+      } else {
+        reportError("Could not copy to clipboard.", { title: "Clipboard" });
+      }
+    },
+    [reportError, reportSuccess]
+  );
+
+  const copyLoadedContext = useCallback(
+    async (k: string) => {
+      const n = loadedContextByKey.get(k);
+      if (n == null) return;
+      const ok = await copyToClipboard(String(n));
+      if (ok) {
+        reportSuccess(`Copied context length ${n.toLocaleString()}.`, { title: "Clipboard" });
+      } else {
+        reportError("Could not copy to clipboard.", { title: "Clipboard" });
+      }
+    },
+    [loadedContextByKey, reportError, reportSuccess]
+  );
+
+  const copyLoadedModelIdAndContext = useCallback(
+    async (k: string) => {
+      const n = loadedContextByKey.get(k);
+      if (n == null) return;
+      const text = `${k}\n${n}`;
+      const ok = await copyToClipboard(text);
+      if (ok) {
+        reportSuccess(
+          `Copied model id and context (${n.toLocaleString()} tokens). Two lines for tools like Codex.`,
+          { title: "Clipboard" }
+        );
+      } else {
+        reportError("Could not copy to clipboard.", { title: "Clipboard" });
+      }
+    },
+    [loadedContextByKey, reportError, reportSuccess]
+  );
 
   const diskPaths = useMemo(() => {
     const s = new Set<string>();
@@ -215,10 +279,92 @@ export default function Models() {
     (raw: string) => {
       const t = raw.trim();
       if (!t) return t;
+      const fromCatalog = resolveModelKeyFromLsCatalog(t, ls);
+      if (fromCatalog) return fromCatalog;
       return resolveBareModelKeyToQuantDiskPath(t, diskPaths) ?? t;
     },
-    [diskPaths]
+    [ls, diskPaths]
   );
+
+  const resolvedLoadRepo = useMemo(() => {
+    const mk = loadForm.modelKey.trim();
+    if (mk.length < 2) return null;
+    return guessHfRepoIdFromModelKey(effectiveModelKeyForLms(mk));
+  }, [loadForm.modelKey, effectiveModelKeyForLms]);
+
+  const [loadCtxBounds, setLoadCtxBounds] = useState<{ min: number; max: number } | null>(null);
+  const [loadCtxBoundsErr, setLoadCtxBoundsErr] = useState<string | null>(null);
+  const latestResolvedLoadRepoRef = useRef<string | null>(null);
+  const hfCtxBoundsRef = useRef<{ min: number; max: number } | null>(null);
+  const hfFetchRepoSeq = useRef<string>("");
+  const hfAppliedBoundsForRepo = useRef<string | null>(null);
+
+  latestResolvedLoadRepoRef.current = resolvedLoadRepo;
+
+  useEffect(() => {
+    hfCtxBoundsRef.current = loadCtxBounds;
+  }, [loadCtxBounds]);
+
+  useEffect(() => {
+    if (tab !== "advanced") return;
+    const repo = resolvedLoadRepo;
+    if (!repo) {
+      setLoadCtxBounds(null);
+      setLoadCtxBoundsErr(null);
+      hfFetchRepoSeq.current = "";
+      hfAppliedBoundsForRepo.current = null;
+      return;
+    }
+
+    if (hfFetchRepoSeq.current !== repo) {
+      hfFetchRepoSeq.current = repo;
+      hfAppliedBoundsForRepo.current = null;
+    }
+
+    const ac = new AbortController();
+    const fetchRepo = repo;
+
+    void (async () => {
+      try {
+        const res = await apiFetch<{ bounds: { min: number; max: number } | null; error?: string }>(
+          "/api/hf/models/context-bounds",
+          { method: "POST", json: { id: fetchRepo }, signal: ac.signal }
+        );
+        if (ac.signal.aborted) return;
+        if (latestResolvedLoadRepoRef.current !== fetchRepo) return;
+        if (res.error) {
+          setLoadCtxBoundsErr(res.error);
+          setLoadCtxBounds(null);
+          return;
+        }
+        setLoadCtxBoundsErr(null);
+        setLoadCtxBounds(res.bounds ?? null);
+        if (res.bounds && hfAppliedBoundsForRepo.current !== fetchRepo) {
+          hfAppliedBoundsForRepo.current = fetchRepo;
+          const b = res.bounds;
+          setLoadForm((f) => {
+            const next = { ...f, contextMin: String(b.min), contextMax: String(b.max) };
+            const t = next.contextLength.trim();
+            if (t) {
+              const n = Math.floor(Number(t.replace(/,/g, "")));
+              if (Number.isFinite(n)) {
+                const c = Math.min(b.max, Math.max(b.min, n));
+                next.contextLength = String(c);
+              }
+            }
+            return next;
+          });
+        }
+      } catch (e) {
+        if (ac.signal.aborted) return;
+        if (latestResolvedLoadRepoRef.current !== fetchRepo) return;
+        setLoadCtxBounds(null);
+        setLoadCtxBoundsErr(toErrMessage(e));
+      }
+    })();
+
+    return () => ac.abort();
+  }, [tab, resolvedLoadRepo]);
 
   const filteredLibrary = useMemo(() => {
     const q = libQuery.trim().toLowerCase();
@@ -283,13 +429,13 @@ export default function Models() {
               : undefined,
             contextLengthMin: loadForm.contextMin.trim() ? Number(loadForm.contextMin) : undefined,
             contextLengthMax: loadForm.contextMax.trim() ? Number(loadForm.contextMax) : undefined,
-            parallel: loadForm.parallel.trim() ? Number(loadForm.parallel) : undefined,
+            parallel: loadForm.parallel.trim() ? Number(loadForm.parallel) : 1,
             ttl: loadForm.ttl.trim() ? Number(loadForm.ttl) : undefined,
             identifier: loadForm.identifier.trim() || undefined,
           },
         },
       });
-      setMsg("Saved default load options to server.");
+      reportSuccess("Default load options saved to server.", { title: "Models" });
       await refresh();
     } catch (e) {
       reportError(toErrMessage(e), { title: "Models" });
@@ -312,14 +458,27 @@ export default function Models() {
         loadForm.contextMax
       );
       if (ctx != null) body.contextLength = ctx;
-      if (loadForm.parallel.trim()) body.parallel = Number(loadForm.parallel);
+      const parallelStr = loadForm.parallel.trim() || "1";
+      const parallelNum = Number(parallelStr);
+      if (Number.isFinite(parallelNum) && parallelNum > 0) body.parallel = parallelNum;
       if (loadForm.ttl.trim()) body.ttl = Number(loadForm.ttl);
       if (loadForm.identifier.trim()) body.identifier = loadForm.identifier.trim();
       const res = await apiFetch<{ code: number | null; stderr?: string }>(
         "/api/lms/load",
         { method: "POST", json: body }
       );
-      setMsg(`load exit code: ${res.code}`);
+      if (res.code != null && res.code !== 0) {
+        reportError(res.stderr?.trim() || `lms load exited with code ${res.code}`, {
+          title: loadForm.estimateOnly ? "Load estimate" : "Load model",
+        });
+        return;
+      }
+      reportSuccess(
+        loadForm.estimateOnly
+          ? `Estimate ready for ${mk}.`
+          : `Loaded ${mk}.`,
+        { title: loadForm.estimateOnly ? "Load estimate" : "Load model" }
+      );
       if (mk && !loadForm.estimateOnly) await pushRecent(mk);
       await refresh();
     } catch (e) {
@@ -330,11 +489,17 @@ export default function Models() {
   const doUnloadOne = async (modelKey: string) => {
     setMsg(null);
     try {
-      const res = await apiFetch<{ code: number | null }>("/api/lms/unload", {
+      const res = await apiFetch<{ code: number | null; stderr?: string }>("/api/lms/unload", {
         method: "POST",
         json: { modelKey },
       });
-      setMsg(`unload exit code: ${res.code}`);
+      if (res.code != null && res.code !== 0) {
+        reportError(res.stderr?.trim() || `lms unload exited with code ${res.code}`, {
+          title: "Unload model",
+        });
+        return;
+      }
+      reportSuccess(`Unloaded ${modelKey}.`, { title: "Unload model" });
       await refresh();
     } catch (e) {
       reportError(toErrMessage(e), { title: "Models" });
@@ -345,11 +510,17 @@ export default function Models() {
     if (!window.confirm("Unload all models from LM Studio?")) return;
     setMsg(null);
     try {
-      const res = await apiFetch<{ code: number | null }>("/api/lms/unload", {
+      const res = await apiFetch<{ code: number | null; stderr?: string }>("/api/lms/unload", {
         method: "POST",
         json: { all: true },
       });
-      setMsg(`unload all exit code: ${res.code}`);
+      if (res.code != null && res.code !== 0) {
+        reportError(res.stderr?.trim() || `lms unload exited with code ${res.code}`, {
+          title: "Unload all",
+        });
+        return;
+      }
+      reportSuccess("All models unloaded.", { title: "Unload all" });
       await refresh();
     } catch (e) {
       reportError(toErrMessage(e), { title: "Models" });
@@ -372,19 +543,21 @@ export default function Models() {
           `/api/lms/load-estimate?${q.toString()}`
         );
         const combined = (res.stdout || "") + (res.stderr || "");
-        setLoadForm((f) => mergeEstimateIntoForm(f, parseLoadEstimateText(combined)));
-        if (opts?.announce)
-          setMsg(
+        setLoadForm((f) => mergeEstimateIntoForm(f, parseLoadEstimateText(combined), hfCtxBoundsRef.current));
+        if (opts?.announce) {
+          reportSuccess(
             resolved !== mk
               ? `Form updated from estimate (using disk path ${resolved}).`
-              : "Form updated from load estimate (parsed where possible)."
+              : "Form updated from load estimate (parsed where possible).",
+            { title: "Load estimate" }
           );
+        }
       } catch (e) {
         if (opts?.announce)
           reportError(toErrMessage(e), { title: "Load estimate" });
       }
     },
-    [loadForm.modelKey, reportError, effectiveModelKeyForLms]
+    [loadForm.modelKey, reportError, reportSuccess, effectiveModelKeyForLms]
   );
 
   useEffect(() => {
@@ -404,7 +577,7 @@ export default function Models() {
           );
           if (ac.signal.aborted) return;
           const combined = (res.stdout || "") + (res.stderr || "");
-          setLoadForm((f) => mergeEstimateIntoForm(f, parseLoadEstimateText(combined)));
+          setLoadForm((f) => mergeEstimateIntoForm(f, parseLoadEstimateText(combined), hfCtxBoundsRef.current));
         } catch {
           /* silent autofill */
         }
@@ -426,7 +599,11 @@ export default function Models() {
       const res = await apiFetch<{ stdout?: string; stderr?: string }>(
         `/api/lms/load-estimate?${q.toString()}`
       );
-      setMsg((res.stdout || "") + (res.stderr || ""));
+      const out = (res.stdout || "") + (res.stderr || "");
+      setMsg(out.trim() ? out : "(empty estimate output)");
+      reportSuccess("Estimate finished. Full output is in the message area at the top of this tab.", {
+        title: "Load estimate",
+      });
     } catch (e) {
       reportError(toErrMessage(e), { title: "Load estimate" });
     }
@@ -442,7 +619,7 @@ export default function Models() {
         method: "POST",
         json: { absolutePath: target },
       });
-      setMsg("Removed path (if it existed).");
+      reportSuccess("Removed path (if it existed).", { title: "Models" });
       await refresh();
     } catch (e) {
       reportError(toErrMessage(e), { title: "Models" });
@@ -491,35 +668,94 @@ export default function Models() {
 
             <TabsContent value="loaded" className="mt-0 outline-none">
               <div className="card">
-                <div className="chart-title-row">
-                  <h3 className="m-0 text-base font-semibold">Loaded in LM Studio</h3>
-                  <PanelHelp content={invHelp} label="About loaded models" />
-                </div>
-                {loadedKeys.length === 0 ? (
-                  <p className="muted mt-3 text-sm">
-                    Nothing reported from <code>lms ps</code>. Load a model from On disk or Advanced.
-                  </p>
-                ) : (
-                  <>
-                    <div className="mt-2 flex justify-end">
-                      <button type="button" className="danger" onClick={() => void doUnloadAll()}>
+                <div className="flex flex-col gap-4">
+                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-3 border-b border-border/50 pb-3">
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                      <h3 className="m-0 text-base font-semibold leading-tight">Loaded in LM Studio</h3>
+                      <PanelHelp content={invHelp} label="About loaded models" />
+                    </div>
+                    {loadedKeys.length > 0 ? (
+                      <button type="button" className="danger shrink-0" onClick={() => void doUnloadAll()}>
                         Unload all
                       </button>
-                    </div>
-                    <ul className="models-hub-list mt-2">
-                      {loadedKeys.map((k) => (
-                        <li key={k} className="models-hub-row">
-                          <code className="models-hub-key" title={k}>
-                            {k}
-                          </code>
-                          <button type="button" className="danger" onClick={() => void doUnloadOne(k)}>
-                            Unload
-                          </button>
-                        </li>
-                      ))}
+                    ) : null}
+                  </div>
+                  {loadedKeys.length > 0 ? (
+                    <p className="muted m-0 text-[0.78rem]">
+                      Use <strong>Copy id</strong> for Codex <code>/model</code>. Context length is taken from{" "}
+                      <code>lms ps</code> when the JSON includes it; otherwise context copy actions stay disabled.
+                    </p>
+                  ) : null}
+                  {loadedKeys.length === 0 ? (
+                    <p className="muted text-sm">
+                      Nothing reported from <code>lms ps</code>. Load a model from On disk or Advanced.
+                    </p>
+                  ) : (
+                    <ul className="models-hub-list">
+                      {loadedKeys.map((k) => {
+                        const ctx = loadedContextByKey.get(k) ?? null;
+                        return (
+                          <li key={k} className="models-hub-row">
+                            <div className="models-hub-row-stack">
+                              <code className="models-hub-key min-w-0" title={k}>
+                                {k}
+                              </code>
+                              {ctx != null ? (
+                                <p className="muted m-0 text-[0.72rem]">
+                                  Context (from <code>lms ps</code>): {ctx.toLocaleString()} tokens
+                                </p>
+                              ) : null}
+                            </div>
+                            <div className="flex flex-wrap items-center justify-end gap-1.5">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-8 shrink-0 text-xs"
+                                onClick={() => void copyLoadedModelId(k)}
+                              >
+                                Copy id
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-8 shrink-0 text-xs"
+                                disabled={ctx == null}
+                                title={
+                                  ctx == null
+                                    ? "No context length found in lms ps JSON for this model"
+                                    : "Copy token count only"
+                                }
+                                onClick={() => void copyLoadedContext(k)}
+                              >
+                                Copy ctx
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-8 shrink-0 text-xs"
+                                disabled={ctx == null}
+                                title={
+                                  ctx == null
+                                    ? "No context length found in lms ps JSON for this model"
+                                    : "Two lines: model id, then context tokens"
+                                }
+                                onClick={() => void copyLoadedModelIdAndContext(k)}
+                              >
+                                Copy both
+                              </Button>
+                              <button type="button" className="danger shrink-0" onClick={() => void doUnloadOne(k)}>
+                                Unload
+                              </button>
+                            </div>
+                          </li>
+                        );
+                      })}
                     </ul>
-                  </>
-                )}
+                  )}
+                </div>
               </div>
             </TabsContent>
 
@@ -641,10 +877,12 @@ export default function Models() {
                   </div>
                   <p className="muted text-[0.78rem] leading-relaxed">
                     After you enter a model key, an estimate runs automatically (debounced) while you stay on this tab;
-                    GPU, context length, and parallel fill when <code>lms load --estimate-only</code> output matches
-                    common patterns. Use &quot;Fill from estimate&quot; for an immediate refresh. If your repo id has no{" "}
-                    <code>@quant</code> suffix but <code>lms ls</code> shows exactly one matching folder with{" "}
-                    <code>@…</code> on disk, load/estimate use that full path automatically.
+                    GPU and <strong>target</strong> context length fill when <code>lms load --estimate-only</code> output
+                    matches common patterns (target is clamped to HF min/max when loaded). Parallel defaults to{" "}
+                    <strong>1</strong> and is not overwritten by the estimate. Use &quot;Fill from estimate&quot; for an
+                    immediate refresh. If your repo id has no <code>@quant</code> suffix but <code>lms ls</code> shows
+                    exactly one matching folder with <code>@…</code> on disk, load/estimate use that full path
+                    automatically.
                   </p>
                   <div className="grid gap-2">
                     <label>
@@ -670,9 +908,24 @@ export default function Models() {
                         Context (tokens)
                       </p>
                       <p className="mb-3 text-[0.78rem] leading-snug text-muted-foreground">
-                        <code>lms load</code> accepts one <code>--context-length</code>. Target is clamped to
-                        min/max when set (inclusive).
+                        <code>lms load</code> uses one <code>--context-length</code>. <strong>Target</strong> defaults from{" "}
+                        <code>lms load --estimate-only</code> (debounced on this tab) and is clamped to min/max. When
+                        the model key maps to a Hugging Face repo, <strong>min</strong> and <strong>max</strong> are
+                        filled from that repo&apos;s <code>config.json</code> (max context); you can still edit any
+                        field afterward.
                       </p>
+                      {resolvedLoadRepo && loadCtxBounds && (
+                        <p className="mb-3 text-[0.72rem] text-muted-foreground">
+                          HF <code className="text-[0.7rem]">{resolvedLoadRepo}</code>: allow{" "}
+                          {loadCtxBounds.min.toLocaleString()}–{loadCtxBounds.max.toLocaleString()} tokens (from Hub
+                          config).
+                        </p>
+                      )}
+                      {resolvedLoadRepo && loadCtxBoundsErr && (
+                        <p className="mb-3 text-[0.72rem] text-amber-700 dark:text-amber-400">
+                          HF context lookup: {loadCtxBoundsErr}
+                        </p>
+                      )}
                       <div className="grid gap-2 sm:grid-cols-3">
                         <label className="text-sm">
                           Min
@@ -716,7 +969,7 @@ export default function Models() {
                         onChange={(e) =>
                           setLoadForm((f) => ({ ...f, parallel: e.target.value }))
                         }
-                        placeholder="4"
+                        placeholder="1"
                       />
                     </label>
                     <label>

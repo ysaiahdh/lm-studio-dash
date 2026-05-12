@@ -34,6 +34,8 @@ export type RuntimeConfig = {
   telemetryEnvDefaults?: Record<string, unknown>;
   telemetryPrefKeys?: string[];
   mutationsRequireApiKey: boolean;
+  /** When API_KEY is set: server may inject it for loopback + private LAN (see LM_DASH_TRUST_PRIVATE_NETWORK_FOR_API_KEY). */
+  trustPrivateNetworkForApiKey?: boolean;
   requireApiKeyForReads: boolean;
   listenPort?: number;
 };

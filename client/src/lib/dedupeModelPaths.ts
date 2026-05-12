@@ -40,7 +40,7 @@ function leafHasQuantSuffix(leaf: string): boolean {
   return leaf !== stripLastSegmentQuantSuffix(leaf);
 }
 
-function looksLikeFilesystemPath(key: string): boolean {
+export function looksLikeFilesystemPath(key: string): boolean {
   const t = key.trim();
   return (
     t.startsWith("/") ||

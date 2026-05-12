@@ -53,6 +53,7 @@ type Config = {
   proxyLanUrls: string[] | null;
   requireApiKeyForReads: boolean;
   mutationsRequireApiKey: boolean;
+  trustPrivateNetworkForApiKey?: boolean;
   serveOnLan: boolean;
   listenHost: string;
   listenPort: number;
@@ -508,7 +509,10 @@ export function SettingsPanel() {
                 </div>
               </CardHeader>
               <CardContent className="space-y-4 p-5 pt-6 sm:p-6">
-                <Field label="Key" hint="Mutations require server API_KEY. Reads can require the same key via env.">
+                <Field
+                  label="Key"
+                  hint="When the server has API_KEY set, mutations need a matching key unless you use loopback or private LAN auto-injection (see .env.example). With no API_KEY on the server, mutations are open — use a firewall."
+                >
                   <input
                     type="password"
                     value={keyInput}
@@ -849,6 +853,11 @@ export function SettingsPanel() {
                       ({cfg.lmDashPowermetricsIntervalMs} ms, fan {cfg.lmDashPowermetricsFan})
                     </li>
                     <li>Mutations require API key: {cfg.mutationsRequireApiKey ? "yes" : "no"}</li>
+                    {cfg.mutationsRequireApiKey && cfg.trustPrivateNetworkForApiKey != null ? (
+                      <li>
+                        LAN auto API key (private ranges): {cfg.trustPrivateNetworkForApiKey ? "yes" : "no"}
+                      </li>
+                    ) : null}
                     <li>Reads require API key: {cfg.requireApiKeyForReads ? "yes" : "no"}</li>
                     <li>
                       Server appearance default:{" "}

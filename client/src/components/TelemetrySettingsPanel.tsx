@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { apiFetch } from "../lib/api";
 import { toErrMessage } from "../lib/errors";
+import { help } from "../lib/helpCopy";
+import { PanelHelp, type PanelHelpContent } from "./PanelHelp";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
@@ -101,11 +103,26 @@ function matchesEnv(
 const inputClass =
   "mt-1.5 flex h-10 w-full max-w-xs rounded-lg border border-border/80 bg-background/90 px-3 py-2 text-sm text-foreground shadow-sm outline-none transition-[border-color,box-shadow] placeholder:text-muted-foreground focus-visible:border-primary/45 focus-visible:ring-2 focus-visible:ring-primary/25";
 
-function TelemetryField({ label, hint, children }: { label: ReactNode; hint?: string; children: ReactNode }) {
+function TelemetryField({
+  label,
+  hint,
+  helpContent,
+  helpLabel,
+  children,
+}: {
+  label: ReactNode;
+  hint?: string;
+  helpContent?: PanelHelpContent;
+  helpLabel?: string;
+  children: ReactNode;
+}) {
   return (
     <div className="space-y-2">
       <div>
-        <div className="text-sm font-medium tracking-tight text-foreground">{label}</div>
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm font-medium tracking-tight text-foreground">
+          <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">{label}</span>
+          {helpContent && helpLabel ? <PanelHelp content={helpContent} label={helpLabel} /> : null}
+        </div>
         {hint ? <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{hint}</p> : null}
       </div>
       {children}
@@ -284,6 +301,8 @@ export function TelemetrySettingsPanel({
                 <OverrideHint active={pref("sampleIntervalMs")} />
               </>
             }
+            helpContent={help.telemetryFieldSampleInterval}
+            helpLabel="About sample interval"
             hint="Main sampler tick. Changes apply without restarting the server process."
           >
             <EnvLine name="SAMPLE_INTERVAL_MS" def={cfg.telemetryEnvDefaults.sampleIntervalMs} />
@@ -305,7 +324,9 @@ export function TelemetrySettingsPanel({
                 <OverrideHint active={pref("lmPollIntervalMs")} />
               </>
             }
-            hint="How often the sampler checks LM Studio (`lms ps` + `/api/v0/models`). If `LM_POLL_INTERVAL_MS` is unset in .env, the server uses at least max(sample interval, 15s) so LM is not hit every hardware tick."
+            helpContent={help.telemetryFieldLmPoll}
+            helpLabel="About LM poll interval"
+            hint="How often the sampler checks LM Studio (`lms ps` + `/api/v0/models`). If `LM_POLL_INTERVAL_MS` is unset in .env, the server uses at least max(sample interval, 30s) so LM is not hit every hardware tick."
           >
             <EnvLine name="LM_POLL_INTERVAL_MS" def={cfg.telemetryEnvDefaults.lmPollIntervalMs} />
             <input
@@ -326,6 +347,8 @@ export function TelemetrySettingsPanel({
                 <OverrideHint active={pref("lmsPsCacheMs")} />
               </>
             }
+            helpContent={help.telemetryFieldLmsPsCache}
+            helpLabel="About lms ps cache"
             hint="How long to reuse parsed loaded-model JSON between sampler ticks."
           >
             <EnvLine name="LMS_PS_CACHE_MS" def={cfg.telemetryEnvDefaults.lmsPsCacheMs} />
@@ -360,6 +383,8 @@ export function TelemetrySettingsPanel({
                 <OverrideHint active={pref("metricsJsonMaxChars")} />
               </>
             }
+            helpContent={help.telemetryFieldMetricsJsonMax}
+            helpLabel="About metrics JSON size cap"
             hint="Truncates embedded hardware JSON in each sample row when larger than this cap."
           >
             <EnvLine name="METRICS_JSON_MAX_CHARS" def={cfg.telemetryEnvDefaults.metricsJsonMaxChars} />
@@ -381,6 +406,8 @@ export function TelemetrySettingsPanel({
                 <OverrideHint active={pref("retentionDays")} />
               </>
             }
+            helpContent={help.telemetryFieldRetention}
+            helpLabel="About metrics retention"
             hint="Older metric samples may be pruned on a best-effort basis."
           >
             <EnvLine name="METRICS_RETENTION_DAYS" def={cfg.telemetryEnvDefaults.retentionDays} />
@@ -416,6 +443,8 @@ export function TelemetrySettingsPanel({
                 <OverrideHint active={pref("lmDashPowermetrics")} />
               </>
             }
+            helpContent={help.telemetryFieldPowermetrics}
+            helpLabel="About powermetrics mode"
           >
             <EnvLine name="LM_DASH_POWERMETRICS" def={cfg.telemetryEnvDefaults.lmDashPowermetrics} />
             <SegmentedTri
@@ -432,11 +461,13 @@ export function TelemetrySettingsPanel({
                 <OverrideHint active={pref("lmDashPowermetricsIntervalMs")} />
               </>
             }
+            helpContent={help.telemetryFieldPowermetricsInterval}
+            helpLabel="About powermetrics interval"
           >
             <EnvLine name="LM_DASH_POWERMETRICS_INTERVAL_MS" def={cfg.telemetryEnvDefaults.lmDashPowermetricsIntervalMs} />
             <input
               type="number"
-              min={2000}
+              min={5000}
               max={300_000}
               step={500}
               className={inputClass}
@@ -452,6 +483,8 @@ export function TelemetrySettingsPanel({
                 <OverrideHint active={pref("lmDashPowermetricsFan")} />
               </>
             }
+            helpContent={help.telemetryFieldPowermetricsFan}
+            helpLabel="About powermetrics fan sample"
             hint="Extra SMC read for fan RPM when macmon JSON does not include fans."
           >
             <EnvLine name="LM_DASH_POWERMETRICS_FAN" def={cfg.telemetryEnvDefaults.lmDashPowermetricsFan} />
@@ -484,6 +517,8 @@ export function TelemetrySettingsPanel({
                 <OverrideHint active={pref("lmDashMacmon")} />
               </>
             }
+            helpContent={help.telemetryFieldMacmon}
+            helpLabel="About macmon mode"
           >
             <EnvLine name="LM_DASH_MACMON" def={cfg.telemetryEnvDefaults.lmDashMacmon} />
             <SegmentedTri
@@ -500,11 +535,13 @@ export function TelemetrySettingsPanel({
                 <OverrideHint active={pref("lmDashMacmonIntervalMs")} />
               </>
             }
+            helpContent={help.telemetryFieldMacmonInterval}
+            helpLabel="About macmon poll interval"
           >
             <EnvLine name="LM_DASH_MACMON_INTERVAL_MS" def={cfg.telemetryEnvDefaults.lmDashMacmonIntervalMs} />
             <input
               type="number"
-              min={500}
+              min={2000}
               max={120_000}
               step={100}
               className={inputClass}
@@ -520,6 +557,8 @@ export function TelemetrySettingsPanel({
                 <OverrideHint active={pref("lmDashMacmonSampleMs")} />
               </>
             }
+            helpContent={help.telemetryFieldMacmonSample}
+            helpLabel="About macmon pipe sample window"
           >
             <EnvLine name="LM_DASH_MACMON_SAMPLE_MS" def={cfg.telemetryEnvDefaults.lmDashMacmonSampleMs} />
             <input
@@ -540,6 +579,8 @@ export function TelemetrySettingsPanel({
                 <OverrideHint active={pref("lmDashMacmonPipeSamples")} />
               </>
             }
+            helpContent={help.telemetryFieldMacmonPipeSamples}
+            helpLabel="About macmon pipe samples"
           >
             <EnvLine name="LM_DASH_MACMON_PIPE_SAMPLES" def={cfg.telemetryEnvDefaults.lmDashMacmonPipeSamples} />
             <input
@@ -560,6 +601,8 @@ export function TelemetrySettingsPanel({
                 <OverrideHint active={pref("lmDashMacmonUrl")} />
               </>
             }
+            helpContent={help.telemetryFieldMacmonUrl}
+            helpLabel="About macmon HTTP URL"
             hint="Leave empty to use the CLI only. Must be a valid URL when set."
           >
             <EnvLine name="LM_DASH_MACMON_URL" def={cfg.telemetryEnvDefaults.lmDashMacmonUrl} />
@@ -580,7 +623,12 @@ export function TelemetrySettingsPanel({
       <Card className="border-dashed border-border/80 bg-muted/10">
         <CardContent className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <p className="text-sm font-medium text-foreground">Reset all telemetry prefs</p>
+            <p className="text-sm font-medium text-foreground">
+              <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                Reset all telemetry prefs
+                <PanelHelp content={help.telemetryFieldResetAll} label="About clearing telemetry preferences" />
+              </span>
+            </p>
             <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
               Removes every telemetry key from <code className="font-mono text-[0.65rem]">server-prefs.json</code> so only
               environment variables apply.

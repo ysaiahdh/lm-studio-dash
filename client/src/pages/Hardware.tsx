@@ -62,7 +62,7 @@ type LatestRow = {
   batt_power_out_w: number | null;
 };
 
-/** Upper semicircle speedometer: 0 = left, 1 = right; needle rotates 180°. */
+/** Upper semicircle speedometer: 0 = left, 1 = right. SVG rotate() is clockwise; use negative sweep to match the upper arc (through 12 o'clock). */
 function SpeedometerGauge(props: {
   label: string;
   display: string;
@@ -80,7 +80,8 @@ function SpeedometerGauge(props: {
   const rInnerMajor = R - 12;
   const rInnerMinor = R - 8;
   const needleLen = R - 6;
-  const rotDeg = 180 * (1 - f);
+  /** Needle base along +x; rotate so tip follows the upper arc (left → top → right). */
+  const rotDeg = -180 * (1 - f);
   const rimGradId = `hw-rim-${uid}`;
 
   const tickLines: { x1: number; y1: number; x2: number; y2: number; major: boolean }[] = [];
@@ -339,7 +340,7 @@ export default function Hardware() {
     [hardwareSeries]
   );
 
-  const hasPower = useMemo(
+  const hasPowerWatts = useMemo(
     () =>
       hardwareSeries.some(
         (d) => d.pSys != null || d.pCpu != null || d.pGpu != null || d.battIn != null || d.battOut != null
@@ -352,13 +353,11 @@ export default function Hardware() {
     [hardwareSeries]
   );
 
-  const hasGpuTelemetry = useMemo(
-    () =>
-      hardwareSeries.some(
-        (d) => d.gpuUtil != null || d.gpuFan != null || d.hwCpuTemp != null || d.hwGpuTemp != null
-      ),
-    [hardwareSeries]
-  );
+  const hasFanRpm = useMemo(() => hardwareSeries.some((d) => d.gpuFan != null), [hardwareSeries]);
+
+  const showPowerChart = useMemo(() => hasPowerWatts || hasFanRpm, [hasPowerWatts, hasFanRpm]);
+
+  const hasGpuUtil = useMemo(() => hardwareSeries.some((d) => d.gpuUtil != null), [hardwareSeries]);
 
   const hasDieTemp = useMemo(
     () => hardwareSeries.some((d) => d.hwCpuTemp != null || d.hwGpuTemp != null),
@@ -392,7 +391,7 @@ export default function Hardware() {
     return [lo, hi];
   }, [hardwareSeries]);
 
-  const gpuFanYDomain = useMemo((): [number, number] => {
+  const fanRpmYDomain = useMemo((): [number, number] => {
     const ext = dataExtent(hardwareSeries, ["gpuFan"], { padRatio: 0.08 });
     if (!ext) return [0, 1];
     const [lo, hi] = ext;
@@ -521,11 +520,7 @@ export default function Hardware() {
             <SpeedometerGauge
               label="GPU"
               display={latestGpu != null ? `${latestGpu.toFixed(1)}%` : "—"}
-              capLine={
-                latestFan != null
-                  ? `fan ${Math.round(latestFan)}${latestFanUnit ? ` ${latestFanUnit}` : ""}`
-                  : "load vs 100% (macmon)"
-              }
+              capLine="load vs 100% (macmon IOReport)"
               fraction={(latestGpu ?? 0) / 100}
               accent="#38bdf8"
             />
@@ -661,16 +656,16 @@ export default function Hardware() {
           )}
         </div>
 
-        {!hasPower && rows.length > 0 && (
+        {!hasPowerWatts && !hasFanRpm && rows.length > 0 && (
           <div className="card" style={{ borderStyle: "dashed" }}>
             <div className="chart-title-row">
               <h3 style={{ margin: 0 }}>Power metrics</h3>
               <PanelHelp content={help.hardwarePower} label="About power metrics" />
             </div>
             <p className="muted" style={{ marginTop: "0.5rem", fontSize: "0.86rem" }}>
-              No system / CPU / GPU power samples in this window. On Apple Silicon install{" "}
-              <a href="https://github.com/vladkens/macmon">macmon</a> (<code>brew install macmon</code>) so the sampler
-              can read the IOReport energy model without sudo, or run the server as root for <code>powermetrics</code>.
+              No system / CPU / GPU power or fan RPM samples in this window. On Apple Silicon install{" "}
+              <a href="https://github.com/vladkens/macmon">macmon</a> (<code>brew install macmon</code>) for watts
+              without sudo; for fan RPM run the sampler as root so <code>powermetrics -s smc</code> can run.
             </p>
           </div>
         )}
@@ -738,17 +733,19 @@ export default function Hardware() {
           </ResponsiveContainer>
         </div>
 
-        {hasPower && (
+        {showPowerChart && (
           <div className="card chart-card">
             <div className="chart-head">
               <h3 style={{ margin: 0 }}>Power</h3>
               <PanelHelp content={help.hardwarePower} label="About power metrics" />
             </div>
             <span className="chart-kicker">
-              W · system / CPU / GPU{hasBattFlow ? " · battery in∕out (ioreg)" : ""}
+              W (left) · system / CPU / GPU
+              {hasBattFlow ? " · battery in∕out (ioreg)" : ""}
+              {hasFanRpm ? " · fan max RPM (right, SMC when root)" : ""}
             </span>
             <ResponsiveContainer width="100%" height={280}>
-              <LineChart data={hardwareSeries} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+              <ComposedChart data={hardwareSeries} margin={{ top: 8, right: 52, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} />
                 <XAxis
                   dataKey="label"
@@ -757,6 +754,7 @@ export default function Hardware() {
                   minTickGap={28}
                 />
                 <YAxis
+                  yAxisId="w"
                   tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
                   width={48}
                   domain={powerYDomain}
@@ -767,9 +765,18 @@ export default function Hardware() {
                     return `${Math.round(v)}`;
                   }}
                 />
+                <YAxis
+                  yAxisId="rpm"
+                  orientation="right"
+                  tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                  width={44}
+                  domain={fanRpmYDomain}
+                  tickFormatter={(v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}`)}
+                />
                 <Tooltip content={<SampleTooltip />} />
                 <Legend />
                 <Line
+                  yAxisId="w"
                   type="monotone"
                   dataKey="pSys"
                   name="System W"
@@ -780,6 +787,7 @@ export default function Hardware() {
                   isAnimationActive={false}
                 />
                 <Line
+                  yAxisId="w"
                   type="monotone"
                   dataKey="pCpu"
                   name="CPU W"
@@ -790,6 +798,7 @@ export default function Hardware() {
                   isAnimationActive={false}
                 />
                 <Line
+                  yAxisId="w"
                   type="monotone"
                   dataKey="pGpu"
                   name="GPU W"
@@ -802,6 +811,7 @@ export default function Hardware() {
                 {hasBattFlow && (
                   <>
                     <Line
+                      yAxisId="w"
                       type="monotone"
                       dataKey="battIn"
                       name="Batt charge W"
@@ -812,6 +822,7 @@ export default function Hardware() {
                       isAnimationActive={false}
                     />
                     <Line
+                      yAxisId="w"
                       type="monotone"
                       dataKey="battOut"
                       name="Batt discharge W"
@@ -823,28 +834,37 @@ export default function Hardware() {
                     />
                   </>
                 )}
-              </LineChart>
+                <Line
+                  yAxisId="rpm"
+                  type="monotone"
+                  dataKey="gpuFan"
+                  name="Fan max RPM (SMC)"
+                  stroke="#a78bfa"
+                  strokeWidth={2}
+                  dot={false}
+                  connectNulls
+                  isAnimationActive={false}
+                />
+              </ComposedChart>
             </ResponsiveContainer>
           </div>
         )}
 
         <div className="card chart-card">
           <div className="chart-head">
-            <h3 style={{ margin: 0 }}>GPU &amp; fan</h3>
+            <h3 style={{ margin: 0 }}>GPU utilization</h3>
             <PanelHelp content={help.hardwareGpu} label="About GPU chart" />
           </div>
-          <span className="chart-kicker">
-            util % (macmon load) · fan telemetry · optional root powermetrics SMC
-          </span>
-          {!hasGpuTelemetry && rows.length > 0 && (
+          <span className="chart-kicker">% · macmon gpu_usage (freq load vs max), not driver %</span>
+          {!hasGpuUtil && rows.length > 0 && (
             <p className="muted" style={{ marginTop: "0.35rem", fontSize: "0.82rem" }}>
-              No GPU or fan points in this window yet. Install <code>macmon</code> (<code>brew install macmon</code>) or
-              set <code>LM_DASH_MACMON_URL</code> to a <code>macmon serve</code> JSON endpoint; for fan RPM run the
-              sampler with sudo so <code>powermetrics -s smc</code> can run.
+              No GPU util in this window yet. Install <code>macmon</code> (<code>brew install macmon</code>) or set{" "}
+              <code>LM_DASH_MACMON_URL</code> to a <code>macmon serve</code> JSON endpoint. On Apple Silicon, driver{" "}
+              <code>utilizationGpu</code> is ignored so the chart stays aligned with IOReport.
             </p>
           )}
           <ResponsiveContainer width="100%" height={260}>
-            <ComposedChart data={hardwareSeries} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+            <LineChart data={hardwareSeries} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} />
               <XAxis
                 dataKey="label"
@@ -853,24 +873,14 @@ export default function Hardware() {
                 minTickGap={28}
               />
               <YAxis
-                yAxisId="left"
                 tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
-                width={40}
+                width={44}
                 domain={gpuUtilYDomain}
                 tickFormatter={(v) => `${Math.round(v)}`}
-              />
-              <YAxis
-                yAxisId="right"
-                orientation="right"
-                tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
-                width={52}
-                domain={gpuFanYDomain}
-                tickFormatter={(v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}`)}
               />
               <Tooltip content={<SampleTooltip />} />
               <Legend />
               <Line
-                yAxisId="left"
                 type="monotone"
                 dataKey="gpuUtil"
                 name="GPU util %"
@@ -880,18 +890,7 @@ export default function Hardware() {
                 connectNulls
                 isAnimationActive={false}
               />
-              <Line
-                yAxisId="right"
-                type="monotone"
-                dataKey="gpuFan"
-                name="Fan (telemetry)"
-                stroke="var(--warn)"
-                strokeWidth={2}
-                dot={false}
-                connectNulls
-                isAnimationActive={false}
-              />
-            </ComposedChart>
+            </LineChart>
           </ResponsiveContainer>
         </div>
 

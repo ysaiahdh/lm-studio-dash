@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { apiFetch, getApiKey } from "../lib/api";
 import { toErrMessage } from "../lib/errors";
 import { extractLoadedModelKeys } from "../lib/psKeys";
+import { canonicalLoadedKey, dedupeLoadedModelKeys } from "../lib/resolveLmsModelKey";
 import { PanelHelp } from "../components/PanelHelp";
 import { Button } from "@/components/ui/button";
 import {
@@ -44,17 +45,66 @@ function parseDeltaContent(payload: string): string | null {
   }
 }
 
+function readUsageNum(v: unknown): number | null {
+  if (typeof v === "number" && Number.isFinite(v)) return v;
+  if (typeof v === "string" && v.trim()) {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+function extractTpsFromOpenAiStyleChunk(chunk: Record<string, unknown>): number | null {
+  const tryRec = (rec: Record<string, unknown>): number | null => {
+    const keys = [
+      "tokens_per_second",
+      "tokensPerSecond",
+      "predicted_tokens_per_second",
+      "predictedTokensPerSecond",
+      "generation_tokens_per_second",
+      "throughput_tokens_per_second",
+      "tps",
+    ];
+    for (const k of keys) {
+      const v = readUsageNum(rec[k]);
+      if (v != null && v >= 0) return v;
+    }
+    return null;
+  };
+  const fromStats = tryRec((chunk.stats ?? {}) as Record<string, unknown>);
+  if (fromStats != null) return fromStats;
+  const usage = chunk.usage;
+  if (usage && typeof usage === "object") {
+    const u = tryRec(usage as Record<string, unknown>);
+    if (u != null) return u;
+  }
+  return null;
+}
+
 function parseUsage(payload: string): TurnMetric | null {
   if (!payload || payload === "[DONE]") return null;
   try {
     const j = JSON.parse(payload) as Record<string, unknown>;
     const usage = j.usage as Record<string, unknown> | undefined;
-    if (!usage || typeof usage.completion_tokens !== "number") return null;
-    const stats = (j.stats ?? {}) as Record<string, unknown>;
+    if (!usage || typeof usage !== "object") return null;
+
+    const pick = (snake: string, camel: string) =>
+      readUsageNum(usage[snake]) ?? readUsageNum(usage[camel]);
+
+    const pt = pick("prompt_tokens", "promptTokens") ?? 0;
+    let ct = pick("completion_tokens", "completionTokens");
+    const total = pick("total_tokens", "totalTokens");
+    if (ct == null && total != null) {
+      ct = Math.max(0, total - pt);
+    }
+    if (ct == null) return null;
+
+    const tps = extractTpsFromOpenAiStyleChunk(j);
+
     return {
-      prompt_tokens: typeof usage.prompt_tokens === "number" ? usage.prompt_tokens : 0,
-      completion_tokens: usage.completion_tokens,
-      tps: typeof stats.tokens_per_second === "number" ? stats.tokens_per_second : null,
+      prompt_tokens: pt,
+      completion_tokens: ct,
+      tps,
     };
   } catch {
     return null;
@@ -109,10 +159,20 @@ export default function Chat() {
   const refreshModels = useCallback(async () => {
     setErr(null);
     try {
-      const ps = await apiFetch<{ data?: unknown }>("/api/lms/ps");
-      const keys = extractLoadedModelKeys(ps.data ?? ps);
+      const [lsRes, psRes] = await Promise.all([
+        apiFetch<{ data?: unknown }>("/api/lms/ls"),
+        apiFetch<{ data?: unknown }>("/api/lms/ps"),
+      ]);
+      const ls = lsRes.data ?? lsRes;
+      const ps = psRes.data ?? psRes;
+      const keys = dedupeLoadedModelKeys(extractLoadedModelKeys(ps), ls);
       setLoadedKeys(keys);
-      setModel((m) => (m && keys.includes(m) ? m : keys[0] ?? ""));
+      setModel((prev) => {
+        if (!keys.length) return "";
+        const c = prev.trim() ? canonicalLoadedKey(prev, ls) : "";
+        if (c && keys.includes(c)) return c;
+        return keys[0] ?? "";
+      });
     } catch (e) {
       setErr(toErrMessage(e));
     }
@@ -208,13 +268,30 @@ export default function Chat() {
         throw new Error(msg || `HTTP ${res.status}`);
       }
       if (!res.body) throw new Error("No response body");
+      const streamT0 = performance.now();
       let assembled = "";
+      const sseAcc = {
+        turnUsage: null as TurnMetric | null,
+        lastStreamTps: null as number | null,
+      };
       streamPendingRef.current = "";
       if (streamFlushRaf.current != null) {
         cancelAnimationFrame(streamFlushRaf.current);
         streamFlushRaf.current = null;
       }
       await consumeSseDataLines(res.body.getReader(), (payload) => {
+        let chunk: Record<string, unknown> | null = null;
+        try {
+          if (payload && payload !== "[DONE]") {
+            chunk = JSON.parse(payload) as Record<string, unknown>;
+          }
+        } catch {
+          chunk = null;
+        }
+        if (chunk) {
+          const t = extractTpsFromOpenAiStyleChunk(chunk);
+          if (t != null) sseAcc.lastStreamTps = t;
+        }
         const piece = parseDeltaContent(payload);
         if (piece) {
           assembled += piece;
@@ -227,7 +304,7 @@ export default function Chat() {
           }
         }
         const usage = parseUsage(payload);
-        if (usage) setTurns((prev) => [...prev, usage]);
+        if (usage) sseAcc.turnUsage = { ...usage, tps: (usage.tps ?? sseAcc.lastStreamTps) ?? null };
       });
       if (streamFlushRaf.current != null) {
         cancelAnimationFrame(streamFlushRaf.current);
@@ -235,6 +312,26 @@ export default function Chat() {
       }
       setLines((prev) => [...prev, { role: "assistant", content: assembled }]);
       setStreaming("");
+      const u = sseAcc.turnUsage;
+      const lastStreamTps = sseAcc.lastStreamTps;
+      if (u) {
+        let merged: TurnMetric = {
+          ...u,
+          tps:
+            u.tps != null && Number.isFinite(u.tps)
+              ? u.tps
+              : lastStreamTps != null && Number.isFinite(lastStreamTps)
+                ? lastStreamTps
+                : null,
+        };
+        if ((merged.tps == null || !Number.isFinite(merged.tps)) && merged.completion_tokens > 0) {
+          const sec = (performance.now() - streamT0) / 1000;
+          if (sec >= 0.05) {
+            merged = { ...merged, tps: merged.completion_tokens / sec };
+          }
+        }
+        setTurns((prev) => [...prev, merged]);
+      }
     } catch (e) {
       if (streamFlushRaf.current != null) {
         cancelAnimationFrame(streamFlushRaf.current);
@@ -259,11 +356,10 @@ export default function Chat() {
     streaming.length > 0 ? [...lines, { role: "assistant", content: streaming }] : lines;
 
   return (
-    <div className="mx-auto flex w-full min-h-0 max-w-[1080px] flex-1 flex-col">
+    <div className="flex min-h-0 w-full flex-1 flex-col px-3 py-2 sm:px-4 sm:py-3">
       <section
         className={cn(
           "flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-sm",
-          "max-h-[calc(100dvh-8.75rem)] lg:max-h-[calc(100dvh-7rem)]",
         )}
       >
         <header className="flex shrink-0 flex-wrap items-start justify-between gap-2 border-b border-border bg-muted/30 px-3 py-2.5 sm:px-4">
@@ -281,9 +377,11 @@ export default function Chat() {
             content={{
               purpose:
                 "Send prompts to a loaded LM Studio model. Token counts and TPS here are for this conversation thread only (not global Activity totals).",
-              dataSource: "OpenAI-compatible SSE from LM Studio; usage on final chunk.",
+              dataSource:
+                "OpenAI-compatible SSE from LM Studio; usage on the final chunk when supported. TPS is taken from stream stats when present, otherwise estimated from completion tokens and wall time for the request.",
               underTheHood: [
-                "POST /api/lm/chat-stream proxies to LM Studio and records SQLite rows with path /dashboard/chat and this thread's conversation id.",
+                "POST /api/lm/chat-stream proxies to LM Studio with stream_options.include_usage so token counts appear in SSE.",
+                "Rows are recorded in SQLite with path /dashboard/chat and this thread's conversation id.",
               ],
             }}
           />

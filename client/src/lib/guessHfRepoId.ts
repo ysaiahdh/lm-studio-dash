@@ -58,3 +58,13 @@ export function guessHfRepoIdFromPath(input: string): string | null {
 
   return null;
 }
+
+/** Repo id from a local path, URL, or bare `org/model` key (for HF metadata). */
+export function guessHfRepoIdFromModelKey(mk: string): string | null {
+  const t = mk.trim().replace(/\\/g, "/");
+  if (!t) return null;
+  const fromPath = guessHfRepoIdFromPath(t);
+  if (fromPath) return fromPath;
+  if (REPO_PAIR.test(t) && !isBlockedOrg(t.split("/")[0] ?? "")) return t;
+  return null;
+}

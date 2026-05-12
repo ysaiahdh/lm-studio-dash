@@ -32,12 +32,13 @@ function isExistingFile(p: string): boolean {
   }
 }
 
-function runningInDocker(): boolean {
-  try {
-    return fs.existsSync("/.dockerenv");
-  } catch {
-    return false;
+function spawnLmsError(bin: string, err: NodeJS.ErrnoException): Error {
+  if (err.code === "ENOENT") {
+    const home = os.homedir();
+    const hint = `Install LM Studio and the CLI, then set LMS_PATH to a real file (try ${path.join(home, ".cache", "lm-studio", "bin", "lms")} or ${path.join(home, ".lmstudio", "bin", "lms")}) or run "lms bootstrap" so your shell PATH includes lms. GUI launches often have a minimal PATH.`;
+    return new Error(`Cannot run lms (ENOENT): nothing found at "${bin}". ${hint}`);
   }
+  return err;
 }
 
 /**
@@ -58,18 +59,6 @@ export function getResolvedLmsBinary(): string {
 
 function lmsBinary(): string {
   return getResolvedLmsBinary();
-}
-
-function spawnLmsError(bin: string, err: NodeJS.ErrnoException): Error {
-  if (err.code === "ENOENT") {
-    const home = os.homedir();
-    const inDocker = runningInDocker();
-    const hint = inDocker
-      ? "Inside Docker, host paths like /Users/... are not visible unless you mount them (see docker-compose.host-lms.yml for Linux hosts). Docker Desktop on macOS cannot run the macOS lms binary in a Linux container — run the server on the host (make dev / npm start) for CLI features."
-      : `Install LM Studio and the CLI, then set LMS_PATH to a real file (try ${path.join(home, ".cache", "lm-studio", "bin", "lms")} or ${path.join(home, ".lmstudio", "bin", "lms")}) or run "lms bootstrap" so your shell PATH includes lms. GUI launches often have a minimal PATH.`;
-    return new Error(`Cannot run lms (ENOENT): nothing found at "${bin}". ${hint}`);
-  }
-  return err;
 }
 
 export function runLms(

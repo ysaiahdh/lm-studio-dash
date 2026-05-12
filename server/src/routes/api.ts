@@ -49,14 +49,17 @@ const unloadBody = z.object({
 export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/health", async () => {
     const row = getDb()
-      .prepare(`SELECT MAX(ts) AS ts FROM metric_samples`)
-      .get() as { ts: number | null };
+      .prepare(
+        `SELECT ts, lm_api_ok FROM metric_samples ORDER BY ts DESC LIMIT 1`
+      )
+      .get() as { ts: number | null; lm_api_ok: number | null } | undefined;
     return {
       ok: true,
       time: Date.now(),
       lmBaseUrl: env.LM_BASE_URL,
       listenHost: getRuntimeListenHost() ?? getListenHost(),
-      lastSampleTs: row.ts,
+      lastSampleTs: row?.ts ?? null,
+      lmApiOk: row?.lm_api_ok == null ? null : Boolean(row.lm_api_ok),
     };
   });
 
@@ -122,7 +125,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       serveOnLan: parsed.data.serveOnLan,
       restartRequired: networkRestartPending(),
       message: networkRestartPending()
-        ? "Restart the dashboard process (or Docker container) for the new bind address to take effect."
+        ? "Restart the dashboard Node process for the new bind address to take effect."
         : "Network setting matches the running server.",
     };
   });

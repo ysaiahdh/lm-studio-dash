@@ -1,0 +1,25 @@
+/** In-memory tail of dashboard server (Fastify/pino) log lines for the Logs UI. */
+
+const MAX_LINES = 800;
+const MAX_LINE_CHARS = 4096;
+
+const lines: string[] = [];
+let pending = "";
+
+export function appendDashboardLogChunk(chunk: string): void {
+  pending += chunk;
+  const parts = pending.split("\n");
+  pending = parts.pop() ?? "";
+  for (const raw of parts) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const line =
+      trimmed.length > MAX_LINE_CHARS ? `${trimmed.slice(0, MAX_LINE_CHARS)}…` : trimmed;
+    lines.push(line);
+    if (lines.length > MAX_LINES) lines.splice(0, lines.length - MAX_LINES);
+  }
+}
+
+export function getDashboardLogsSnapshot(): string[] {
+  return lines.slice();
+}

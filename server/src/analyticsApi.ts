@@ -4,7 +4,6 @@ import { env } from "./env.js";
 import { assertReadAuth } from "./auth.js";
 import { getDb } from "./db/index.js";
 import { loadServerPrefs, getRuntimeListenHost, getListenHost } from "./serverPrefs.js";
-import { lmsPsJson, lmsServerStatus } from "./lmsRunner.js";
 import { getLiveActivitySnapshot } from "./liveActivity.js";
 
 const rangeQuery = z.object({
@@ -337,20 +336,6 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
       )
       .all(h24, 3600000, 3600000, h24, h24, now);
 
-    let psSummary: unknown = null;
-    try {
-      psSummary = await lmsPsJson();
-    } catch {
-      psSummary = null;
-    }
-
-    let serverStatus = "";
-    try {
-      serverStatus = await lmsServerStatus();
-    } catch {
-      serverStatus = "";
-    }
-
     return {
       latest,
       completions1h: sum1h,
@@ -358,8 +343,8 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
       topModels24h: topModels,
       recentErrors,
       spark24h: spark,
-      psSummary,
-      serverStatusText: serverStatus,
+      psSummary: null,
+      serverStatusText: "",
       listenHost: getRuntimeListenHost() ?? getListenHost(),
       lmBaseUrl: env.LM_BASE_URL,
       proxyEnabled: env.PROXY_ENABLED,

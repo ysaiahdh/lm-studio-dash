@@ -1,4 +1,6 @@
 import si from "systeminformation";
+import fs from "node:fs";
+import path from "node:path";
 import { env } from "./env.js";
 import { getDb, insertMetricSample, insertEvent, pruneOldSamples, rollupDay } from "./db/index.js";
 import { lmsPsJson } from "./lmsRunner.js";
@@ -134,6 +136,33 @@ function inferFanUnit(value: number | null): string | null {
   return "unknown";
 }
 
+type FileHwPower = {
+  power_system_watts?: number | null;
+  power_cpu_watts?: number | null;
+  power_gpu_watts?: number | null;
+};
+
+function readOptionalHwMetricsFile(): FileHwPower {
+  const rawPath = env.LM_DASH_HW_METRICS_FILE?.trim();
+  if (!rawPath) return {};
+  try {
+    const abs = path.isAbsolute(rawPath) ? rawPath : path.resolve(process.cwd(), rawPath);
+    const j = JSON.parse(fs.readFileSync(abs, "utf8")) as Record<string, unknown>;
+    const num = (k: string): number | null => {
+      const v = j[k];
+      if (typeof v === "number" && !Number.isNaN(v) && v >= 0) return v;
+      return null;
+    };
+    return {
+      power_system_watts: num("power_system_watts"),
+      power_cpu_watts: num("power_cpu_watts"),
+      power_gpu_watts: num("power_gpu_watts"),
+    };
+  } catch {
+    return {};
+  }
+}
+
 export async function collectSample(): Promise<void> {
   const db = getDb();
   const diskPath = pickDiskPath();
@@ -230,6 +259,11 @@ export async function collectSample(): Promise<void> {
       powerSystemW = Math.abs(rate);
     }
   }
+
+  const fileHw = readOptionalHwMetricsFile();
+  if (powerSystemW == null && fileHw.power_system_watts != null) powerSystemW = fileHw.power_system_watts;
+  if (powerCpuW == null && fileHw.power_cpu_watts != null) powerCpuW = fileHw.power_cpu_watts;
+  if (powerGpuW == null && fileHw.power_gpu_watts != null) powerGpuW = fileHw.power_gpu_watts;
 
   let psJson: string | null = null;
   let psParsed: unknown = null;

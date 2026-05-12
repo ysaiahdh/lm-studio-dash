@@ -38,10 +38,13 @@ describe("GET /api/health", () => {
       lmBaseUrl: string;
       listenHost?: string;
       lastSampleTs?: number | null;
+      lmApiOk?: boolean | null;
     };
     expect(body.ok).toBe(true);
     expect(body.lmBaseUrl).toMatch(/^http:\/\//);
     expect(body).toHaveProperty("lastSampleTs");
+    expect(body).toHaveProperty("lmApiOk");
+    expect([true, false, null]).toContain(body.lmApiOk ?? null);
   });
 });
 

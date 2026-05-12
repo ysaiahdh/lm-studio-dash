@@ -29,6 +29,8 @@ const envSchema = z.object({
     .transform((v) => v === "true"),
   CORS_ORIGIN: z.string().default("*"),
   LMSTUDIO_MODELS_ROOT: z.string().optional(),
+  /** Optional JSON file (path) merged into each hardware sample for power fields when OS metrics are missing (e.g. macOS). */
+  LM_DASH_HW_METRICS_FILE: z.string().optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;

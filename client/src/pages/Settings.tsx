@@ -5,6 +5,7 @@ import { apiFetch, getApiKey, setApiKey } from "../lib/api";
 import { PanelHelp } from "../components/PanelHelp";
 import { help } from "../lib/helpCopy";
 import { useReportError } from "../context/ErrorToastContext";
+import { useSettingsOverlay } from "../context/SettingsOverlayContext";
 import { useTheme } from "../context/ThemeContext";
 import { useUiPrefs } from "../context/UiPrefsContext";
 import type { ThemePreference } from "../theme";
@@ -18,10 +19,16 @@ import { cn } from "@/lib/utils";
 type Config = {
   lmBaseUrl: string;
   hasLmToken: boolean;
+  lmApiTokenFromPrefs: boolean;
   sampleIntervalMs: number;
   retentionDays: number;
   proxyEnabled: boolean;
   proxyPort: number | null;
+  proxyLocalUrl: string | null;
+  envProxyEnabled: boolean;
+  envProxyPort: number;
+  proxyEnabledOverriddenByPrefs: boolean;
+  dashboardLocalUrl: string;
   requireApiKeyForReads: boolean;
   mutationsRequireApiKey: boolean;
   serveOnLan: boolean;
@@ -87,8 +94,9 @@ function Segmented<T extends string>({
   );
 }
 
-export default function Settings() {
+export function SettingsPanel() {
   const reportError = useReportError();
+  const { close } = useSettingsOverlay();
   const { preference, setPreference } = useTheme();
   const { prefs, setPrefs } = useUiPrefs();
   const [keyInput, setKeyInput] = useState(getApiKey());
@@ -97,6 +105,9 @@ export default function Settings() {
   const [chatModel, setChatModel] = useState("");
   const [chatOut, setChatOut] = useState<string | null>(null);
   const [liveMode, setLiveMode] = useState<Config["livePreviewMode"]>("metadata");
+  const [proxyToggle, setProxyToggle] = useState(false);
+  const [proxyPortDraft, setProxyPortDraft] = useState("");
+  const [lmTokenDraft, setLmTokenDraft] = useState("");
 
   useEffect(() => {
     setKeyInput(getApiKey());
@@ -115,6 +126,14 @@ export default function Settings() {
   useEffect(() => {
     void loadCfg();
   }, []);
+
+  useEffect(() => {
+    if (!cfg) return;
+    setProxyToggle(cfg.proxyEnabled);
+    setProxyPortDraft(
+      cfg.proxyPort != null ? String(cfg.proxyPort) : cfg.envProxyPort != null ? String(cfg.envProxyPort) : ""
+    );
+  }, [cfg]);
 
   const saveKey = () => {
     setApiKey(keyInput.trim());
@@ -165,6 +184,96 @@ export default function Settings() {
     }
   };
 
+  const saveProxySettings = async () => {
+    setNote(null);
+    const portNum = proxyPortDraft.trim() === "" ? undefined : Number(proxyPortDraft);
+    if (portNum !== undefined && (!Number.isFinite(portNum) || portNum < 1024 || portNum > 65535)) {
+      reportError("Proxy port must be between 1024 and 65535.", { title: "Settings" });
+      return;
+    }
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        proxyEnabled: boolean;
+        proxyPort: number | null;
+        proxyLocalUrl: string | null;
+      }>("/api/settings/proxy", {
+        method: "POST",
+        json: {
+          proxyEnabled: proxyToggle,
+          ...(portNum !== undefined ? { proxyPort: portNum } : {}),
+        },
+      });
+      setNote(
+        res.proxyEnabled
+          ? `LM proxy on (${res.proxyLocalUrl ?? `port ${res.proxyPort ?? "?"}`}).`
+          : "LM proxy disabled."
+      );
+      await loadCfg();
+    } catch (e) {
+      reportError(e instanceof Error ? e.message : String(e), { title: "Settings" });
+    }
+  };
+
+  const resetProxyToEnvironment = async () => {
+    setNote(null);
+    try {
+      const res = await apiFetch<{ ok: boolean; proxyEnabled: boolean }>("/api/settings/proxy", {
+        method: "POST",
+        json: { followEnvironment: true },
+      });
+      setNote(
+        res.proxyEnabled
+          ? "Proxy remains on from environment defaults."
+          : "Using environment defaults for proxy (prefs override cleared)."
+      );
+      await loadCfg();
+    } catch (e) {
+      reportError(e instanceof Error ? e.message : String(e), { title: "Settings" });
+    }
+  };
+
+  const saveLmStudioToken = async () => {
+    if (!lmTokenDraft.trim()) {
+      reportError("Enter a token to save, or use “Clear stored token”.", { title: "Settings" });
+      return;
+    }
+    setNote(null);
+    try {
+      const res = await apiFetch<{ ok: boolean; hasLmToken: boolean; lmApiTokenFromPrefs: boolean }>(
+        "/api/settings/lm-api-token",
+        {
+          method: "POST",
+          json: { lmApiToken: lmTokenDraft },
+        }
+      );
+      setLmTokenDraft("");
+      setNote(
+        res.hasLmToken && res.lmApiTokenFromPrefs
+          ? "Saved LM Studio API token in server preferences."
+          : "Updated LM Studio token preferences."
+      );
+      await loadCfg();
+    } catch (e) {
+      reportError(e instanceof Error ? e.message : String(e), { title: "Settings" });
+    }
+  };
+
+  const clearLmStudioTokenPrefs = async () => {
+    setNote(null);
+    try {
+      await apiFetch("/api/settings/lm-api-token", {
+        method: "POST",
+        json: { followEnvironment: true },
+      });
+      setLmTokenDraft("");
+      setNote("Removed LM Studio token from server preferences (environment fallback applies if set).");
+      await loadCfg();
+    } catch (e) {
+      reportError(e instanceof Error ? e.message : String(e), { title: "Settings" });
+    }
+  };
+
   const runChatTest = async () => {
     setChatOut(null);
     try {
@@ -185,7 +294,7 @@ export default function Settings() {
     typeof window !== "undefined" ? window.location.hostname : "this-mac";
 
   return (
-    <div className="relative mx-auto max-w-4xl px-4 pb-20 pt-8 md:px-8 md:pt-12">
+    <div className="relative mx-auto max-w-4xl px-3 pb-10 pt-2 md:px-6 md:pb-12 md:pt-4">
       <div
         className="pointer-events-none absolute inset-x-0 top-0 h-[min(52vh,420px)] bg-[radial-gradient(ellipse_90%_60%_at_50%_-15%,hsl(var(--primary)/0.14),transparent_55%)]"
         aria-hidden
@@ -470,6 +579,116 @@ export default function Settings() {
               <CardHeader className="border-b border-border/50 bg-gradient-to-br from-muted/30 to-transparent pb-4">
                 <div className="flex items-start justify-between gap-3">
                   <div>
+                    <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">
+                      LM Studio proxy and API token
+                    </h2>
+                    <CardDescription className="mt-1 text-xs leading-relaxed sm:text-sm">
+                      Toggle the optional forward proxy and set the LM Studio Bearer token. Preferences are saved next
+                      to the database; the API never returns the raw token.
+                    </CardDescription>
+                  </div>
+                  <PanelHelp content={help.settingsLmConnectivity} label="About proxy and LM token" />
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-5 p-5 pt-6 sm:p-6">
+                {cfg ? (
+                  <>
+                    <div className="rounded-lg border border-border/50 bg-muted/10 p-3">
+                      <p className="text-[0.65rem] font-semibold uppercase tracking-wide text-muted-foreground">
+                        Local dashboard URL
+                      </p>
+                      <div className="mt-1 flex flex-wrap items-center gap-2">
+                        <code className="break-all rounded-md bg-background/80 px-2 py-1 font-mono text-[0.75rem] text-foreground">
+                          {cfg.dashboardLocalUrl}
+                        </code>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-8"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(cfg.dashboardLocalUrl).then(() => {
+                              setNote("Copied dashboard URL.");
+                            });
+                          }}
+                        >
+                          Copy
+                        </Button>
+                      </div>
+                    </div>
+
+                    <Field
+                      label="LM Studio HTTP proxy"
+                      hint={`Environment default is ${cfg.envProxyEnabled ? "on" : "off"} on port ${cfg.envProxyPort}. Prefs override active: ${cfg.proxyEnabledOverriddenByPrefs ? "yes" : "no"}.`}
+                    >
+                      <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-border/50 bg-muted/10 p-3 hover:bg-muted/20">
+                        <input
+                          type="checkbox"
+                          checked={proxyToggle}
+                          onChange={(e) => setProxyToggle(e.target.checked)}
+                          className="h-4 w-4 rounded border-border"
+                        />
+                        <span className="text-sm font-medium text-foreground">Enable forward proxy to LM Studio</span>
+                      </label>
+                      <input
+                        type="number"
+                        min={1024}
+                        max={65535}
+                        placeholder="Proxy port"
+                        value={proxyPortDraft}
+                        onChange={(e) => setProxyPortDraft(e.target.value)}
+                        className={cn(inputClass, "mt-2 max-w-[200px]")}
+                      />
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <Button type="button" onClick={() => void saveProxySettings()} className="font-semibold">
+                          Apply proxy settings
+                        </Button>
+                        <Button type="button" variant="secondary" onClick={() => void resetProxyToEnvironment()}>
+                          Clear proxy override (use env)
+                        </Button>
+                      </div>
+                    </Field>
+
+                    <Separator />
+
+                    <Field
+                      label="LM Studio API token"
+                      hint="Bearer token for LM Studio REST (sampler, chat test, and LM-backed routes). Only presence is reported over the API."
+                    >
+                      <input
+                        type="password"
+                        autoComplete="off"
+                        placeholder={
+                          cfg.hasLmToken ? "Enter new token to replace stored value" : "Enter LM Studio API key"
+                        }
+                        value={lmTokenDraft}
+                        onChange={(e) => setLmTokenDraft(e.target.value)}
+                        className={inputClass}
+                      />
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        Effective token: {cfg.hasLmToken ? "present" : "none"}. Stored in prefs:{" "}
+                        {cfg.lmApiTokenFromPrefs ? "yes" : "no"}.
+                      </p>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <Button type="button" onClick={() => void saveLmStudioToken()} className="font-semibold">
+                          Save token to server
+                        </Button>
+                        <Button type="button" variant="secondary" onClick={() => void clearLmStudioTokenPrefs()}>
+                          Clear stored token
+                        </Button>
+                      </div>
+                    </Field>
+                  </>
+                ) : (
+                  <p className="text-sm text-muted-foreground">Loading server config…</p>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card className="overflow-hidden border-border/70 shadow-md">
+              <CardHeader className="border-b border-border/50 bg-gradient-to-br from-muted/30 to-transparent pb-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
                     <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">Server snapshot</h2>
                     <CardDescription className="mt-1 text-xs leading-relaxed sm:text-sm">
                       Read-only view of how this Node process is configured. Values come from environment and{" "}
@@ -497,12 +716,15 @@ export default function Settings() {
                 {cfg ? (
                   <ul className="space-y-1.5 rounded-lg border border-border/40 bg-muted/10 p-4 font-mono text-[0.72rem] leading-relaxed text-muted-foreground">
                     <li>
+                      Dashboard URL: <span className="break-all text-foreground">{cfg.dashboardLocalUrl}</span>
+                    </li>
+                    <li>
                       LM_BASE_URL: <span className="break-all text-foreground">{cfg.lmBaseUrl}</span>
                     </li>
                     <li>
                       lms binary: <span className="break-all text-foreground">{cfg.resolvedLmsBinary}</span>
                     </li>
-                    <li>LM API token: {cfg.hasLmToken ? "configured" : "not set"}</li>
+                    <li>LM API token: {cfg.hasLmToken ? "configured" : "not set"} (prefs: {cfg.lmApiTokenFromPrefs ? "yes" : "no"})</li>
                     <li>Sample interval: {cfg.sampleIntervalMs} ms</li>
                     <li>Retention: {cfg.retentionDays} days</li>
                     <li>Mutations require API key: {cfg.mutationsRequireApiKey ? "yes" : "no"}</li>
@@ -516,16 +738,20 @@ export default function Settings() {
                       .
                     </li>
                     <li>
-                      Proxy: {cfg.proxyEnabled ? `enabled (port ${cfg.proxyPort ?? "—"})` : "disabled"}
+                      Proxy: {cfg.proxyEnabled ? `enabled (${cfg.proxyLocalUrl ?? `port ${cfg.proxyPort ?? "—"}`})` : "disabled"}
+                      {" "}
+                      (env default {cfg.envProxyEnabled ? "on" : "off"}, port {cfg.envProxyPort})
                     </li>
                   </ul>
                 ) : null}
-                <div className="rounded-lg border border-dashed border-border/60 bg-background/50 p-3">
-                  <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Proxy base (hint)</p>
-                  <pre className="mt-2 overflow-x-auto font-mono text-[0.72rem] text-foreground">
-                    http://{hostHint}:{cfg?.proxyPort ?? "<PROXY_PORT>"}
-                  </pre>
-                </div>
+                {cfg ? (
+                  <div className="rounded-lg border border-dashed border-border/60 bg-background/50 p-3">
+                    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Proxy base (hint)</p>
+                    <pre className="mt-2 overflow-x-auto font-mono text-[0.72rem] text-foreground">
+                      {cfg.proxyLocalUrl ?? `http://${hostHint}:${cfg.proxyPort ?? "<PROXY_PORT>"}`}
+                    </pre>
+                  </div>
+                ) : null}
               </CardContent>
             </Card>
           </TabsContent>
@@ -545,7 +771,7 @@ export default function Settings() {
               </CardHeader>
               <CardContent className="p-5 pt-6 sm:p-6">
                 <Button variant="outline" asChild className="font-semibold">
-                  <NavLink to="/models" className="inline-flex items-center gap-2">
+                  <NavLink to="/models" className="inline-flex items-center gap-2" onClick={() => close()}>
                     Open Models
                     <ArrowRight className="h-3.5 w-3.5 opacity-70" />
                   </NavLink>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -62,42 +62,100 @@ type LatestRow = {
   batt_power_out_w: number | null;
 };
 
-const ARC_R = 40;
-const ARC_LEN = Math.PI * ARC_R;
-
-function SemiGauge(props: {
+/** Upper semicircle speedometer: 0 = left, 1 = right; needle rotates 180°. */
+function SpeedometerGauge(props: {
   label: string;
   display: string;
   capLine?: string;
   fraction: number;
   accent: string;
 }) {
+  const uid = useId().replace(/:/g, "");
   const { label, display, capLine, fraction, accent } = props;
   const f = Math.min(1, Math.max(0, Number.isFinite(fraction) ? fraction : 0));
-  const dash = f * ARC_LEN;
+  const cx = 60;
+  const cy = 74;
+  const R = 46;
+  const rOuter = R - 1;
+  const rInnerMajor = R - 12;
+  const rInnerMinor = R - 8;
+  const needleLen = R - 6;
+  const rotDeg = 180 * (1 - f);
+  const rimGradId = `hw-rim-${uid}`;
+
+  const tickLines: { x1: number; y1: number; x2: number; y2: number; major: boolean }[] = [];
+  for (let i = 0; i <= 20; i++) {
+    const t = i / 20;
+    const rad = Math.PI * (1 - t);
+    const major = i % 5 === 0;
+    const r0 = major ? rInnerMajor : rInnerMinor;
+    const c = Math.cos(rad);
+    const s = Math.sin(rad);
+    tickLines.push({
+      x1: cx + r0 * c,
+      y1: cy - r0 * s,
+      x2: cx + rOuter * c,
+      y2: cy - rOuter * s,
+      major,
+    });
+  }
+
   return (
-    <div className="hw-gauge">
-      <svg viewBox="0 0 120 76" aria-hidden>
+    <div className="hw-speedo">
+      <div className="hw-speedo-label">{label}</div>
+      <svg className="hw-speedo-svg" viewBox="0 0 120 86" aria-hidden>
+        <defs>
+          <linearGradient id={rimGradId} x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="color-mix(in srgb, var(--border) 70%, transparent)" />
+            <stop offset="50%" stopColor="color-mix(in srgb, var(--panel-solid) 55%, transparent)" />
+            <stop offset="100%" stopColor="color-mix(in srgb, var(--border) 70%, transparent)" />
+          </linearGradient>
+        </defs>
         <path
-          d="M 20 70 A 40 40 0 0 0 100 70"
+          className="hw-speedo-track"
+          d={`M ${cx - R} ${cy} A ${R} ${R} 0 0 0 ${cx + R} ${cy}`}
           fill="none"
           stroke="var(--hw-arc-dim)"
-          strokeWidth="9"
+          strokeWidth="10"
           strokeLinecap="round"
         />
         <path
-          d="M 20 70 A 40 40 0 0 0 100 70"
+          d={`M ${cx - R} ${cy} A ${R} ${R} 0 0 0 ${cx + R} ${cy}`}
+          fill="none"
+          stroke={`url(#${rimGradId})`}
+          strokeWidth="2"
+          strokeLinecap="round"
+          opacity={0.55}
+        />
+        {tickLines.map((ln, i) => (
+          <line
+            key={i}
+            x1={ln.x1}
+            y1={ln.y1}
+            x2={ln.x2}
+            y2={ln.y2}
+            className={ln.major ? "hw-speedo-tick hw-speedo-tick--major" : "hw-speedo-tick"}
+          />
+        ))}
+        <path
+          d={`M ${cx - R} ${cy} A ${R} ${R} 0 0 0 ${cx + R} ${cy}`}
           fill="none"
           stroke={accent}
-          strokeWidth="9"
+          strokeWidth="3"
           strokeLinecap="round"
-          strokeDasharray={`${dash} ${ARC_LEN}`}
-          style={{ transition: "stroke-dasharray 0.5s var(--ease-out)" }}
+          pathLength={1}
+          strokeDasharray={`${f} ${1 - f}`}
+          style={{ transition: "stroke-dasharray 0.55s var(--ease-out)" }}
+          opacity={0.35}
         />
+        <g transform={`translate(${cx},${cy}) rotate(${rotDeg})`}>
+          <polygon className="hw-speedo-needle" points={`0,-2.5 ${needleLen},0 0,2.5`} fill={accent} />
+        </g>
+        <circle className="hw-speedo-hub" cx={cx} cy={cy} r={5} />
+        <circle className="hw-speedo-hub-ring" cx={cx} cy={cy} r={5} fill="none" stroke={accent} strokeWidth="1.5" />
       </svg>
-      <div className="hw-gauge-label">{label}</div>
-      <div className="hw-gauge-value">{display}</div>
-      {capLine ? <div className="hw-gauge-cap">{capLine}</div> : null}
+      <div className="hw-speedo-value">{display}</div>
+      {capLine ? <div className="hw-speedo-cap">{capLine}</div> : null}
     </div>
   );
 }
@@ -446,20 +504,21 @@ export default function Hardware() {
           <h1 className="hw-console-title">Hardware console</h1>
           <p className="hw-console-sub">
             Cluster readouts mirror the latest sample; charts below are bucketed history for the selected window.
-            GPU load comes from macmon <code>gpu_usage</code> (IOReport); fan RPM can come from root{" "}
+            On Apple Silicon, GPU load and chip power come from <code>macmon</code> (IOReport, same class as{" "}
+            <a href="https://mac-stats.com/">mac-stats</a> / Stats). Fan RPM still needs root{" "}
             <code>powermetrics -s smc</code> or driver telemetry. Memory axis spans installed RAM when totals are in
             samples.
           </p>
 
           <div className="hw-gauge-grid">
-            <SemiGauge
+            <SpeedometerGauge
               label="CPU"
               display={latestCpu != null ? `${latestCpu.toFixed(1)}%` : "—"}
               capLine="vs 100%"
               fraction={(latestCpu ?? 0) / 100}
               accent="var(--accent)"
             />
-            <SemiGauge
+            <SpeedometerGauge
               label="GPU"
               display={latestGpu != null ? `${latestGpu.toFixed(1)}%` : "—"}
               capLine={
@@ -470,7 +529,7 @@ export default function Hardware() {
               fraction={(latestGpu ?? 0) / 100}
               accent="#38bdf8"
             />
-            <SemiGauge
+            <SpeedometerGauge
               label="Fan"
               display={
                 latestFan != null
@@ -481,7 +540,7 @@ export default function Hardware() {
               fraction={latestFan != null ? latestFan / fanGaugeCapRpm : 0}
               accent="#a78bfa"
             />
-            <SemiGauge
+            <SpeedometerGauge
               label="Memory"
               display={
                 latestMemUsed != null && latestMemTotal != null
@@ -492,7 +551,7 @@ export default function Hardware() {
               fraction={memFrac}
               accent="var(--ok)"
             />
-            <SemiGauge
+            <SpeedometerGauge
               label="System power"
               display={displaySysW}
               capLine={
@@ -505,14 +564,14 @@ export default function Hardware() {
               fraction={sysGaugeFrac}
               accent="#f472b6"
             />
-            <SemiGauge
+            <SpeedometerGauge
               label="Battery"
               display={battDisplay}
               capLine={battCap}
               fraction={battFrac}
               accent="#fbbf24"
             />
-            <SemiGauge
+            <SpeedometerGauge
               label="CPU + GPU W"
               display={
                 latest?.power_cpu_watts != null || latest?.power_gpu_watts != null
@@ -609,9 +668,9 @@ export default function Hardware() {
               <PanelHelp content={help.hardwarePower} label="About power metrics" />
             </div>
             <p className="muted" style={{ marginTop: "0.5rem", fontSize: "0.86rem" }}>
-              No system / CPU / GPU power samples in this window. On many desktops the sampler cannot read package
-              power. You can merge optional readings from a JSON sidecar by setting{" "}
-              <code>LM_DASH_HW_METRICS_FILE</code> in <code>.env</code> (see <code>.env.example</code>).
+              No system / CPU / GPU power samples in this window. On Apple Silicon install{" "}
+              <a href="https://github.com/vladkens/macmon">macmon</a> (<code>brew install macmon</code>) so the sampler
+              can read the IOReport energy model without sudo, or run the server as root for <code>powermetrics</code>.
             </p>
           </div>
         )}
@@ -775,13 +834,13 @@ export default function Hardware() {
             <PanelHelp content={help.hardwareGpu} label="About GPU chart" />
           </div>
           <span className="chart-kicker">
-            util % (macmon load) · fan telemetry · optional root powermetrics / JSON overrides
+            util % (macmon load) · fan telemetry · optional root powermetrics SMC
           </span>
           {!hasGpuTelemetry && rows.length > 0 && (
             <p className="muted" style={{ marginTop: "0.35rem", fontSize: "0.82rem" }}>
-              No GPU or fan points in this window yet. Use <code>macmon serve</code> +{" "}
-              <code>LM_DASH_MACMON_URL</code>, put <code>macmon</code> on <code>PATH</code>, run the sampler with sudo
-              for <code>powermetrics</code>, or merge <code>LM_DASH_HW_METRICS_FILE</code>.
+              No GPU or fan points in this window yet. Install <code>macmon</code> (<code>brew install macmon</code>) or
+              set <code>LM_DASH_MACMON_URL</code> to a <code>macmon serve</code> JSON endpoint; for fan RPM run the
+              sampler with sudo so <code>powermetrics -s smc</code> can run.
             </p>
           )}
           <ResponsiveContainer width="100%" height={260}>

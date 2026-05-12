@@ -22,6 +22,10 @@ describe("nav config", () => {
     expect(getPageTitle("/does-not-exist")).toBe("Dashboard");
   });
 
+  it("maps legacy /settings URL to Settings title", () => {
+    expect(getPageTitle("/settings")).toBe("Settings");
+  });
+
   it("maps metrics redirect path to Hardware", () => {
     expect(getPageTitle("/metrics")).toBe("Hardware");
   });

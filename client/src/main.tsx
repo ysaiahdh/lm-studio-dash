@@ -7,6 +7,7 @@ import { RuntimeProvider } from "./context/RuntimeContext";
 import { UiPrefsProvider } from "./context/UiPrefsContext";
 import { DashboardStripProvider } from "./context/DashboardStripContext";
 import { ErrorToastProvider } from "./context/ErrorToastContext";
+import { SettingsOverlayProvider } from "./context/SettingsOverlayContext";
 import { applyAllUiPrefsToDocument, readUiPrefs } from "./lib/uiPrefs";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import App from "./App";
@@ -25,7 +26,9 @@ createRoot(document.getElementById("root")!).render(
             <TooltipProvider delayDuration={200}>
               <ErrorToastProvider>
                 <BrowserRouter>
-                  <App />
+                  <SettingsOverlayProvider>
+                    <App />
+                  </SettingsOverlayProvider>
                 </BrowserRouter>
               </ErrorToastProvider>
             </TooltipProvider>

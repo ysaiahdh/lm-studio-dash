@@ -79,6 +79,15 @@ async function consumeSseDataLines(
   if (carry.startsWith("data: ")) onPayload(carry.slice(6).trim());
 }
 
+function StatRow({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <div className="flex items-baseline justify-between gap-2 border-b border-border/50 py-2 text-sm last:border-b-0 last:pb-0">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="shrink-0 font-mono text-xs font-medium tabular-nums sm:text-sm">{value}</span>
+    </div>
+  );
+}
+
 export default function Chat() {
   const conversationIdRef = useRef(newConversationId());
   const [model, setModel] = useState("");
@@ -215,15 +224,6 @@ export default function Chat() {
 
   const displayLines: ChatLine[] =
     streaming.length > 0 ? [...lines, { role: "assistant", content: streaming }] : lines;
-
-  function StatRow({ label, value }: { label: string; value: React.ReactNode }) {
-    return (
-      <div className="flex items-baseline justify-between gap-2 border-b border-border/50 py-2 text-sm last:border-b-0 last:pb-0">
-        <span className="text-muted-foreground">{label}</span>
-        <span className="shrink-0 font-mono text-xs font-medium tabular-nums sm:text-sm">{value}</span>
-      </div>
-    );
-  }
 
   return (
     <div className="mx-auto flex w-full min-h-0 max-w-[1080px] flex-1 flex-col">

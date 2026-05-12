@@ -26,7 +26,8 @@ export type RuntimeConfig = {
   lmDashPowermetricsIntervalMs?: number;
   lmDashMacmon?: string;
   lmDashMacmonUrl?: string | null;
-  hasHwMetricsFile?: boolean;
+  lmDashMacmonSampleMs?: number;
+  lmDashMacmonPipeSamples?: number;
   mutationsRequireApiKey: boolean;
   requireApiKeyForReads: boolean;
   listenPort?: number;

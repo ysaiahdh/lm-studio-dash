@@ -57,6 +57,5 @@ export const APP_ROUTE_PATHS = [
   "/hardware",
   "/logs",
   "/info",
-  "/settings",
   "/metrics",
 ] as const;

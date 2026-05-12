@@ -15,6 +15,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { apiFetch } from "../lib/api";
+import { useSettingsOverlay } from "../context/SettingsOverlayContext";
 import { PanelHelp } from "../components/PanelHelp";
 import { help } from "../lib/helpCopy";
 import { SectionHeader } from "../components/dash-ui/SectionHeader";
@@ -36,6 +37,8 @@ type Meta = { serverVersion: string; node: string; platform: string };
 type ConfigSnapshot = {
   listenHost: string;
   listenPort: number;
+  dashboardLocalUrl: string;
+  proxyLocalUrl: string | null;
   lmBaseUrl: string;
   retentionDays: number;
   proxyEnabled: boolean;
@@ -85,6 +88,7 @@ function CopyValueButton({ label, value }: { label: string; value: string }) {
 }
 
 export default function Info() {
+  const { open: openSettings } = useSettingsOverlay();
   const [meta, setMeta] = useState<Meta | null>(null);
   const [snapshot, setSnapshot] = useState<ConfigSnapshot | null>(null);
   const [metaErr, setMetaErr] = useState<string | null>(null);
@@ -98,6 +102,8 @@ export default function Info() {
         apiFetch<ConfigSnapshot>("/api/config").then((c) => ({
           listenHost: c.listenHost,
           listenPort: c.listenPort,
+          dashboardLocalUrl: c.dashboardLocalUrl,
+          proxyLocalUrl: c.proxyLocalUrl,
           lmBaseUrl: c.lmBaseUrl,
           retentionDays: c.retentionDays,
           proxyEnabled: c.proxyEnabled,
@@ -120,7 +126,6 @@ export default function Info() {
     { to: "/", label: "Overview", icon: LayoutDashboard, end: true },
     { to: "/models", label: "Models", icon: Shapes },
     { to: "/logs", label: "Logs", icon: BookOpen },
-    { to: "/settings", label: "Settings", icon: Settings },
   ];
 
   return (
@@ -156,6 +161,16 @@ export default function Info() {
                 </NavLink>
               </Button>
             ))}
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="h-8 gap-1.5 rounded-full px-3"
+              onClick={() => openSettings()}
+            >
+              <Settings className="h-3.5 w-3.5 opacity-80" />
+              Settings
+            </Button>
             <Button variant="outline" size="sm" className="h-8 gap-1 rounded-full px-3" asChild>
               <a href="https://lmstudio.ai/" target="_blank" rel="noopener noreferrer">
                 LM Studio
@@ -167,6 +182,31 @@ export default function Info() {
       </header>
 
       <div className="grid gap-6 lg:grid-cols-2">
+        <Card className="overflow-hidden border-border/80 shadow-sm">
+          <CardContent className="p-5 md:p-6">
+            <SectionHeader title="Open this dashboard" helpContent={help.infoLocalUrl} helpLabel="Local URL" />
+            {snapErr && <p className="text-sm text-destructive">{snapErr}</p>}
+            {!snapshot && !snapErr && <SnapshotSkeleton />}
+            {snapshot && (
+              <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <p className="text-[0.65rem] font-semibold uppercase tracking-wide text-muted-foreground">
+                    Local address
+                  </p>
+                  <p className="mt-1 break-all font-mono text-sm font-medium text-foreground">
+                    {snapshot.dashboardLocalUrl}
+                  </p>
+                  <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                    When the server binds all interfaces, this uses loopback so you can paste it into your browser on
+                    this machine.
+                  </p>
+                </div>
+                <CopyValueButton label="dashboard URL" value={snapshot.dashboardLocalUrl} />
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
         <Card className="overflow-hidden border-border/80 shadow-sm">
           <CardContent className="p-5 md:p-6">
             <SectionHeader title="What you can do here" helpContent={help.infoAbout} helpLabel="About this page" />
@@ -226,6 +266,9 @@ export default function Info() {
                       <span className="font-mono text-xs text-muted-foreground">:{snapshot.proxyPort}</span>
                     )}
                   </div>
+                  {snapshot.proxyEnabled && snapshot.proxyLocalUrl ? (
+                    <p className="mt-2 break-all font-mono text-[0.7rem] text-muted-foreground">{snapshot.proxyLocalUrl}</p>
+                  ) : null}
                 </div>
               </div>
             )}

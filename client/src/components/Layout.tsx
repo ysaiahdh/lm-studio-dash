@@ -1,13 +1,20 @@
+import { lazy, Suspense, useId } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { useId } from "react";
 import { Settings } from "lucide-react";
 import { getPageTitle, PRIMARY_NAV_TABS } from "../nav/config";
 import { NavIcon } from "../nav/icons";
+import { useSettingsOverlay } from "../context/SettingsOverlayContext";
 import StatusBar from "./StatusBar";
 import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 
+const SettingsPanelLazy = lazy(() =>
+  import("../pages/Settings").then((m) => ({ default: m.SettingsPanel }))
+);
+
 export default function Layout() {
+  const { isOpen, open, close, toggle } = useSettingsOverlay();
   const location = useLocation();
   const title = getPageTitle(location.pathname);
   const brandGradId = `bm-${useId().replace(/:/g, "")}`;
@@ -73,10 +80,18 @@ export default function Layout() {
             </nav>
 
             <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2">
-              <Button variant="outline" size="icon" className="h-9 w-9 shrink-0" asChild>
-                <NavLink to="/settings" aria-label="Settings" title="Settings">
-                  <Settings className="h-4 w-4" />
-                </NavLink>
+              <Button
+                type="button"
+                variant={isOpen ? "secondary" : "outline"}
+                size="icon"
+                className="h-9 w-9 shrink-0"
+                aria-label="Settings"
+                title="Settings"
+                aria-expanded={isOpen}
+                aria-controls="settings-sheet-panel"
+                onClick={() => toggle()}
+              >
+                <Settings className="h-4 w-4" />
               </Button>
             </div>
           </div>
@@ -106,7 +121,7 @@ export default function Layout() {
         ))}
       </nav>
 
-      <div className="flex min-h-0 flex-1 flex-col pt-14 pb-[calc(2.375rem+52px)] lg:pb-[2.375rem]">
+      <div className="flex min-h-0 flex-1 flex-col pb-[calc(2.375rem+52px)] lg:pb-[2.375rem]">
         <h1 id="shell-page-title" className="sr-only">
           {title}
         </h1>
@@ -116,6 +131,25 @@ export default function Layout() {
       </div>
 
       <StatusBar />
+
+      <Sheet open={isOpen} onOpenChange={(next) => (next ? open() : close())}>
+        <SheetContent
+          side="right"
+          id="settings-sheet-panel"
+          className="flex w-full flex-col overflow-y-auto p-0 sm:max-w-2xl"
+          onInteractOutside={(e) => e.preventDefault()}
+          onPointerDownOutside={(e) => e.preventDefault()}
+          onEscapeKeyDown={(e) => e.preventDefault()}
+        >
+          <SheetTitle className="sr-only">Settings</SheetTitle>
+          <SheetDescription className="sr-only">
+            Application appearance, API access, server options, and tools.
+          </SheetDescription>
+          <Suspense fallback={<div className="p-8 text-sm text-muted-foreground">Loading settings…</div>}>
+            <SettingsPanelLazy />
+          </Suspense>
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }

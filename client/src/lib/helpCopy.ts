@@ -30,11 +30,12 @@ export const help: Record<string, PanelHelpContent> = {
   },
   overviewPower: {
     purpose: "Latest system, CPU, and GPU power estimates when the OS or sidecar exposes them.",
-    dataSource: "`metric_samples` rows from the sampler (Apple Silicon: optional `powermetrics`, battery, `LM_DASH_HW_METRICS_FILE`).",
+    dataSource:
+      "`metric_samples` from the sampler (Apple Silicon: [`macmon`](https://github.com/vladkens/macmon) IOReport energy model, optional root `powermetrics`, laptop battery discharge rate).",
     underTheHood: [
-      "GPU power from `powermetrics` average energy or optional JSON when IOKit does not expose watts.",
+      "GPU / CPU / package watts on Apple Silicon come primarily from macmon (`cpu_power`, `gpu_power`, `sys_power` / `all_power`) — the same sudo-less path tools like Stats (mac-stats.com) use.",
       "On macOS laptops, “system” from battery uses discharge only (negative rate); charging is omitted so it is not misread as drain.",
-      "Desktops often need `power_system_watts` from `LM_DASH_HW_METRICS_FILE` when not running the sampler as root.",
+      "Root `powermetrics` can still supplement fields when macmon is off or returns null.",
     ],
     caveats: "Never inferred from utilization alone; null means unavailable.",
   },
@@ -85,12 +86,12 @@ export const help: Record<string, PanelHelpContent> = {
     purpose: "GPU utilization, fan raw value, and related power when the sampler can read them.",
     dataSource: "`metric_samples.gpu_util`, `gpu_fan_speed` with `gpu_fan_unit` (rpm, percent, or ambiguous).",
     underTheHood: [
-      "Apple Silicon: [`macmon`](https://github.com/vladkens/macmon) JSON exposes `gpu_usage` as `(avg_gpu_mhz, load_vs_max)` and power fields — same IOReport/SMC energy path Stats-style apps use (sudo-less).",
-      "Optional root `powermetrics` (`LM_DASH_POWERMETRICS`) adds package power / GPU idle util; with `LM_DASH_POWERMETRICS_FAN` (default auto) a second SMC sample can fill **fan RPM** when macmon does not ship fans in JSON.",
-      "`LM_DASH_HW_METRICS_FILE` can override any field.",
+      "Apple Silicon: [`macmon`](https://github.com/vladkens/macmon) exposes `gpu_usage` as `(avg_gpu_mhz, load_vs_max)` and chip power — same IOReport energy path as Stats-style apps (sudo-less). The sampler runs several `macmon pipe` lines per poll and averages for stability.",
+      "Optional root `powermetrics` (`LM_DASH_POWERMETRICS`) adds package power / GPU idle util; with `LM_DASH_POWERMETRICS_FAN` (default auto) a second SMC sample can fill **fan RPM** (macmon JSON does not include fans).",
+      "When present, `systeminformation` `graphics.controllers` may still supply utilization or fan for some GPUs.",
     ],
     caveats:
-      "Fan RPM needs root `powermetrics -s smc`, a driver-reported `si.graphics` fan, or `LM_DASH_HW_METRICS_FILE`; macmon JSON alone does not include fans.",
+      "Fan RPM usually needs root `powermetrics -s smc` or a driver-reported `si.graphics` fan; install `macmon` (`brew install macmon`) for GPU load and chip power on Apple Silicon.",
   },
   hardwareMem: {
     purpose: "Physical memory used by the host during each bucket.",
@@ -117,7 +118,7 @@ export const help: Record<string, PanelHelpContent> = {
     purpose: "System, CPU package, and GPU power when the OS/driver or sidecar exposes watt estimates.",
     dataSource: "AVG(`power_*_watts`) from `metric_samples`.",
     underTheHood: [
-      "Apple Silicon: [`macmon`](https://github.com/vladkens/macmon) `cpu_power` / `gpu_power` / `sys_power` (no sudo), or root `powermetrics`, or `LM_DASH_HW_METRICS_FILE`.",
+      "Apple Silicon: primary source is [`macmon`](https://github.com/vladkens/macmon) (`cpu_power`, `gpu_power`, `sys_power` / `all_power`) — sudo-less IOReport, same class as Stats (mac-stats.com). Optional root `powermetrics` fills gaps when macmon is disabled.",
       "When macmon reports `sys_power` as 0 (SMC PSTR missing) but `all_power` is non-zero, the sampler stores `all_power` as `power_system_watts`.",
       "On macOS laptops, system watts can still fall back to battery discharge rate when package power is missing.",
     ],
@@ -181,6 +182,11 @@ export const help: Record<string, PanelHelpContent> = {
     dataSource: "`GET /api/config` (same payload as Settings; API key presence is boolean only).",
     underTheHood: ["Requires read auth when `REQUIRE_API_KEY_FOR_READS` or browser key is used."],
   },
+  infoLocalUrl: {
+    purpose: "A stable URL you can open in a browser on this machine to reach the dashboard UI.",
+    dataSource: "`GET /api/config` field `dashboardLocalUrl` (derived from bind host and `PORT`).",
+    underTheHood: ["When bind is `0.0.0.0` or `::`, the link uses `127.0.0.1` for convenience."],
+  },
   modelsInventory: {
     purpose: "Disk inventory and VRAM/runtime state from LM Studio CLI.",
     dataSource: "`GET /api/lms/ls` and `GET /api/lms/ps`.",
@@ -243,6 +249,15 @@ export const help: Record<string, PanelHelpContent> = {
     purpose: "Default `lms load` flags and recent model keys stored server-side.",
     dataSource: "`POST /api/settings/model-defaults` → `server-prefs.json`.",
     underTheHood: ["Merged into load forms on the Models page."],
+  },
+  settingsLmConnectivity: {
+    purpose:
+      "Toggle the LM Studio HTTP proxy and set the LM Studio API Bearer token from the UI (stored in server preferences, layered on environment defaults).",
+    dataSource: "`POST /api/settings/proxy` and `POST /api/settings/lm-api-token`; preferences live in `server-prefs.json`. The API never returns the raw token.",
+    underTheHood: [
+      "Effective values merge `runtime` prefs with `PROXY_*` and `LM_API_TOKEN` environment variables.",
+      "Saving proxy settings restarts the proxy listener in the Node process.",
+    ],
   },
   settingsProxyDoc: {
     purpose: "How LAN access, LM base URL, and the optional accounting proxy relate.",

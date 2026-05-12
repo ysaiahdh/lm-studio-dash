@@ -175,7 +175,7 @@ describe("GET /api/metrics/chart", () => {
         bucket_ts: number;
         prompt_tokens: number;
         completion_tokens: number;
-        completion_n: number;
+        observation_n: number;
       }[];
     };
     expect(body.bucketMs).toBeGreaterThanOrEqual(60_000);
@@ -183,7 +183,7 @@ describe("GET /api/metrics/chart", () => {
     const cpuVals = body.rows.map((r) => r.cpu_percent).filter((v) => v != null);
     expect(Math.max(...cpuVals)).toBeGreaterThanOrEqual(20);
 
-    const tb = body.tokenBuckets.find((b) => b.completion_n > 0);
+    const tb = body.tokenBuckets.find((b) => b.observation_n > 0);
     expect(tb?.prompt_tokens).toBe(4);
     expect(tb?.completion_tokens).toBe(8);
   });

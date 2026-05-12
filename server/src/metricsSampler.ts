@@ -15,6 +15,7 @@ import { isAppleSiliconHost, sampleAppleSiliconPowermetrics } from "./appleSilic
 import { sampleMacmonMetrics, emptyMacmonHardware } from "./macmonMetrics.js";
 import { sampleDarwinBatteryFlowFromIoreg } from "./darwinBatteryPower.js";
 import { sampleDarwinPowermetricsFanRpmMax } from "./powermetricsFan.js";
+import { dedupePsLoadedKeys } from "./psLoadedDedupe.js";
 
 let lastNet: { ts: number; rx: number; tx: number } | null = null;
 let lastRollupDay: string | null = null;
@@ -175,8 +176,6 @@ export function extractLoadedModelsFromPs(ps: unknown): {
       const o = node as Record<string, unknown>;
       add(o.modelKey);
       add(o.path);
-      add(o.id);
-      add(o.name);
       add(o.model);
       if (o.models) walk(o.models, depth + 1);
       if (o.data) walk(o.data, depth + 1);
@@ -187,7 +186,8 @@ export function extractLoadedModelsFromPs(ps: unknown): {
   };
 
   walk(ps);
-  const uniq = [...new Set(keys)].slice(0, 64);
+  const deduped = dedupePsLoadedKeys(keys);
+  const uniq = deduped.slice(0, 64);
   return {
     active_models_json: JSON.stringify(uniq),
     primary_loaded_model: uniq[0] ?? null,
@@ -250,19 +250,18 @@ export async function collectSample(): Promise<void> {
   const diskPath = pickDiskPath();
   const telem = getTelemetrySamplingConfig();
 
-  const [load, mem, fsSizes, netStats, graphics, cpuStatic, battery, asPmRaw, mmRaw] = await Promise.all([
+  const [load, mem, fsSizes, netStats, graphics, cpuStatic, asPmRaw, mmRaw] = await Promise.all([
     si.currentLoad(),
     si.mem(),
     si.fsSize(),
     si.networkStats(),
     si.graphics().catch(() => null),
     si.cpu().catch(() => null),
-    si.battery().catch(() => null),
     sampleAppleSiliconPowermetrics(telem),
     sampleMacmonMetrics(telem),
   ]);
   const asPm = asPmRaw ?? {
-    power_system_watts: null,
+    power_platform_watts: null,
     power_cpu_watts: null,
     power_gpu_watts: null,
     gpu_util: null,
@@ -353,9 +352,9 @@ export async function collectSample(): Promise<void> {
   if (asPm.gpu_util != null) gpuUtil = asPm.gpu_util;
   if (asPm.power_gpu_watts != null) powerGpuW = asPm.power_gpu_watts;
 
-  let powerSystemW: number | null = null;
+  let powerPlatformW: number | null = null;
   let powerCpuW: number | null = null;
-  if (asPm.power_system_watts != null) powerSystemW = asPm.power_system_watts;
+  if (asPm.power_platform_watts != null) powerPlatformW = asPm.power_platform_watts;
   if (asPm.power_cpu_watts != null) powerCpuW = asPm.power_cpu_watts;
 
   let hwCpuTempC: number | null = null;
@@ -364,17 +363,9 @@ export async function collectSample(): Promise<void> {
   if (mm.gpu_util != null) gpuUtil = mm.gpu_util;
   if (mm.power_gpu_watts != null) powerGpuW = mm.power_gpu_watts;
   if (mm.power_cpu_watts != null) powerCpuW = mm.power_cpu_watts;
-  if (mm.power_system_watts != null) powerSystemW = mm.power_system_watts;
+  if (mm.power_platform_watts != null) powerPlatformW = mm.power_platform_watts;
   if (mm.hw_cpu_temp_c != null) hwCpuTempC = mm.hw_cpu_temp_c;
   if (mm.hw_gpu_temp_c != null) hwGpuTempC = mm.hw_gpu_temp_c;
-
-  if (battery && typeof battery === "object" && process.platform === "darwin") {
-    const b = battery as unknown as Record<string, unknown>;
-    const rate = b.rate;
-    if (typeof rate === "number" && !Number.isNaN(rate) && rate < 0 && powerSystemW == null) {
-      powerSystemW = Math.abs(rate);
-    }
-  }
 
   let battPowerInW: number | null = null;
   let battPowerOutW: number | null = null;
@@ -479,7 +470,7 @@ export async function collectSample(): Promise<void> {
     gpu_util: gpuUtil,
     gpu_fan_speed: gpuFanSpeed,
     gpu_fan_unit: gpuFanUnit,
-    power_system_watts: powerSystemW,
+    power_platform_watts: powerPlatformW,
     power_cpu_watts: powerCpuW,
     power_gpu_watts: powerGpuW,
     active_models_json: loaded.active_models_json,

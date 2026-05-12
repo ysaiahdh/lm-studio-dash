@@ -7,14 +7,14 @@ const { lmsPsJsonMock, sampleAppleSiliconPowermetricsMock, sampleMacmonMetricsMo
   vi.hoisted(() => ({
     lmsPsJsonMock: vi.fn(),
     sampleAppleSiliconPowermetricsMock: vi.fn().mockResolvedValue({
-      power_system_watts: null,
+      power_platform_watts: null,
       power_cpu_watts: null,
       power_gpu_watts: null,
       gpu_util: null,
     }),
     sampleMacmonMetricsMock: vi.fn().mockResolvedValue({
       gpu_util: null,
-      power_system_watts: null,
+      power_platform_watts: null,
       power_cpu_watts: null,
       power_gpu_watts: null,
       hw_cpu_temp_c: null,
@@ -54,7 +54,7 @@ describe("collectSample LM polling + truncation", () => {
   beforeEach(() => {
     sampleAppleSiliconPowermetricsMock.mockReset();
     sampleAppleSiliconPowermetricsMock.mockResolvedValue({
-      power_system_watts: null,
+      power_platform_watts: null,
       power_cpu_watts: null,
       power_gpu_watts: null,
       gpu_util: null,
@@ -62,7 +62,7 @@ describe("collectSample LM polling + truncation", () => {
     sampleMacmonMetricsMock.mockReset();
     sampleMacmonMetricsMock.mockResolvedValue({
       gpu_util: null,
-      power_system_watts: null,
+      power_platform_watts: null,
       power_cpu_watts: null,
       power_gpu_watts: null,
       hw_cpu_temp_c: null,
@@ -88,7 +88,6 @@ describe("collectSample LM polling + truncation", () => {
     vi.spyOn(si, "networkStats").mockResolvedValue([] as never);
     vi.spyOn(si, "graphics").mockResolvedValue({ controllers: [] } as never);
     vi.spyOn(si, "cpu").mockResolvedValue({} as never);
-    vi.spyOn(si, "battery").mockResolvedValue({} as never);
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       text: async () => '{"data":[]}',

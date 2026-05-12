@@ -56,6 +56,7 @@ export function migrate(db: Database.Database): void {
   `);
   ensureMetricSampleColumns(db);
   ensureCompletionObservationColumns(db);
+  ensureCompletionIndexes(db);
 }
 
 function columnNames(db: Database.Database): Set<string> {
@@ -75,6 +76,14 @@ function ensureMetricSampleColumns(db: Database.Database): void {
     names = columnNames(db);
   }
 
+  /** `power_system_watts` mixed IOReport “system” with battery fallback; renamed for clearer semantics. */
+  if (names.has("power_system_watts") && !names.has("power_platform_watts")) {
+    db.exec(
+      `ALTER TABLE metric_samples RENAME COLUMN power_system_watts TO power_platform_watts`
+    );
+    names = columnNames(db);
+  }
+
   const add = (col: string, decl: string) => {
     if (!names.has(col)) {
       db.exec(`ALTER TABLE metric_samples ADD COLUMN ${col} ${decl}`);
@@ -85,7 +94,7 @@ function ensureMetricSampleColumns(db: Database.Database): void {
   add("cpu_eff_percent", "REAL");
   add("gpu_fan_speed", "REAL");
   add("gpu_fan_unit", "TEXT");
-  add("power_system_watts", "REAL");
+  add("power_platform_watts", "REAL");
   add("power_cpu_watts", "REAL");
   add("power_gpu_watts", "REAL");
   add("active_models_json", "TEXT");
@@ -116,4 +125,10 @@ function ensureCompletionObservationColumns(db: Database.Database): void {
   if (!names.has("lm_studio_session_id")) {
     db.exec(`ALTER TABLE completion_observations ADD COLUMN lm_studio_session_id TEXT`);
   }
+}
+
+function ensureCompletionIndexes(db: Database.Database): void {
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_completion_observations_ts_model ON completion_observations(ts, model)`
+  );
 }

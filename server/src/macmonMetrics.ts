@@ -12,7 +12,7 @@ const execFileAsync = promisify(execFile);
  */
 export type MacmonHardware = {
   gpu_util: number | null;
-  power_system_watts: number | null;
+  power_platform_watts: number | null;
   power_cpu_watts: number | null;
   power_gpu_watts: number | null;
   hw_cpu_temp_c: number | null;
@@ -21,7 +21,7 @@ export type MacmonHardware = {
 
 export const emptyMacmonHardware = (): MacmonHardware => ({
   gpu_util: null,
-  power_system_watts: null,
+  power_platform_watts: null,
   power_cpu_watts: null,
   power_gpu_watts: null,
   hw_cpu_temp_c: null,
@@ -49,7 +49,7 @@ export function mergeMacmonHardware(samples: MacmonHardware[]): MacmonHardware {
   if (samples.length === 1) return { ...samples[0]! };
   return {
     gpu_util: avgNullable(samples.map((s) => s.gpu_util)),
-    power_system_watts: avgNullable(samples.map((s) => s.power_system_watts)),
+    power_platform_watts: avgNullable(samples.map((s) => s.power_platform_watts)),
     power_cpu_watts: avgNullable(samples.map((s) => s.power_cpu_watts)),
     power_gpu_watts: avgNullable(samples.map((s) => s.power_gpu_watts)),
     hw_cpu_temp_c: avgNullable(samples.map((s) => s.hw_cpu_temp_c)),
@@ -94,14 +94,14 @@ export function parseMacmonJson(text: string): MacmonHardware {
   const chip = cpu + gpu + ane;
 
   if (sys != null && sys > 0) {
-    out.power_system_watts = sys;
+    out.power_platform_watts = sys;
   } else if (all != null && all > 0) {
     /** `sys_power` can be 0 when SMC PSTR is unavailable; `all_power` is still the on-die energy sum. */
-    out.power_system_watts = all;
+    out.power_platform_watts = all;
   } else if (chip > 0) {
-    out.power_system_watts = ramP > 0 ? chip + ramP : chip;
+    out.power_platform_watts = ramP > 0 ? chip + ramP : chip;
   } else if (ramP > 0) {
-    out.power_system_watts = ramP;
+    out.power_platform_watts = ramP;
   }
 
   const temp = top.temp;

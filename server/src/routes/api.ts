@@ -659,7 +659,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       .prepare(
         `SELECT id, ts, cpu_percent, cpu_perf_percent, cpu_eff_percent, mem_used_bytes, mem_total_bytes, disk_free_bytes,
                 disk_total_bytes, disk_path, net_rx_bps, net_tx_bps, gpu_util, gpu_fan_speed, gpu_fan_unit,
-                power_system_watts, power_cpu_watts, power_gpu_watts,
+                power_platform_watts, power_cpu_watts, power_gpu_watts,
                 hw_cpu_temp_c, hw_gpu_temp_c,
                 batt_power_in_w, batt_power_out_w,
                 primary_loaded_model, loaded_model_count, active_models_json, lm_api_ok
@@ -688,7 +688,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       .prepare(
         `SELECT id, ts, cpu_percent, cpu_perf_percent, cpu_eff_percent, mem_used_bytes, mem_total_bytes, disk_free_bytes,
                 disk_total_bytes, disk_path, net_rx_bps, net_tx_bps, gpu_util, gpu_fan_speed, gpu_fan_unit,
-                power_system_watts, power_cpu_watts, power_gpu_watts,
+                power_platform_watts, power_cpu_watts, power_gpu_watts,
                 hw_cpu_temp_c, hw_gpu_temp_c,
                 batt_power_in_w, batt_power_out_w,
                 primary_loaded_model, loaded_model_count, active_models_json, lm_api_ok
@@ -735,7 +735,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
            AVG(gpu_util) AS gpu_util,
            AVG(gpu_fan_speed) AS gpu_fan_speed,
            MAX(gpu_fan_unit) AS gpu_fan_unit,
-           AVG(power_system_watts) AS power_system_watts,
+           AVG(power_platform_watts) AS power_platform_watts,
            AVG(power_cpu_watts) AS power_cpu_watts,
            AVG(power_gpu_watts) AS power_gpu_watts,
            AVG(hw_cpu_temp_c) AS hw_cpu_temp_c,
@@ -755,7 +755,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
            ((CAST(ts AS INTEGER) - ?) / ?) * ? + ? AS bucket_ts,
            COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
            COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
-           COUNT(*) AS completion_n,
+           COUNT(*) AS observation_n,
            COALESCE(AVG(tps), 0) AS avg_tps,
            COALESCE(MAX(tps), 0) AS max_tps
          FROM completion_observations

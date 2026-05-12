@@ -8,14 +8,14 @@ import { toErrMessage } from "./errorMessage.js";
 const execFileAsync = promisify(execFile);
 
 export type AppleSiliconPowermetrics = {
-  power_system_watts: number | null;
+  power_platform_watts: number | null;
   power_cpu_watts: number | null;
   power_gpu_watts: number | null;
   gpu_util: number | null;
 };
 
 const emptyPm = (): AppleSiliconPowermetrics => ({
-  power_system_watts: null,
+  power_platform_watts: null,
   power_cpu_watts: null,
   power_gpu_watts: null,
   gpu_util: null,
@@ -87,7 +87,7 @@ export function extractHardwareFromPowermetricsPlist(buf: string | Buffer): Appl
   if (proc && typeof proc === "object") {
     const p = proc as Record<string, unknown>;
     const cmw = toNum(p.combined_power);
-    if (cmw != null && cmw >= 0) out.power_system_watts = cmw / 1000;
+    if (cmw != null && cmw >= 0) out.power_platform_watts = cmw / 1000;
     const cpuMj = toNum(p.cpu_energy);
     const gpuMj = toNum(p.gpu_energy);
     if (elapsedS != null && cpuMj != null && cpuMj >= 0) {

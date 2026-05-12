@@ -86,7 +86,8 @@ export type MetricSampleRow = {
   /** Fan telemetry: numeric value; meaning in `gpu_fan_unit` (rpm, percent, ambiguous). */
   gpu_fan_speed?: number | null;
   gpu_fan_unit?: string | null;
-  power_system_watts?: number | null;
+  /** macmon `sys_power` / `all_power` or root powermetrics — not the same as battery pack draw. */
+  power_platform_watts?: number | null;
   power_cpu_watts?: number | null;
   power_gpu_watts?: number | null;
   active_models_json?: string | null;
@@ -111,7 +112,7 @@ export function insertMetricSample(db: Database.Database, row: MetricSampleRow):
     `INSERT INTO metric_samples
      (ts, cpu_percent, cpu_perf_percent, cpu_eff_percent, mem_used_bytes, mem_total_bytes,
       disk_free_bytes, disk_total_bytes, disk_path, net_rx_bps, net_tx_bps, gpu_util, gpu_fan_speed, gpu_fan_unit,
-      power_system_watts, power_cpu_watts, power_gpu_watts,
+      power_platform_watts, power_cpu_watts, power_gpu_watts,
       active_models_json, primary_loaded_model, loaded_model_count, gpu_controllers_json,
       hw_cpu_temp_c, hw_gpu_temp_c,
       batt_power_in_w, batt_power_out_w,
@@ -132,7 +133,7 @@ export function insertMetricSample(db: Database.Database, row: MetricSampleRow):
     row.gpu_util,
     row.gpu_fan_speed ?? null,
     row.gpu_fan_unit ?? null,
-    row.power_system_watts ?? null,
+    row.power_platform_watts ?? null,
     row.power_cpu_watts ?? null,
     row.power_gpu_watts ?? null,
     row.active_models_json ?? null,

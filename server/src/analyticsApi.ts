@@ -68,7 +68,6 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
            COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
            COALESCE(SUM(COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0)), 0) AS total_tokens,
            COALESCE(AVG(tps), 0) AS avg_tps,
-           COALESCE(AVG(CASE WHEN tps IS NOT NULL THEN tps END), 0) AS avg_tps_nonempty,
            COALESCE(MAX(tps), 0) AS max_tps,
            COUNT(CASE WHEN tps IS NOT NULL THEN 1 END) AS tps_samples,
            COUNT(DISTINCT NULLIF(TRIM(conversation_id), '')) AS unique_conversations,
@@ -94,7 +93,6 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
       completion_tokens: number;
       total_tokens: number;
       avg_tps: number;
-      avg_tps_nonempty: number;
       max_tps: number;
       tps_samples: number;
       unique_conversations: number;
@@ -120,7 +118,6 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
 
     return {
       ...row,
-      median_tps: null as number | null,
       http_errors: errors.c,
       unique_models: uniqModels.c,
     };
@@ -160,7 +157,7 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
       .prepare(
         `SELECT
            ((CAST(ts AS INTEGER) - ?) / ?) * ? + ? AS bucket_ts,
-           COUNT(*) AS completion_n,
+           COUNT(*) AS observation_n,
            COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
            COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
            COALESCE(AVG(tps), 0) AS avg_tps,
@@ -384,7 +381,7 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
            AVG(gpu_util) AS gpu_util,
            AVG(gpu_fan_speed) AS gpu_fan_speed,
            MAX(gpu_fan_unit) AS gpu_fan_unit,
-           AVG(power_system_watts) AS power_system_watts,
+           AVG(power_platform_watts) AS power_platform_watts,
            AVG(power_cpu_watts) AS power_cpu_watts,
            AVG(power_gpu_watts) AS power_gpu_watts,
            AVG(hw_cpu_temp_c) AS hw_cpu_temp_c,
@@ -411,7 +408,7 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
       .prepare(
         `SELECT ts, cpu_percent, cpu_perf_percent, cpu_eff_percent, mem_used_bytes, mem_total_bytes,
                 disk_free_bytes, disk_total_bytes, net_rx_bps, net_tx_bps, gpu_util, gpu_fan_speed, gpu_fan_unit,
-                power_system_watts, power_cpu_watts, power_gpu_watts,
+                power_platform_watts, power_cpu_watts, power_gpu_watts,
                 hw_cpu_temp_c, hw_gpu_temp_c,
                 batt_power_in_w, batt_power_out_w,
                 primary_loaded_model, loaded_model_count, active_models_json, lm_api_ok

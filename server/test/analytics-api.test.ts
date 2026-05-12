@@ -1,5 +1,5 @@
 /**
- * Manual QA (not automated): verify power_system_watts / power_cpu_watts / power_gpu_watts and
+ * Manual QA (not automated): verify power_platform_watts / power_cpu_watts / power_gpu_watts and
  * gpu_fan_speed + gpu_fan_unit on Apple Silicon (macmon + optional powermetrics with sudo).
  * Also verify /api/health lastLmPollTs when LM_POLL_INTERVAL_MS > SAMPLE_INTERVAL_MS,
  * and truncated models_json/ps_json rows when responses exceed METRICS_JSON_MAX_CHARS.
@@ -252,9 +252,9 @@ describe("GET /api/analytics/timeseries throughputModel", () => {
     });
     expect(all.statusCode).toBe(200);
     expect(one.statusCode).toBe(200);
-    const allRows = JSON.parse(all.body) as { rows: { completion_n: number }[] };
-    const oneRows = JSON.parse(one.body) as { rows: { completion_n: number }[]; throughputModel: string | null };
-    const sumN = (rows: { completion_n: number }[]) => rows.reduce((a, r) => a + r.completion_n, 0);
+    const allRows = JSON.parse(all.body) as { rows: { observation_n: number }[] };
+    const oneRows = JSON.parse(one.body) as { rows: { observation_n: number }[]; throughputModel: string | null };
+    const sumN = (rows: { observation_n: number }[]) => rows.reduce((a, r) => a + r.observation_n, 0);
     expect(sumN(allRows.rows)).toBe(2);
     expect(sumN(oneRows.rows)).toBe(1);
     expect(oneRows.throughputModel).toBe("vitest-ts-m-a");

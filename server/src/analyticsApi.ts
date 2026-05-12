@@ -70,7 +70,21 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
            COALESCE(AVG(tps), 0) AS avg_tps,
            COALESCE(AVG(CASE WHEN tps IS NOT NULL THEN tps END), 0) AS avg_tps_nonempty,
            COALESCE(MAX(tps), 0) AS max_tps,
-           COUNT(CASE WHEN tps IS NOT NULL THEN 1 END) AS tps_samples
+           COUNT(CASE WHEN tps IS NOT NULL THEN 1 END) AS tps_samples,
+           COUNT(DISTINCT NULLIF(TRIM(conversation_id), '')) AS unique_conversations,
+           COUNT(CASE WHEN conversation_id IS NOT NULL AND TRIM(conversation_id) != '' THEN 1 END) AS n_with_thread_id,
+           CASE
+             WHEN COUNT(DISTINCT NULLIF(TRIM(conversation_id), '')) > 0 THEN
+               CAST(COALESCE(SUM(completion_tokens), 0) AS REAL) / COUNT(DISTINCT NULLIF(TRIM(conversation_id), ''))
+             ELSE NULL
+           END AS avg_completion_tokens_per_thread,
+           COUNT(DISTINCT NULLIF(TRIM(lm_studio_session_id), '')) AS unique_lm_studio_sessions,
+           COUNT(CASE WHEN lm_studio_session_id IS NOT NULL AND TRIM(lm_studio_session_id) != '' THEN 1 END) AS n_with_lm_studio_session_id,
+           CASE
+             WHEN COUNT(DISTINCT NULLIF(TRIM(lm_studio_session_id), '')) > 0 THEN
+               CAST(COALESCE(SUM(completion_tokens), 0) AS REAL) / COUNT(DISTINCT NULLIF(TRIM(lm_studio_session_id), ''))
+             ELSE NULL
+           END AS avg_completion_tokens_per_lm_session
          FROM completion_observations
          WHERE ts >= ? AND ts <= ?${mf.sql}${vf.sql}${pf.sql}`
       )
@@ -83,6 +97,12 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
       avg_tps_nonempty: number;
       max_tps: number;
       tps_samples: number;
+      unique_conversations: number;
+      n_with_thread_id: number;
+      avg_completion_tokens_per_thread: number | null;
+      unique_lm_studio_sessions: number;
+      n_with_lm_studio_session_id: number;
+      avg_completion_tokens_per_lm_session: number | null;
     };
 
     const errors = db
@@ -108,9 +128,14 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
 
   app.get("/api/analytics/timeseries", async (req, reply) => {
     assertReadAuth(req);
-    const q = rangeQuery.merge(
-      z.object({ maxPoints: z.coerce.number().min(16).max(800).default(200) })
-    ).safeParse(req.query);
+    const q = rangeQuery
+      .merge(
+        z.object({
+          maxPoints: z.coerce.number().min(16).max(800).default(200),
+          throughputModel: z.string().optional(),
+        })
+      )
+      .safeParse(req.query);
     if (!q.success) {
       reply.code(400);
       return { error: q.error.flatten() };
@@ -120,8 +145,11 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
       reply.code(400);
       return { error: "Invalid time range" };
     }
+    const throughputModel = q.data.throughputModel?.trim();
     const models = parseModels(q.data);
-    const mf = modelFilterClause(models);
+    const mf = throughputModel
+      ? { sql: " AND model = ?", args: [throughputModel] as (string | number)[] }
+      : modelFilterClause(models);
     const vf = viaProxyClause(q.data.viaProxy);
     const pf = pathPrefixClause(q.data.pathPrefix);
     const span = to - from;
@@ -143,7 +171,11 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
          ORDER BY bucket_ts ASC`
       )
       .all(...args);
-    return { bucketMs, rows };
+    return {
+      bucketMs,
+      rows,
+      throughputModel: throughputModel || null,
+    };
   });
 
   app.get("/api/analytics/models", async (req, reply) => {
@@ -191,25 +223,88 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
       reply.code(400);
       return { error: "Invalid time range" };
     }
+    const models = parseModels(q.data);
+    const mf = modelFilterClause(models);
+    const vf = viaProxyClause(q.data.viaProxy);
+    const pf = pathPrefixClause(q.data.pathPrefix);
+    const tail = ` AND model IS NOT NULL AND TRIM(model) != ''${mf.sql}${vf.sql}${pf.sql}`;
+    const baseArgs = [from, to, ...mf.args, ...vf.args, ...pf.args];
     const db = getDb();
-    const byTokens = db
+    const byCompletion = db
       .prepare(
         `SELECT model, SUM(completion_tokens) AS completion_tokens, COUNT(*) AS n
          FROM completion_observations
-         WHERE ts >= ? AND ts <= ? AND model IS NOT NULL AND TRIM(model) != ''
+         WHERE ts >= ? AND ts <= ?${tail}
          GROUP BY model ORDER BY completion_tokens DESC LIMIT 10`
       )
-      .all(from, to);
+      .all(...baseArgs);
+    const byPrompt = db
+      .prepare(
+        `SELECT model, SUM(prompt_tokens) AS prompt_tokens, COUNT(*) AS n
+         FROM completion_observations
+         WHERE ts >= ? AND ts <= ?${tail}
+         GROUP BY model ORDER BY prompt_tokens DESC LIMIT 10`
+      )
+      .all(...baseArgs);
+    const byTotal = db
+      .prepare(
+        `SELECT model,
+            SUM(COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0)) AS total_tokens,
+            COUNT(*) AS n
+         FROM completion_observations
+         WHERE ts >= ? AND ts <= ?${tail}
+         GROUP BY model ORDER BY total_tokens DESC LIMIT 10`
+      )
+      .all(...baseArgs);
     const byTps = db
       .prepare(
         `SELECT model, AVG(tps) AS avg_tps, COUNT(*) AS n
          FROM completion_observations
-         WHERE ts >= ? AND ts <= ? AND model IS NOT NULL AND TRIM(model) != '' AND tps IS NOT NULL
+         WHERE ts >= ? AND ts <= ?${tail} AND tps IS NOT NULL
          GROUP BY model HAVING COUNT(*) >= 3
          ORDER BY avg_tps DESC LIMIT 10`
       )
-      .all(from, to);
-    return { topByCompletionTokens: byTokens, topByAvgTps: byTps };
+      .all(...baseArgs);
+    return {
+      topByCompletionTokens: byCompletion,
+      topByPromptTokens: byPrompt,
+      topByTotalTokens: byTotal,
+      topByAvgTps: byTps,
+    };
+  });
+
+  app.get("/api/analytics/daily", async (req, reply) => {
+    assertReadAuth(req);
+    const q = rangeQuery.safeParse(req.query);
+    if (!q.success) {
+      reply.code(400);
+      return { error: q.error.flatten() };
+    }
+    const { from, to } = q.data;
+    if (to <= from) {
+      reply.code(400);
+      return { error: "Invalid time range" };
+    }
+    const models = parseModels(q.data);
+    const mf = modelFilterClause(models);
+    const vf = viaProxyClause(q.data.viaProxy);
+    const pf = pathPrefixClause(q.data.pathPrefix);
+    const db = getDb();
+    const args: (string | number)[] = [from, to, ...mf.args, ...vf.args, ...pf.args];
+    const rows = db
+      .prepare(
+        `SELECT
+           strftime('%Y-%m-%d', datetime(CAST(ts AS REAL) / 1000, 'unixepoch')) AS day,
+           COUNT(*) AS n,
+           COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+           COALESCE(SUM(completion_tokens), 0) AS completion_tokens
+         FROM completion_observations
+         WHERE ts >= ? AND ts <= ?${mf.sql}${vf.sql}${pf.sql}
+         GROUP BY day
+         ORDER BY day ASC`
+      )
+      .all(...args);
+    return { rows };
   });
 
   app.get("/api/analytics/calendar", async (req, reply) => {
@@ -220,19 +315,31 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
       return { error: q.error.flatten() };
     }
     const { from, to } = q.data;
+    if (to <= from) {
+      reply.code(400);
+      return { error: "Invalid time range" };
+    }
+    const models = parseModels(q.data);
+    const mf = modelFilterClause(models);
+    const vf = viaProxyClause(q.data.viaProxy);
+    const pf = pathPrefixClause(q.data.pathPrefix);
     const db = getDb();
+    const args: (string | number)[] = [from, to, ...mf.args, ...vf.args, ...pf.args];
     const rows = db
       .prepare(
         `SELECT
            CAST(strftime('%H', datetime(CAST(ts AS REAL) / 1000, 'unixepoch')) AS INTEGER) AS hour,
            CAST(strftime('%w', datetime(CAST(ts AS REAL) / 1000, 'unixepoch')) AS INTEGER) AS dow,
            COUNT(*) AS n,
-           COALESCE(SUM(completion_tokens), 0) AS completion_tokens
+           COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+           COUNT(DISTINCT NULLIF(TRIM(conversation_id), '')) AS uniq_conversations,
+           COUNT(DISTINCT NULLIF(TRIM(model), '')) AS uniq_models,
+           COUNT(DISTINCT NULLIF(TRIM(lm_studio_session_id), '')) AS uniq_lm_studio_sessions
          FROM completion_observations
-         WHERE ts >= ? AND ts <= ?
+         WHERE ts >= ? AND ts <= ?${mf.sql}${vf.sql}${pf.sql}
          GROUP BY hour, dow`
       )
-      .all(from, to);
+      .all(...args);
     return { rows };
   });
 

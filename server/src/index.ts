@@ -7,7 +7,7 @@ import fastifyStatic from "@fastify/static";
 import { env } from "./env.js";
 import { getDb } from "./db/index.js";
 import { registerApiRoutes } from "./routes/api.js";
-import { maybeInjectLoopbackApiKey } from "./auth.js";
+import { maybeInjectTrustedLocalApiKey } from "./auth.js";
 import { startSampler, stopSampler } from "./metricsSampler.js";
 import { closeLmProxy, startProxyIfEnabled } from "./proxyRuntime.js";
 import { getListenHost, setRuntimeListenHost } from "./serverPrefs.js";
@@ -36,7 +36,7 @@ async function main(): Promise<void> {
   });
 
   app.addHook("onRequest", async (req) => {
-    if (req.url.startsWith("/api")) maybeInjectLoopbackApiKey(req);
+    if (req.url.startsWith("/api")) maybeInjectTrustedLocalApiKey(req);
   });
 
   app.setErrorHandler((err, _req, reply) => {

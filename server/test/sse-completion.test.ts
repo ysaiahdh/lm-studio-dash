@@ -1,0 +1,150 @@
+import { describe, expect, it } from "vitest";
+import {
+  extractLmStudioSessionIdFromSseBuffer,
+  extractTpsFromOpenAiStyleChunk,
+  extractUsageFromSseChunk,
+  parseUsageFromSseBuffer,
+  pickLmStudioSessionId,
+  withFallbackStreamTps,
+} from "../src/sseCompletion.js";
+
+describe("extractUsageFromSseChunk", () => {
+  it("accepts snake_case usage", () => {
+    expect(
+      extractUsageFromSseChunk({
+        model: "m1",
+        usage: { prompt_tokens: 2, completion_tokens: 5, total_tokens: 7 },
+        stats: { tokens_per_second: 10.5 },
+      })
+    ).toEqual({
+        model: "m1",
+        prompt_tokens: 2,
+        completion_tokens: 5,
+        total_tokens: 7,
+        tps: 10.5,
+      });
+  });
+
+  it("derives completion_tokens from total when completion is missing", () => {
+    expect(
+      extractUsageFromSseChunk({
+        usage: { prompt_tokens: 3, total_tokens: 11 },
+      })
+    ).toMatchObject({
+      prompt_tokens: 3,
+      completion_tokens: 8,
+      total_tokens: 11,
+    });
+  });
+
+  it("accepts camelCase usage fields", () => {
+    expect(
+      extractUsageFromSseChunk({
+        usage: { promptTokens: 1, completionTokens: 4, totalTokens: 5 },
+      })
+    ).toMatchObject({
+      prompt_tokens: 1,
+      completion_tokens: 4,
+      total_tokens: 5,
+    });
+  });
+});
+
+describe("extractTpsFromOpenAiStyleChunk", () => {
+  it("reads predicted_tokens_per_second from stats", () => {
+    expect(
+      extractTpsFromOpenAiStyleChunk({
+        choices: [{ delta: { content: "x" } }],
+        stats: { predicted_tokens_per_second: 88.5 },
+      })
+    ).toBe(88.5);
+  });
+});
+
+describe("withFallbackStreamTps", () => {
+  it("fills tps from stream duration when stats are missing", () => {
+    expect(
+      withFallbackStreamTps(
+        { prompt_tokens: 1, completion_tokens: 100, total_tokens: 101 },
+        2000
+      ).tps
+    ).toBeCloseTo(50, 5);
+  });
+
+  it("does not override a finite tps from LM", () => {
+    expect(
+      withFallbackStreamTps(
+        { prompt_tokens: 1, completion_tokens: 100, tps: 40, total_tokens: 101 },
+        2000
+      ).tps
+    ).toBe(40);
+  });
+
+  it("skips fallback when stream is too short", () => {
+    expect(
+      withFallbackStreamTps({ prompt_tokens: 1, completion_tokens: 100, total_tokens: 101 }, 20).tps
+    ).toBeUndefined();
+  });
+});
+
+describe("pickLmStudioSessionId", () => {
+  it("prefers response_id over id", () => {
+    expect(
+      pickLmStudioSessionId({
+        id: "chatcmpl-aaa",
+        response_id: "resp_bbb",
+      })
+    ).toBe("resp_bbb");
+  });
+
+  it("falls back to id", () => {
+    expect(pickLmStudioSessionId({ id: "chatcmpl-zzz" })).toBe("chatcmpl-zzz");
+  });
+});
+
+describe("extractLmStudioSessionIdFromSseBuffer", () => {
+  it("reads first data line carrying id", () => {
+    const sse =
+      `data: ${JSON.stringify({ id: "chatcmpl-first", choices: [{ delta: { content: "a" } }] })}\n\n` +
+      `data: ${JSON.stringify({ usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 } })}\n\n`;
+    expect(extractLmStudioSessionIdFromSseBuffer(sse)).toBe("chatcmpl-first");
+  });
+});
+
+describe("parseUsageFromSseBuffer", () => {
+  it("uses the last data line that contains usage (not only the final JSON line)", () => {
+    const withUsage = {
+      choices: [{ delta: {} }],
+      usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 },
+      stats: { tokens_per_second: 9 },
+    };
+    const lastNoUsage = { choices: [{ delta: {}, finish_reason: "stop" }] };
+    const sse =
+      `data: ${JSON.stringify({ choices: [{ delta: { content: "a" } }] })}\n\n` +
+      `data: ${JSON.stringify(withUsage)}\n\n` +
+      `data: ${JSON.stringify(lastNoUsage)}\n\n` +
+      `data: [DONE]\n\n`;
+    expect(parseUsageFromSseBuffer(sse)).toMatchObject({
+      prompt_tokens: 1,
+      completion_tokens: 2,
+      tps: 9,
+    });
+  });
+
+  it("merges TPS from an earlier delta chunk when the usage chunk has no stats", () => {
+    const delta = { choices: [{ delta: { content: "hi" } }], stats: { tokens_per_second: 33.3 } };
+    const usageOnly = {
+      choices: [{ delta: {}, finish_reason: "stop" }],
+      usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 },
+    };
+    const sse =
+      `data: ${JSON.stringify(delta)}\n\n` +
+      `data: ${JSON.stringify(usageOnly)}\n\n` +
+      `data: [DONE]\n\n`;
+    expect(parseUsageFromSseBuffer(sse)).toMatchObject({
+      prompt_tokens: 2,
+      completion_tokens: 3,
+      tps: 33.3,
+    });
+  });
+});

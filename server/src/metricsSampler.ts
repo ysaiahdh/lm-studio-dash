@@ -11,7 +11,7 @@ import {
 } from "./effectiveTelemetry.js";
 import { getDb, insertMetricSample, insertEvent, pruneOldSamples, rollupDay } from "./db/index.js";
 import { lmsPsJson } from "./lmsRunner.js";
-import { sampleAppleSiliconPowermetrics } from "./appleSiliconMetrics.js";
+import { isAppleSiliconHost, sampleAppleSiliconPowermetrics } from "./appleSiliconMetrics.js";
 import { sampleMacmonMetrics, emptyMacmonHardware } from "./macmonMetrics.js";
 import { sampleDarwinBatteryFlowFromIoreg } from "./darwinBatteryPower.js";
 import { sampleDarwinPowermetricsFanRpmMax } from "./powermetricsFan.js";
@@ -340,9 +340,10 @@ export async function collectSample(): Promise<void> {
     gpuControllersJson = JSON.stringify(summaries);
     const c0 = controllers[gi] as unknown as Record<string, unknown>;
     const u = c0.utilizationGpu;
-    if (typeof u === "number" && !Number.isNaN(u)) gpuUtil = u;
+    /** Apple Silicon: `utilizationGpu` / `fanSpeed` from node drivers are often unrelated to IOReport (macmon) / SMC RPM. */
+    if (typeof u === "number" && !Number.isNaN(u) && !isAppleSiliconHost()) gpuUtil = u;
     const fan = c0.fanSpeed;
-    if (typeof fan === "number" && !Number.isNaN(fan)) {
+    if (typeof fan === "number" && !Number.isNaN(fan) && !isAppleSiliconHost()) {
       gpuFanSpeed = fan;
       gpuFanUnit = inferFanUnit(fan);
     }

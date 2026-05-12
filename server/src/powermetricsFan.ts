@@ -18,6 +18,7 @@ function powermetricsBin(cfg: TelemetrySamplingConfig): string {
 /**
  * Max fan RPM from one `powermetrics -s smc` text sample (requires root, same as package power).
  * Matches lines like `Fan: 2160 rpm` (locale may vary; we only match this pattern).
+ * This is **system SMC fan telemetry** (often multiple fans; we take the max RPM), not a GPU-only die sensor.
  */
 export async function sampleDarwinPowermetricsFanRpmMax(
   cfg: TelemetrySamplingConfig

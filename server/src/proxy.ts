@@ -3,7 +3,7 @@ import https from "node:https";
 import { URL } from "node:url";
 import { env } from "./env.js";
 import { getDb, insertCompletion, insertEvent } from "./db/index.js";
-import { recordCompletionFromSseBuffer } from "./sseCompletion.js";
+import { recordCompletionFromSseBuffer, pickLmStudioSessionId } from "./sseCompletion.js";
 import { getListenHost, getRuntimeListenHost } from "./serverPrefs.js";
 import { noteSseDataLine } from "./liveActivity.js";
 import { isLmCompletionPath } from "./lmCompletionPath.js";
@@ -60,6 +60,7 @@ function tryRecordCompletion(
   const usage = (json.usage ?? {}) as Record<string, unknown>;
   const stats = (json.stats ?? {}) as Record<string, unknown>;
   const model = typeof json.model === "string" ? json.model : undefined;
+  const lmSid = pickLmStudioSessionId(json);
   insertCompletion(getDb(), {
     model,
     prompt_tokens:
@@ -77,6 +78,7 @@ function tryRecordCompletion(
     via_proxy: viaProxy,
     status_code: statusCode,
     path,
+    lm_studio_session_id: lmSid ?? undefined,
   });
 }
 
@@ -107,6 +109,7 @@ export function startLmProxy(listenPortOverride?: number): http.Server {
       const isSse = contentType.includes("text/event-stream");
 
       if (isSse) {
+        const streamT0 = Date.now();
         let buf = "";
         let lineCarry = "";
         clientRes.writeHead(status, outHeaders);
@@ -123,7 +126,7 @@ export function startLmProxy(listenPortOverride?: number): http.Server {
         });
         upstreamRes.on("end", () => {
           if (lineCarry.startsWith("data: ")) noteSseDataLine(pathWithQuery, lineCarry);
-          recordCompletionFromSseBuffer(buf, pathWithQuery, status, true, null);
+          recordCompletionFromSseBuffer(buf, pathWithQuery, status, true, null, Date.now() - streamT0);
           clientRes.end();
         });
       } else {

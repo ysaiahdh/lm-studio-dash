@@ -263,6 +263,10 @@ describe("POST /api/lm/chat-stream", () => {
     });
     vi.unstubAllGlobals();
     expect(fetchMock).toHaveBeenCalled();
+    const fetchOpts = fetchMock.mock.calls[0]?.[1] as { body?: string } | undefined;
+    expect(fetchOpts?.body).toBeTruthy();
+    const upstreamBody = JSON.parse(fetchOpts!.body!) as { stream_options?: { include_usage?: boolean } };
+    expect(upstreamBody.stream_options?.include_usage).toBe(true);
     expect(res.statusCode).toBe(200);
     expect(res.body).toContain("Hi");
     const { getDb } = await import("../src/db/index.ts");
@@ -301,6 +305,7 @@ describe("GET /api/config", () => {
       dashboardLanUrls: string[];
       telemetryEnvDefaults: { sampleIntervalMs: number };
       telemetryPrefKeys: string[];
+      trustPrivateNetworkForApiKey?: boolean;
     };
     expect(body.dashboardLocalUrl).toMatch(/^http:\/\//);
     expect(body.dashboardLocalUrl).toContain(String(process.env.PORT));
@@ -310,6 +315,7 @@ describe("GET /api/config", () => {
     expect(body.dashboardLanUrls.length).toBe(body.dashboardLanIpv4.length);
     expect(typeof body.telemetryEnvDefaults?.sampleIntervalMs).toBe("number");
     expect(Array.isArray(body.telemetryPrefKeys)).toBe(true);
+    expect(body.trustPrivateNetworkForApiKey).toBe(true);
   });
 });
 

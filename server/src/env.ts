@@ -15,17 +15,26 @@ const envSchema = z
     LM_API_TOKEN: z.string().optional(),
     LMS_PATH: z.string().optional(),
     API_KEY: z.string().optional(),
+    /**
+     * When `API_KEY` is set and the browser sends no key: if true (default), same-machine loopback and
+     * typical private LAN source addresses may receive an automatic `X-API-Key` (never when `X-Forwarded-For` is set).
+     * Set to false to only auto-inject on loopback (stricter LAN posture).
+     */
+    LM_DASH_TRUST_PRIVATE_NETWORK_FOR_API_KEY: z
+      .enum(["true", "false"])
+      .default("true")
+      .transform((v) => v === "true"),
     REQUIRE_API_KEY_FOR_READS: z
       .enum(["true", "false"])
       .default("false")
       .transform((v) => v === "true"),
     DB_PATH: z.string().default("./data/lm-dash.db"),
     METRICS_RETENTION_DAYS: z.coerce.number().min(1).max(3650).default(30),
-    /** Hardware + SQLite sample cadence (systeminformation, disk, net, etc.). Default is conservative for laptop idle / LM inference. */
-    SAMPLE_INTERVAL_MS: z.coerce.number().min(500).max(60000).default(5000),
+    /** Hardware + SQLite sample cadence. Default 10s limits subprocess / IO churn on laptops under load. */
+    SAMPLE_INTERVAL_MS: z.coerce.number().min(500).max(60000).default(10_000),
     /**
      * Min time between `lms ps` + LM HTTP `/api/v0/models` in the sampler.
-     * When unset, the server uses max(SAMPLE_INTERVAL_MS, 15s) so LM Studio is not hit on every hardware tick.
+     * When unset, the server uses max(SAMPLE_INTERVAL_MS, 30s) so LM Studio is not hit on every hardware tick.
      * Hardware rows still insert every SAMPLE_INTERVAL_MS; between LM polls last LM payloads are reused.
      */
     LM_POLL_INTERVAL_MS: z.coerce.number().min(500).max(600_000).optional(),
@@ -37,7 +46,7 @@ const envSchema = z
      * Optional short TTL cache for `lms ps` subprocess (API route + sampler share last result).
      * Set 0 to disable.
      */
-    LMS_PS_CACHE_MS: z.coerce.number().min(0).max(120_000).default(5000),
+    LMS_PS_CACHE_MS: z.coerce.number().min(0).max(120_000).default(10_000),
     DISK_CHECK_PATH: z.string().optional(),
     PROXY_PORT: z.coerce.number().optional(),
     PROXY_ENABLED: z
@@ -51,8 +60,8 @@ const envSchema = z
      * off = never spawn; auto|on = try `/usr/bin/powermetrics` (requires root); on same as auto here.
      */
     LM_DASH_POWERMETRICS: z.enum(["off", "on", "auto"]).default("auto"),
-    /** Min milliseconds between powermetrics subprocess runs (Apple Silicon). */
-    LM_DASH_POWERMETRICS_INTERVAL_MS: z.coerce.number().min(2000).max(300_000).default(15_000),
+    /** Min milliseconds between powermetrics subprocess runs (Apple Silicon). Root IOKit work — default spaced out. */
+    LM_DASH_POWERMETRICS_INTERVAL_MS: z.coerce.number().min(5000).max(300_000).default(25_000),
     /** Override path to powermetrics binary (default /usr/bin/powermetrics). */
     LM_DASH_POWERMETRICS_PATH: z.string().optional(),
     /**
@@ -70,12 +79,12 @@ const envSchema = z
     LM_DASH_MACMON_URL: z.string().url().optional(),
     /** Path to `macmon` binary when not on PATH (pipe mode only). */
     LM_DASH_MACMON_PATH: z.string().optional(),
-    /** Min ms between macmon samples. */
-    LM_DASH_MACMON_INTERVAL_MS: z.coerce.number().min(500).max(120_000).default(8000),
+    /** Min ms between macmon subprocess/HTTP polls. Kept >= sample cadence by default to avoid overlapping IOReport work. */
+    LM_DASH_MACMON_INTERVAL_MS: z.coerce.number().min(2000).max(120_000).default(20_000),
     /** Per-sample window passed to macmon `get_metrics` via global `-i` (ms); macmon averages several IOReport deltas internally. */
-    LM_DASH_MACMON_SAMPLE_MS: z.coerce.number().min(200).max(5000).default(900),
-    /** Lines read from `macmon pipe` per poll (each line is one full macmon sample); averaged for stability. */
-    LM_DASH_MACMON_PIPE_SAMPLES: z.coerce.number().min(1).max(12).default(2),
+    LM_DASH_MACMON_SAMPLE_MS: z.coerce.number().min(200).max(5000).default(1200),
+    /** Lines read from `macmon pipe` per poll; 1 minimizes CLI/IOReport load (macmon still smooths internally per line). */
+    LM_DASH_MACMON_PIPE_SAMPLES: z.coerce.number().min(1).max(12).default(1),
   })
   .superRefine((data, ctx) => {
     const lmPoll = data.LM_POLL_INTERVAL_MS;

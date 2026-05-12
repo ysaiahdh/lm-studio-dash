@@ -137,7 +137,7 @@ function parseTelemetry(v: unknown): TelemetryPrefs | undefined {
   if (pm) out.lmDashPowermetrics = pm;
   if (typeof o.lmDashPowermetricsIntervalMs === "number" && Number.isFinite(o.lmDashPowermetricsIntervalMs)) {
     const n = Math.floor(o.lmDashPowermetricsIntervalMs);
-    if (n >= 2000 && n <= 300_000) out.lmDashPowermetricsIntervalMs = n;
+    if (n >= 5000 && n <= 300_000) out.lmDashPowermetricsIntervalMs = n;
   }
   const pf = parseTri(o.lmDashPowermetricsFan);
   if (pf) out.lmDashPowermetricsFan = pf;
@@ -145,7 +145,7 @@ function parseTelemetry(v: unknown): TelemetryPrefs | undefined {
   if (mm) out.lmDashMacmon = mm;
   if (typeof o.lmDashMacmonIntervalMs === "number" && Number.isFinite(o.lmDashMacmonIntervalMs)) {
     const n = Math.floor(o.lmDashMacmonIntervalMs);
-    if (n >= 500 && n <= 120_000) out.lmDashMacmonIntervalMs = n;
+    if (n >= 2000 && n <= 120_000) out.lmDashMacmonIntervalMs = n;
   }
   if (typeof o.lmDashMacmonSampleMs === "number" && Number.isFinite(o.lmDashMacmonSampleMs)) {
     const n = Math.floor(o.lmDashMacmonSampleMs);

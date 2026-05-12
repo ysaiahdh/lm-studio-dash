@@ -47,12 +47,14 @@ export function insertCompletion(
     status_code?: number;
     path?: string;
     conversation_id?: string | null;
+    /** LM-assigned id from response: native `response_id` (resp_…) when present, else OpenAI-compat root `id` (chatcmpl-…). */
+    lm_studio_session_id?: string | null;
   }
 ): void {
   db.prepare(
     `INSERT INTO completion_observations
-     (ts, model, prompt_tokens, completion_tokens, total_tokens, tps, via_proxy, status_code, path, conversation_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     (ts, model, prompt_tokens, completion_tokens, total_tokens, tps, via_proxy, status_code, path, conversation_id, lm_studio_session_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     Date.now(),
     row.model ?? null,
@@ -63,7 +65,8 @@ export function insertCompletion(
     row.via_proxy ? 1 : 0,
     row.status_code ?? null,
     row.path ?? null,
-    row.conversation_id ?? null
+    row.conversation_id ?? null,
+    row.lm_studio_session_id ?? null
   );
 }
 

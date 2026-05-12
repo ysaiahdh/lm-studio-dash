@@ -5,7 +5,7 @@ import { env } from "../env.js";
 import { toErrMessage } from "../errorMessage.js";
 import { assertReadAuth, assertWriteAuth } from "../auth.js";
 import { getDb, insertEvent, insertCompletion } from "../db/index.js";
-import { recordCompletionFromSseBuffer } from "../sseCompletion.js";
+import { recordCompletionFromSseBuffer, pickLmStudioSessionId } from "../sseCompletion.js";
 import {
   loadServerPrefs,
   patchServerPrefs,
@@ -48,6 +48,7 @@ import {
 import { registerAnalyticsApi } from "../analyticsApi.js";
 import { getSamplerLmHealth } from "../metricsSampler.js";
 import { resolveHfModelIds } from "../hfModelCache.js";
+import { resolveHfContextBounds } from "../hfContextBounds.js";
 import { getDashboardLogsSnapshot } from "../dashboardLogBuffer.js";
 import fs from "node:fs";
 import os from "node:os";
@@ -173,6 +174,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       proxyEnabledOverriddenByPrefs: proxyEnabledOverriddenByPrefs(),
       requireApiKeyForReads: env.REQUIRE_API_KEY_FOR_READS,
       mutationsRequireApiKey: Boolean(env.API_KEY?.length),
+      trustPrivateNetworkForApiKey: env.LM_DASH_TRUST_PRIVATE_NETWORK_FOR_API_KEY,
       serveOnLan: loadServerPrefs().serveOnLan,
       listenHost: bindHost,
       listenPort: env.PORT,
@@ -318,10 +320,10 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     retentionDays: z.coerce.number().min(1).max(3650).optional(),
     lmsPsCacheMs: z.coerce.number().min(0).max(120_000).optional(),
     lmDashPowermetrics: triMode.optional(),
-    lmDashPowermetricsIntervalMs: z.coerce.number().min(2000).max(300_000).optional(),
+    lmDashPowermetricsIntervalMs: z.coerce.number().min(5000).max(300_000).optional(),
     lmDashPowermetricsFan: triMode.optional(),
     lmDashMacmon: triMode.optional(),
-    lmDashMacmonIntervalMs: z.coerce.number().min(500).max(120_000).optional(),
+    lmDashMacmonIntervalMs: z.coerce.number().min(2000).max(120_000).optional(),
     lmDashMacmonSampleMs: z.coerce.number().min(200).max(5000).optional(),
     lmDashMacmonPipeSamples: z.coerce.number().min(1).max(12).optional(),
     lmDashMacmonUrl: z.union([z.string().url(), z.literal(""), z.null()]).optional(),
@@ -940,6 +942,23 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     return { results };
   });
 
+  app.post("/api/hf/models/context-bounds", async (req, reply) => {
+    assertReadAuth(req);
+    const body = z.object({ id: z.string().min(1) }).safeParse(req.body);
+    if (!body.success) {
+      reply.code(400);
+      return { error: body.error.flatten() };
+    }
+    try {
+      const bounds = await resolveHfContextBounds(body.data.id);
+      return bounds ? { bounds } : { bounds: null };
+    } catch (e) {
+      const msg = toErrMessage(e);
+      reply.code(500);
+      return { error: msg };
+    }
+  });
+
   app.post("/api/lm/chat-test", async (req, reply) => {
     assertWriteAuth(req);
     const body = z
@@ -989,6 +1008,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       const tt = typeof usage.total_tokens === "number" ? usage.total_tokens : undefined;
       const tps =
         typeof stats.tokens_per_second === "number" ? stats.tokens_per_second : undefined;
+      const lmSid = json ? pickLmStudioSessionId(json) : null;
       insertCompletion(getDb(), {
         model: body.data.model,
         prompt_tokens: pt,
@@ -998,6 +1018,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
         via_proxy: false,
         status_code: res.status,
         path: "/api/v0/chat/completions",
+        lm_studio_session_id: lmSid ?? undefined,
       });
       if (!res.ok) {
         insertEvent(getDb(), "http_error", {
@@ -1049,6 +1070,8 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       model,
       messages,
       stream: true,
+      /** OpenAI-compatible: ask LM Studio to emit a final SSE chunk with `usage` (needed for stats + DB). */
+      stream_options: { include_usage: true },
       temperature: temperature ?? 0.7,
       max_tokens: max_tokens ?? 512,
     };
@@ -1090,6 +1113,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       .header("Connection", "keep-alive");
     const pass = new PassThrough();
     const status = upstream.status;
+    const streamT0 = Date.now();
     let buf = "";
     const nodeIn = Readable.fromWeb(
       upstream.body as import("stream/web").ReadableStream<Uint8Array>
@@ -1105,7 +1129,8 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
         "/dashboard/chat",
         status,
         false,
-        conversation_id ?? null
+        conversation_id ?? null,
+        Date.now() - streamT0
       );
       pass.end();
     });

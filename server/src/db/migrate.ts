@@ -108,8 +108,12 @@ function completionColumnNames(db: Database.Database): Set<string> {
 }
 
 function ensureCompletionObservationColumns(db: Database.Database): void {
-  const names = completionColumnNames(db);
+  let names = completionColumnNames(db);
   if (!names.has("conversation_id")) {
     db.exec(`ALTER TABLE completion_observations ADD COLUMN conversation_id TEXT`);
+    names = completionColumnNames(db);
+  }
+  if (!names.has("lm_studio_session_id")) {
+    db.exec(`ALTER TABLE completion_observations ADD COLUMN lm_studio_session_id TEXT`);
   }
 }

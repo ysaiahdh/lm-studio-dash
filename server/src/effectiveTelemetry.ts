@@ -44,7 +44,7 @@ export function effectiveSampleIntervalMs(): number {
 }
 
 /** When `LM_POLL_INTERVAL_MS` is unset, poll LM Studio (`lms ps` + `/api/v0/models`) at most this often (not every hardware sample). */
-export const LM_POLL_DEFAULT_FLOOR_MS = 15_000;
+export const LM_POLL_DEFAULT_FLOOR_MS = 30_000;
 
 export function effectiveLmPollIntervalMs(): number {
   const sample = effectiveSampleIntervalMs();
@@ -79,7 +79,7 @@ export function effectiveLmDashPowermetrics(): "off" | "on" | "auto" {
 export function effectiveLmDashPowermetricsIntervalMs(): number {
   return num(
     loadServerPrefs().telemetry?.lmDashPowermetricsIntervalMs,
-    2000,
+    5000,
     300_000,
     env.LM_DASH_POWERMETRICS_INTERVAL_MS
   );
@@ -96,7 +96,7 @@ export function effectiveLmDashMacmon(): "off" | "on" | "auto" {
 export function effectiveLmDashMacmonIntervalMs(): number {
   return num(
     loadServerPrefs().telemetry?.lmDashMacmonIntervalMs,
-    500,
+    2000,
     120_000,
     env.LM_DASH_MACMON_INTERVAL_MS
   );

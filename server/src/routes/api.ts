@@ -26,6 +26,7 @@ import {
   spawnLmsLogStream,
 } from "../lmsRunner.js";
 import { registerAnalyticsApi } from "../analyticsApi.js";
+import { resolveHfModelIds } from "../hfModelCache.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -602,6 +603,21 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       reply.code(500);
       return { error: msg };
     }
+  });
+
+  app.post("/api/hf/models/resolve", async (req, reply) => {
+    assertReadAuth(req);
+    const body = z
+      .object({
+        ids: z.array(z.string().min(1)).max(32),
+      })
+      .safeParse(req.body);
+    if (!body.success) {
+      reply.code(400);
+      return { error: body.error.flatten() };
+    }
+    const results = await resolveHfModelIds(body.data.ids);
+    return { results };
   });
 
   app.post("/api/lm/chat-test", async (req, reply) => {

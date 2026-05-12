@@ -1,0 +1,967 @@
+openapi: 3.0.3
+info:
+  title: LM Studio Dash HTTP API
+  description: >-
+    REST and SSE surface exposed by the Fastify server
+    (server/src/routes/api.ts, server/src/analyticsApi.ts).
+    This file is maintained alongside the code; handlers are authoritative for edge cases.
+  version: 1.0.0
+  license:
+    name: License terms in repository root (if present)
+
+servers:
+  - url: http://127.0.0.1:8787
+    description: Default local listen (see PORT in .env)
+
+tags:
+  - name: Health
+  - name: Meta
+  - name: Config
+  - name: Settings
+  - name: Models
+  - name: LMS
+  - name: Metrics
+  - name: Analytics
+  - name: HuggingFace
+  - name: LMStudio
+  - name: Streams
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+    BearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    ErrorMessage:
+      type: object
+      properties:
+        error:
+          oneOf:
+            - type: string
+            - type: object
+      required: [error]
+
+security:
+  - ApiKeyAuth: []
+  - BearerAuth: []
+
+paths:
+  /api/health:
+    get:
+      tags: [Health]
+      summary: Liveness and last sampler state
+      security: []
+      responses:
+        "200":
+          description: Server up; includes LM base URL and last metric sample timestamp
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /api/meta:
+    get:
+      tags: [Meta]
+      summary: Process and build metadata
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  serverVersion: { type: string }
+                  node: { type: string }
+                  platform: { type: string }
+
+  /api/config:
+    get:
+      tags: [Config]
+      summary: Effective runtime and operator-facing configuration
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /api/dashboard/logs:
+    get:
+      tags: [Meta]
+      summary: Tail snapshot of dashboard server log buffer
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  lines:
+                    type: array
+                    items: { type: string }
+
+  /api/settings/network:
+    post:
+      tags: [Settings]
+      summary: Toggle LAN serving preference (requires restart for bind)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [serveOnLan]
+              properties:
+                serveOnLan: { type: boolean }
+      responses:
+        "200": { description: OK }
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorMessage" }
+
+  /api/settings/proxy:
+    post:
+      tags: [Settings]
+      summary: Enable/disable or repoint HTTP completion proxy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200": { description: OK }
+
+  /api/settings/lm-api-token:
+    post:
+      tags: [Settings]
+      summary: Set or clear LM Studio API token override in prefs
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                token: { type: string, nullable: true }
+      responses:
+        "200": { description: OK }
+
+  /api/settings/telemetry:
+    post:
+      tags: [Settings]
+      summary: Patch telemetry sampling prefs or reset to env defaults
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200": { description: OK }
+        "400": { description: Validation error }
+
+  /api/settings/appearance:
+    get:
+      tags: [Settings]
+      summary: Read stored theme mode (no auth)
+      security: []
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  themeMode:
+                    type: string
+                    enum: [system, light, dark]
+    post:
+      tags: [Settings]
+      summary: Persist theme mode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [themeMode]
+              properties:
+                themeMode:
+                  type: string
+                  enum: [system, light, dark]
+      responses:
+        "200": { description: OK }
+
+  /api/settings/live-preview:
+    post:
+      tags: [Settings]
+      summary: Live activity preview redaction level
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [livePreviewMode]
+              properties:
+                livePreviewMode:
+                  type: string
+                  enum: [metadata, redacted, full]
+      responses:
+        "200": { description: OK }
+
+  /api/settings/model-defaults:
+    post:
+      tags: [Settings]
+      summary: Default load options and recent model keys
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                defaultLoadOptions: { type: object, nullable: true }
+                recentModelKeys:
+                  type: array
+                  items: { type: string }
+                  maxItems: 32
+      responses:
+        "200": { description: OK }
+
+  /api/models/remove-download:
+    post:
+      tags: [Models]
+      summary: Delete file or directory under models root
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [absolutePath]
+              properties:
+                absolutePath: { type: string }
+      responses:
+        "200": { description: Removed }
+        "403": { description: Path outside models root }
+
+  /api/lms/ls:
+    get:
+      tags: [LMS]
+      summary: "JSON catalog from lms ls"
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {}
+
+  /api/lms/ps:
+    get:
+      tags: [LMS]
+      summary: "JSON snapshot from lms ps"
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {}
+
+  /api/lms/server/status:
+    get:
+      tags: [LMS]
+      summary: "lms server status text"
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /api/lms/server/start:
+    post:
+      tags: [LMS]
+      summary: "Start LM Studio server via lms"
+      responses:
+        "200": { description: Exit code payload }
+
+  /api/lms/server/stop:
+    post:
+      tags: [LMS]
+      summary: "Stop LM Studio server via lms"
+      responses:
+        "200": { description: Exit code payload }
+
+  /api/lms/load:
+    post:
+      tags: [LMS]
+      summary: "Load model (lms load)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [modelKey]
+              properties:
+                modelKey: { type: string }
+                gpu: { type: string }
+                contextLength: { type: integer, minimum: 1 }
+                parallel: { type: integer, minimum: 1 }
+                ttl: { type: integer, minimum: 0 }
+                identifier: { type: string }
+                estimateOnly: { type: boolean }
+      responses:
+        "200": { description: Subprocess result }
+
+  /api/lms/unload:
+    post:
+      tags: [LMS]
+      summary: Unload model(s)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                modelKey: { type: string }
+                all: { type: boolean }
+      responses:
+        "200": { description: Subprocess result }
+
+  /api/lms/load-estimate:
+    get:
+      tags: [LMS]
+      summary: Dry-run load estimate
+      parameters:
+        - name: modelKey
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        "200": { description: "stdout/stderr from lms" }
+
+  /api/metrics/latest:
+    get:
+      tags: [Metrics]
+      summary: Latest metric_samples row
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  row: { type: object, nullable: true }
+
+  /api/metrics/samples:
+    get:
+      tags: [Metrics]
+      summary: Raw samples in time window
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: to
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 2000, minimum: 1, maximum: 5000 }
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rows:
+                    type: array
+                    items: { type: object }
+
+  /api/metrics/chart:
+    get:
+      tags: [Metrics]
+      summary: Bucketed hardware + completion aggregates for charts
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: to
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: maxPoints
+          in: query
+          schema: { type: integer, default: 480, minimum: 32, maximum: 1200 }
+      responses:
+        "200":
+          description: bucketMs, rows, tokenBuckets, topModels
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /api/metrics/completions:
+    get:
+      tags: [Metrics]
+      summary: Recent completion_observations rows
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: to
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 1000, minimum: 1, maximum: 5000 }
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rows:
+                    type: array
+                    items: { type: object }
+
+  /api/metrics/summary:
+    get:
+      tags: [Metrics]
+      summary: Aggregate token counts and avg TPS in window
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: to
+          in: query
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /api/metrics/rollups:
+    get:
+      tags: [Metrics]
+      summary: Daily rollups table (newest first)
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rows:
+                    type: array
+                    items: { type: object }
+
+  /api/metrics/hardware:
+    get:
+      tags: [Metrics]
+      summary: Bucketed hardware series with optional model filter
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: to
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: maxPoints
+          in: query
+          schema: { type: integer, default: 480, minimum: 32, maximum: 1200 }
+        - name: modelKey
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bucketMs: { type: integer }
+                  rows:
+                    type: array
+                    items: { type: object }
+
+  /api/hf/models/search:
+    get:
+      tags: [HuggingFace]
+      summary: Search Hub catalog (cached)
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 160 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 30, default: 15 }
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  models:
+                    type: array
+                    items: { type: object }
+
+  /api/hf/model:
+    get:
+      tags: [HuggingFace]
+      summary: Hub model card JSON by id
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /api/hf/models/resolve:
+    post:
+      tags: [HuggingFace]
+      summary: Resolve ambiguous ids to canonical repo ids
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids:
+                  type: array
+                  items: { type: string }
+                  maxItems: 32
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  results:
+                    type: object
+                    additionalProperties: true
+
+  /api/hf/models/context-bounds:
+    post:
+      tags: [HuggingFace]
+      summary: Infer context length bounds from Hub metadata
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: { type: string }
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bounds: { nullable: true }
+
+  /api/lm/chat-test:
+    post:
+      tags: [LMStudio]
+      summary: Non-streaming chat completion against LM Studio (records completion row)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model]
+              properties:
+                model: { type: string }
+                message: { type: string, default: "Say OK in one word." }
+                max_tokens: { type: integer, maximum: 512, default: 16 }
+      responses:
+        "200": { description: Upstream JSON passthrough subset }
+
+  /api/lm/chat-stream:
+    post:
+      tags: [LMStudio, Streams]
+      summary: Streaming chat proxy to LM Studio (records completion on end)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, messages]
+              properties:
+                model: { type: string }
+                messages: { type: array }
+                max_tokens: { type: integer }
+                conversation_id: { type: string }
+      responses:
+        "200":
+          description: Streamed upstream body (OpenAI-style SSE/chunked)
+          content:
+            text/event-stream:
+              schema:
+                type: string
+
+  /api/downloads/stream:
+    get:
+      tags: [LMS, Streams]
+      summary: "SSE wrapper around lms get"
+      parameters:
+        - name: name
+          in: query
+          required: true
+          schema: { type: string }
+        - name: mlx
+          in: query
+          schema: { type: string, enum: ["true", "false"] }
+        - name: gguf
+          in: query
+          schema: { type: string, enum: ["true", "false"] }
+        - name: minFreeGb
+          in: query
+          schema: { type: number, minimum: 0 }
+      responses:
+        "200":
+          description: text/event-stream with event frames
+          content:
+            text/event-stream:
+              schema:
+                type: string
+
+  /api/lms/logs/stream:
+    get:
+      tags: [LMS, Streams]
+      summary: "SSE from lms log stream"
+      parameters:
+        - name: source
+          in: query
+          schema: { type: string }
+        - name: filter
+          in: query
+          schema: { type: string }
+        - name: json
+          in: query
+          schema: { type: string, enum: ["true", "false"] }
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            text/event-stream:
+              schema:
+                type: string
+
+  /api/analytics/summary:
+    get:
+      tags: [Analytics]
+      summary: Windowed completion aggregates + error counts
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: to
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: model
+          in: query
+          schema: { type: string }
+        - name: models
+          in: query
+          description: Comma-separated model list
+          schema: { type: string }
+        - name: viaProxy
+          in: query
+          schema: { type: string, enum: ["true", "false", "any"], default: any }
+        - name: pathPrefix
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /api/analytics/timeseries:
+    get:
+      tags: [Analytics]
+      summary: Bucketed throughput series
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: to
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: maxPoints
+          in: query
+          schema: { type: integer, default: 200, minimum: 16, maximum: 800 }
+        - name: throughputModel
+          in: query
+          schema: { type: string }
+        - name: model
+          in: query
+          schema: { type: string }
+        - name: models
+          in: query
+          schema: { type: string }
+        - name: viaProxy
+          in: query
+          schema: { type: string, enum: ["true", "false", "any"], default: any }
+        - name: pathPrefix
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bucketMs: { type: integer }
+                  rows:
+                    type: array
+                    items: { type: object }
+
+  /api/analytics/models:
+    get:
+      tags: [Analytics]
+      summary: Per-model aggregates in window
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: to
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: model
+          in: query
+          schema: { type: string }
+        - name: models
+          in: query
+          schema: { type: string }
+        - name: viaProxy
+          in: query
+          schema: { type: string, enum: ["true", "false", "any"], default: any }
+        - name: pathPrefix
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rows:
+                    type: array
+                    items: { type: object }
+
+  /api/analytics/leaderboards:
+    get:
+      tags: [Analytics]
+      summary: Top-N boards by tokens and TPS
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: to
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: model
+          in: query
+          schema: { type: string }
+        - name: models
+          in: query
+          schema: { type: string }
+        - name: viaProxy
+          in: query
+          schema: { type: string, enum: ["true", "false", "any"], default: any }
+        - name: pathPrefix
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /api/analytics/daily:
+    get:
+      tags: [Analytics]
+      summary: Per-day aggregates
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: to
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: model
+          in: query
+          schema: { type: string }
+        - name: models
+          in: query
+          schema: { type: string }
+        - name: viaProxy
+          in: query
+          schema: { type: string, enum: ["true", "false", "any"], default: any }
+        - name: pathPrefix
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rows:
+                    type: array
+                    items: { type: object }
+
+  /api/analytics/calendar:
+    get:
+      tags: [Analytics]
+      summary: Hour × day-of-week heatmap source data
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: to
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: model
+          in: query
+          schema: { type: string }
+        - name: models
+          in: query
+          schema: { type: string }
+        - name: viaProxy
+          in: query
+          schema: { type: string, enum: ["true", "false", "any"], default: any }
+        - name: pathPrefix
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rows:
+                    type: array
+                    items: { type: object }
+
+  /api/overview/dashboard:
+    get:
+      tags: [Analytics]
+      summary: Overview bundle (latest sample, 1h/24h sums, spark, errors)
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /api/live/activity:
+    get:
+      tags: [Analytics]
+      summary: Recent completion lines for live strip
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  entries:
+                    type: array
+                    items: {}
+                  mode:
+                    type: string
+                    enum: [metadata, redacted, full]

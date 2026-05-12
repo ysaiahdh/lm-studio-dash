@@ -4,5 +4,6 @@ data
 .env
 .DS_Store
 *.log
+.lm-dash.pid
 coverage
 **/.vite

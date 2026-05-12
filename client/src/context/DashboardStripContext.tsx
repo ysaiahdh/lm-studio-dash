@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { apiFetch } from "../lib/api";
+import { useVisibilityIntervalPoll } from "../lib/useVisibilityIntervalPoll";
 import { coerceNumber } from "../lib/format";
 import { parseActiveModelsJson } from "../lib/activeModels";
 import { useUiPrefsOptional } from "./UiPrefsContext";
@@ -53,27 +54,10 @@ export function DashboardStripProvider({ children }: { children: ReactNode }) {
   const stripHidden = ui?.prefs.shellStripMode === "hidden";
 
   useEffect(() => {
-    if (stripHidden) {
-      setData(null);
-      return;
-    }
-    const ac = new AbortController();
-    const poll = () => {
-      if (document.hidden) return;
-      void refresh(ac.signal);
-    };
-    void poll();
-    const id = setInterval(poll, POLL_MS);
-    const onVis = () => {
-      if (!document.hidden) void refresh(ac.signal);
-    };
-    document.addEventListener("visibilitychange", onVis);
-    return () => {
-      clearInterval(id);
-      document.removeEventListener("visibilitychange", onVis);
-      ac.abort();
-    };
-  }, [refresh, stripHidden]);
+    if (stripHidden) setData(null);
+  }, [stripHidden]);
+
+  useVisibilityIntervalPoll(!stripHidden, refresh, POLL_MS);
 
   const value = useMemo(() => ({ data, refresh }), [data, refresh]);
 

@@ -1,4 +1,4 @@
-import { getApiKey } from "./api";
+import { authHeaders } from "./api";
 
 async function consumeSseReader(
   reader: ReadableStreamDefaultReader<Uint8Array>,
@@ -36,10 +36,10 @@ async function openSse(
   url: string,
   opts?: { signal?: AbortSignal }
 ): Promise<ReadableStreamDefaultReader<Uint8Array>> {
-  const headers: Record<string, string> = {};
-  const key = getApiKey();
-  if (key) headers["X-API-Key"] = key;
-  const res = await fetch(url, { headers, signal: opts?.signal });
+  const res = await fetch(url, {
+    headers: authHeaders(),
+    signal: opts?.signal,
+  });
   if (!res.ok) {
     const t = await res.text();
     throw new Error(t || `HTTP ${res.status}`);
@@ -60,8 +60,9 @@ export async function streamAuthSse(
 
 export async function streamDownloadSse(
   query: string,
-  onEvent: (event: string, data: unknown) => void
+  onEvent: (event: string, data: unknown) => void,
+  opts?: { signal?: AbortSignal },
 ): Promise<void> {
-  const reader = await openSse(`/api/downloads/stream?${query}`);
+  const reader = await openSse(`/api/downloads/stream?${query}`, opts);
   await consumeSseReader(reader, onEvent);
 }

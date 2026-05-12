@@ -16,7 +16,7 @@ import {
   writeStoredPreference,
   type ThemePreference,
 } from "../theme";
-import { getApiKey } from "../lib/api";
+import { apiFetch, getApiKey } from "../lib/api";
 
 type Ctx = {
   preference: ThemePreference;
@@ -28,14 +28,12 @@ const ThemeContext = createContext<Ctx | null>(null);
 
 async function fetchServerTheme(): Promise<ThemePreference | null> {
   try {
-    const r = await fetch("/api/settings/appearance");
-    if (!r.ok) return null;
-    const j = (await r.json()) as { themeMode?: string };
+    const j = await apiFetch<{ themeMode?: string }>("/api/settings/appearance");
     if (j.themeMode === "light" || j.themeMode === "dark" || j.themeMode === "system") {
       return j.themeMode;
     }
   } catch {
-    /* offline */
+    /* offline / 401 */
   }
   return null;
 }
@@ -91,13 +89,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     if (!key) return;
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
-      void fetch("/api/settings/appearance", {
+      void apiFetch("/api/settings/appearance", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-API-Key": key,
-        },
-        body: JSON.stringify({ themeMode: preference }),
+        json: { themeMode: preference },
       }).catch(() => {});
     }, 450);
     return () => {

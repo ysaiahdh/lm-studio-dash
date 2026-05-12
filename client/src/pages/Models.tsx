@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { apiFetch } from "../lib/api";
+import { fetchLmsCatalogAndPs, loadedKeysFromLsPs } from "../lib/lmsLsPs";
 import {
   dedupeQuantVariantPaths,
   resolveBareModelKeyToQuantDiskPath,
 } from "../lib/dedupeModelPaths";
 import { clampContextTokens } from "../lib/contextClamp";
 import {
-  dedupeLoadedModelKeys,
   resolveModelKeyFromLsCatalog,
 } from "../lib/resolveLmsModelKey";
 import {
@@ -15,7 +15,6 @@ import {
   guessHfRepoIdFromModelKey,
 } from "../lib/guessHfRepoId";
 import { parseLoadEstimateText } from "../lib/parseLoadEstimate";
-import { extractLoadedModelKeys } from "../lib/psKeys";
 import { copyToClipboard } from "../lib/clipboard";
 import {
   getLoadedModelContextFromPs,
@@ -196,13 +195,12 @@ export default function Models() {
 
   const refresh = useCallback(async () => {
     try {
-      const [a, b, c] = await Promise.all([
-        apiFetch<{ data: unknown }>("/api/lms/ls"),
-        apiFetch<{ data: unknown }>("/api/lms/ps"),
+      const [{ ls, ps }, c] = await Promise.all([
+        fetchLmsCatalogAndPs(),
         apiFetch<ServerConfig>("/api/config"),
       ]);
-      setLs(a.data);
-      setPs(b.data);
+      setLs(ls);
+      setPs(ps);
       setCfg(c);
       setLoadForm((f) => {
         const d = c.defaultLoadOptions;
@@ -235,10 +233,7 @@ export default function Models() {
     void refresh();
   }, [refresh]);
 
-  const loadedKeys = useMemo(
-    () => dedupeLoadedModelKeys(extractLoadedModelKeys(ps), ls),
-    [ps, ls],
-  );
+  const loadedKeys = useMemo(() => loadedKeysFromLsPs(ls, ps), [ls, ps]);
 
   const loadedContextByKey = useMemo(() => {
     const m = new Map<string, number | null>();

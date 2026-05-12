@@ -7,13 +7,10 @@ import {
   type ReactNode,
 } from "react";
 import { Link } from "react-router-dom";
-import { apiFetch, getApiKey } from "../lib/api";
+import { apiFetch, authHeaders } from "../lib/api";
 import { toErrMessage } from "../lib/errors";
-import { extractLoadedModelKeys } from "../lib/psKeys";
-import {
-  canonicalLoadedKey,
-  dedupeLoadedModelKeys,
-} from "../lib/resolveLmsModelKey";
+import { fetchLmsCatalogAndPs, loadedKeysFromLsPs } from "../lib/lmsLsPs";
+import { canonicalLoadedKey } from "../lib/resolveLmsModelKey";
 import { PanelHelp } from "../components/PanelHelp";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -166,13 +163,8 @@ export default function Chat() {
   const refreshModels = useCallback(async () => {
     setErr(null);
     try {
-      const [lsRes, psRes] = await Promise.all([
-        apiFetch<{ data?: unknown }>("/api/lms/ls"),
-        apiFetch<{ data?: unknown }>("/api/lms/ps"),
-      ]);
-      const ls = lsRes.data ?? lsRes;
-      const ps = psRes.data ?? psRes;
-      const keys = dedupeLoadedModelKeys(extractLoadedModelKeys(ps), ls);
+      const { ls, ps } = await fetchLmsCatalogAndPs();
+      const keys = loadedKeysFromLsPs(ls, ps);
       setLoadedKeys(keys);
       setModel((prev) => {
         if (!keys.length) return "";
@@ -248,10 +240,9 @@ export default function Chat() {
     const ac = new AbortController();
     abortRef.current = ac;
     const headers: Record<string, string> = {
+      ...authHeaders(),
       "Content-Type": "application/json",
     };
-    const key = getApiKey();
-    if (key) headers["X-API-Key"] = key;
     const apiMessages = nextLines.map(({ role, content }) => ({
       role,
       content,

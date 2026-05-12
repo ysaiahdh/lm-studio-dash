@@ -5,7 +5,7 @@ import { guessHfRepoIdFromModelKey } from "../lib/guessHfRepoId";
 import { PanelHelp } from "./PanelHelp";
 import { help } from "../lib/helpCopy";
 import { useReportError } from "../context/ErrorToastContext";
-import { toErrMessage } from "../lib/errors";
+import { toErrMessage, isAbortError } from "../lib/errors";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -193,6 +193,7 @@ function HfModelSideCard({
 /** Hugging Face / `lms get` download UI. */
 export function DownloadModelsPanel() {
   const reportError = useReportError();
+  const downloadAcRef = useRef<AbortController | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const [name, setName] = useState("");
   const [mlx, setMlx] = useState(false);
@@ -303,21 +304,36 @@ export function DownloadModelsPanel() {
     return () => document.removeEventListener("mousedown", onDoc);
   }, [suggestOpen]);
 
+  useEffect(() => {
+    return () => downloadAcRef.current?.abort();
+  }, []);
+
   const startDownload = async () => {
     setLog("");
     setBusy(true);
+    downloadAcRef.current?.abort();
+    const ac = new AbortController();
+    downloadAcRef.current = ac;
     try {
       const params = new URLSearchParams({ name: name.trim() });
       if (mlx) params.set("mlx", "true");
       if (gguf) params.set("gguf", "true");
       if (minFreeGb.trim()) params.set("minFreeGb", minFreeGb.trim());
-      await streamDownloadSse(params.toString(), (ev, data) => {
-        setLog((l) => `${l}[${ev}] ${JSON.stringify(data)}\n`);
-      });
+      await streamDownloadSse(
+        params.toString(),
+        (ev, data) => {
+          setLog((l) => `${l}[${ev}] ${JSON.stringify(data)}\n`);
+        },
+        { signal: ac.signal },
+      );
     } catch (e) {
+      if (isAbortError(e)) return;
       reportError(toErrMessage(e), { title: "Downloads" });
     } finally {
-      setBusy(false);
+      if (downloadAcRef.current === ac) {
+        downloadAcRef.current = null;
+        setBusy(false);
+      }
     }
   };
 

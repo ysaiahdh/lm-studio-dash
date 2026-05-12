@@ -9,15 +9,21 @@ export function setApiKey(value: string): void {
   else localStorage.removeItem(KEY);
 }
 
+/** Merge optional headers with stored API key (if any). */
+export function authHeaders(
+  base?: Record<string, string>,
+): Record<string, string> {
+  const headers: Record<string, string> = { ...(base ?? {}) };
+  const key = getApiKey();
+  if (key) headers["X-API-Key"] = key;
+  return headers;
+}
+
 export async function apiFetch<T>(
   path: string,
   init?: RequestInit & { json?: unknown }
 ): Promise<T> {
-  const headers: Record<string, string> = {
-    ...(init?.headers as Record<string, string>),
-  };
-  const key = getApiKey();
-  if (key) headers["X-API-Key"] = key;
+  const headers = authHeaders(init?.headers as Record<string, string> | undefined);
   let body = init?.body;
   if (init?.json !== undefined) {
     headers["Content-Type"] = "application/json";

@@ -1,6 +1,14 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { apiFetch } from "../lib/api";
 import { formatSampleAgeMs } from "../lib/format";
+import { useVisibilityIntervalPoll } from "../lib/useVisibilityIntervalPoll";
 
 export type RuntimeHealth = {
   ok: boolean;
@@ -67,34 +75,10 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  useEffect(() => {
-    const ac = new AbortController();
-    const poll = () => {
-      if (document.hidden) return;
-      void refresh(ac.signal);
-    };
-    void poll();
-    const id = setInterval(poll, POLL_MS);
-    const onVis = () => {
-      if (!document.hidden) void refresh(ac.signal);
-    };
-    document.addEventListener("visibilitychange", onVis);
-    return () => {
-      clearInterval(id);
-      document.removeEventListener("visibilitychange", onVis);
-      ac.abort();
-    };
-  }, [refresh]);
+  useVisibilityIntervalPoll(true, refresh, POLL_MS);
 
   const value = useMemo<RuntimeContextValue>(
-    () => ({
-      health,
-      config,
-      refresh: () => {
-        const ac = new AbortController();
-        return refresh(ac.signal);
-      },
-    }),
+    () => ({ health, config, refresh }),
     [health, config, refresh],
   );
 

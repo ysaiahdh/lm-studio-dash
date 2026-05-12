@@ -1,5 +1,11 @@
 export type UiDensity = "cozy" | "compact";
 
+/** Header subnav + rich status metrics. Hidden saves API polling. */
+export type ShellStripMode = "full" | "compact" | "hidden";
+
+/** Root font scale (readability). */
+export type UiScale = "standard" | "comfortable" | "large";
+
 export type ActivityFilterPreset = {
   id: string;
   name: string;
@@ -17,6 +23,9 @@ export type UiPrefsState = {
   density: UiDensity;
   activityDefaultHours: number;
   filterPresets: ActivityFilterPreset[];
+  shellStripMode: ShellStripMode;
+  uiScale: UiScale;
+  reduceMotion: boolean;
 };
 
 function parsePresets(raw: unknown): ActivityFilterPreset[] {
@@ -44,20 +53,44 @@ export function readUiPrefs(): UiPrefsState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      return { density: "cozy", activityDefaultHours: 24, filterPresets: [] };
+      return {
+        density: "cozy",
+        activityDefaultHours: 24,
+        filterPresets: [],
+        shellStripMode: "full",
+        uiScale: "standard",
+        reduceMotion: false,
+      };
     }
     const j = JSON.parse(raw) as Record<string, unknown>;
     const density: UiDensity = j.density === "compact" ? "compact" : "cozy";
     const ah = typeof j.activityDefaultHours === "number" ? j.activityDefaultHours : 24;
     const activityDefaultHours: number =
       typeof ah === "number" && HOUR_OPTIONS.includes(ah as (typeof HOUR_OPTIONS)[number]) ? ah : 24;
+    const ss = j.shellStripMode;
+    const shellStripMode: ShellStripMode =
+      ss === "compact" || ss === "hidden" ? ss : "full";
+    const sc = j.uiScale;
+    const uiScale: UiScale =
+      sc === "comfortable" || sc === "large" ? sc : "standard";
+    const reduceMotion = j.reduceMotion === true;
     return {
       density,
       activityDefaultHours,
       filterPresets: parsePresets(j.filterPresets),
+      shellStripMode,
+      uiScale,
+      reduceMotion,
     };
   } catch {
-    return { density: "cozy", activityDefaultHours: 24, filterPresets: [] };
+    return {
+      density: "cozy",
+      activityDefaultHours: 24,
+      filterPresets: [],
+      shellStripMode: "full",
+      uiScale: "standard",
+      reduceMotion: false,
+    };
   }
 }
 
@@ -72,6 +105,9 @@ export function writeUiPrefs(next: Partial<UiPrefsState>): UiPrefsState {
     density: next.density ?? cur.density,
     activityDefaultHours: nextHours,
     filterPresets: next.filterPresets ?? cur.filterPresets,
+    shellStripMode: next.shellStripMode ?? cur.shellStripMode,
+    uiScale: next.uiScale ?? cur.uiScale,
+    reduceMotion: next.reduceMotion ?? cur.reduceMotion,
   };
   localStorage.setItem(
     STORAGE_KEY,
@@ -79,14 +115,37 @@ export function writeUiPrefs(next: Partial<UiPrefsState>): UiPrefsState {
       density: merged.density,
       activityDefaultHours: merged.activityDefaultHours,
       filterPresets: merged.filterPresets,
+      shellStripMode: merged.shellStripMode,
+      uiScale: merged.uiScale,
+      reduceMotion: merged.reduceMotion,
     })
   );
-  applyUiDensityToDocument(merged.density);
+  applyAllUiPrefsToDocument(merged);
   return merged;
 }
 
 export function applyUiDensityToDocument(density: UiDensity): void {
   document.documentElement.dataset.density = density;
+}
+
+export function applyShellStripToDocument(mode: ShellStripMode): void {
+  document.documentElement.dataset.shellStrip = mode;
+}
+
+export function applyUiScaleToDocument(scale: UiScale): void {
+  document.documentElement.dataset.uiScale = scale;
+}
+
+export function applyReduceMotionToDocument(on: boolean): void {
+  if (on) document.documentElement.dataset.reduceMotion = "1";
+  else document.documentElement.removeAttribute("data-reduce-motion");
+}
+
+export function applyAllUiPrefsToDocument(p: UiPrefsState): void {
+  applyUiDensityToDocument(p.density);
+  applyShellStripToDocument(p.shellStripMode);
+  applyUiScaleToDocument(p.uiScale);
+  applyReduceMotionToDocument(p.reduceMotion);
 }
 
 export function appendFilterPreset(preset: Omit<ActivityFilterPreset, "id"> & { id?: string }): UiPrefsState {

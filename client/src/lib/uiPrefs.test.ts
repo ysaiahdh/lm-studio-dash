@@ -4,6 +4,7 @@ import {
   readUiPrefs,
   removeFilterPreset,
   writeUiPrefs,
+  applyAllUiPrefsToDocument,
 } from "./uiPrefs";
 
 describe("uiPrefs", () => {
@@ -39,19 +40,44 @@ describe("uiPrefs", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     document.documentElement.removeAttribute("data-density");
+    document.documentElement.removeAttribute("data-shell-strip");
+    document.documentElement.removeAttribute("data-ui-scale");
+    document.documentElement.removeAttribute("data-reduce-motion");
   });
 
-  it("defaults cozy density and 24h activity window", () => {
+  it("defaults cozy density, 24h activity, full strip, standard scale, motion on", () => {
     const p = readUiPrefs();
     expect(p.density).toBe("cozy");
     expect(p.activityDefaultHours).toBe(24);
     expect(p.filterPresets).toEqual([]);
+    expect(p.shellStripMode).toBe("full");
+    expect(p.uiScale).toBe("standard");
+    expect(p.reduceMotion).toBe(false);
   });
 
   it("writes and reads density", () => {
     writeUiPrefs({ density: "compact" });
     expect(readUiPrefs().density).toBe("compact");
     expect(document.documentElement.dataset.density).toBe("compact");
+  });
+
+  it("writes shell strip mode and applies to document", () => {
+    writeUiPrefs({ shellStripMode: "hidden" });
+    expect(readUiPrefs().shellStripMode).toBe("hidden");
+    expect(document.documentElement.dataset.shellStrip).toBe("hidden");
+  });
+
+  it("applyAll sets scale and reduce motion flags", () => {
+    applyAllUiPrefsToDocument({
+      density: "cozy",
+      activityDefaultHours: 24,
+      filterPresets: [],
+      shellStripMode: "full",
+      uiScale: "large",
+      reduceMotion: true,
+    });
+    expect(document.documentElement.dataset.uiScale).toBe("large");
+    expect(document.documentElement.dataset.reduceMotion).toBe("1");
   });
 
   it("round-trips filter preset", () => {

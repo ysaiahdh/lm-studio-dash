@@ -3,19 +3,35 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import { applyDomTheme, readStoredPreference } from "./theme";
 import { ThemeProvider } from "./context/ThemeContext";
-import { applyUiDensityToDocument, readUiPrefs } from "./lib/uiPrefs";
+import { RuntimeProvider } from "./context/RuntimeContext";
+import { UiPrefsProvider } from "./context/UiPrefsContext";
+import { DashboardStripProvider } from "./context/DashboardStripContext";
+import { ErrorToastProvider } from "./context/ErrorToastContext";
+import { applyAllUiPrefsToDocument, readUiPrefs } from "./lib/uiPrefs";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import App from "./App";
+import "./styles/globals.css";
 import "./index.css";
 
 applyDomTheme(readStoredPreference() ?? "system");
-applyUiDensityToDocument(readUiPrefs().density);
+applyAllUiPrefsToDocument(readUiPrefs());
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ThemeProvider>
-      <BrowserRouter>
-        <App />
-      </BrowserRouter>
+      <RuntimeProvider>
+        <UiPrefsProvider>
+          <DashboardStripProvider>
+            <TooltipProvider delayDuration={200}>
+              <ErrorToastProvider>
+                <BrowserRouter>
+                  <App />
+                </BrowserRouter>
+              </ErrorToastProvider>
+            </TooltipProvider>
+          </DashboardStripProvider>
+        </UiPrefsProvider>
+      </RuntimeProvider>
     </ThemeProvider>
   </StrictMode>
 );

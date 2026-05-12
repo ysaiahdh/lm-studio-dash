@@ -1,270 +1,120 @@
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import type { ReactNode } from "react";
 import { useId } from "react";
-import { useTheme } from "../context/ThemeContext";
-import type { ThemePreference } from "../theme";
+import { Settings } from "lucide-react";
+import { getPageTitle, PRIMARY_NAV_TABS } from "../nav/config";
+import { NavIcon } from "../nav/icons";
 import StatusBar from "./StatusBar";
-
-function Seg({
-  active,
-  children,
-  onClick,
-}: {
-  active: boolean;
-  children: ReactNode;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className={"segment" + (active ? " segment-active" : "")}
-      onClick={onClick}
-    >
-      {children}
-    </button>
-  );
-}
-
-function IconOverview() {
-  return (
-    <svg className="nav-ico" viewBox="0 0 24 24" aria-hidden>
-      <path
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1v-9.5Z"
-      />
-    </svg>
-  );
-}
-
-function IconModels() {
-  return (
-    <svg className="nav-ico" viewBox="0 0 24 24" aria-hidden>
-      <path
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        d="M12 3 3 8.2v7.6L12 21l9-5.2V8.2L12 3Z"
-      />
-      <path
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-        d="M12 12 3 8.2M12 12v9M12 12l9-3.8"
-      />
-    </svg>
-  );
-}
-
-function IconActivity() {
-  return (
-    <svg className="nav-ico" viewBox="0 0 24 24" aria-hidden>
-      <path
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-        d="M4 19V5M8 19V9M12 19v-4M16 19v-7M20 19V11"
-      />
-    </svg>
-  );
-}
-
-function IconHardware() {
-  return (
-    <svg className="nav-ico" viewBox="0 0 24 24" aria-hidden>
-      <path
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-        d="M4 7h16M4 12h10M4 17h6"
-      />
-      <path fill="currentColor" d="M17 10h3v7h-3z" opacity="0.35" />
-    </svg>
-  );
-}
-
-function IconDownloads() {
-  return (
-    <svg className="nav-ico" viewBox="0 0 24 24" aria-hidden>
-      <path
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 21h16"
-      />
-    </svg>
-  );
-}
-
-function IconLogs() {
-  return (
-    <svg className="nav-ico" viewBox="0 0 24 24" aria-hidden>
-      <path
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-        d="M8 5h12M8 10h12M8 15h8M4 5h1v0M4 10h1v0M4 15h1v0"
-      />
-    </svg>
-  );
-}
-
-function IconSettings() {
-  return (
-    <svg className="nav-ico" viewBox="0 0 24 24" aria-hidden>
-      <path
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-        d="M4 21v-7m8 7V4m8 17v-4"
-      />
-      <circle cx="4" cy="12" r="2.25" fill="var(--panel-solid)" stroke="currentColor" strokeWidth="1.75" />
-      <circle cx="12" cy="7" r="2.25" fill="var(--panel-solid)" stroke="currentColor" strokeWidth="1.75" />
-      <circle cx="20" cy="15" r="2.25" fill="var(--panel-solid)" stroke="currentColor" strokeWidth="1.75" />
-    </svg>
-  );
-}
-
-function IconInfo() {
-  return (
-    <svg className="nav-ico nav-ico-sm" viewBox="0 0 24 24" aria-hidden>
-      <circle cx="12" cy="12" r="9.25" fill="none" stroke="currentColor" strokeWidth="1.5" opacity="0.4" />
-      <path
-        fill="currentColor"
-        d="M12 7.25a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4Zm-1 4.5h2v6.25h-2v-6.25Z"
-      />
-    </svg>
-  );
-}
-
-const routeTitle: Record<string, string> = {
-  "/": "Overview",
-  "/models": "Models",
-  "/activity": "Activity",
-  "/hardware": "Hardware",
-  "/downloads": "Downloads",
-  "/logs": "Logs",
-  "/info": "Info",
-  "/settings": "Settings",
-};
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 export default function Layout() {
-  const { preference, setPreference } = useTheme();
   const location = useLocation();
-  const title = routeTitle[location.pathname] ?? "Dashboard";
+  const title = getPageTitle(location.pathname);
   const brandGradId = `bm-${useId().replace(/:/g, "")}`;
 
-  const set = (p: ThemePreference) => () => setPreference(p);
-
   return (
-    <div className="app-shell">
-      <header className="app-topnav">
-        <div className="app-topnav-inner">
-          <div className="brand-cluster">
-            <NavLink to="/" end className="brand-compact" aria-label="LM Studio Control home">
-              <span className="brand-mark-svg brand-mark-sm" aria-hidden>
-                <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <rect width="32" height="32" rx="9" fill={`url(#${brandGradId})`} />
-                  <path
-                    d="M9 22V10l7-4 7 4v12l-7 4-7-4Z"
-                    stroke="rgba(255,255,255,0.92)"
-                    strokeWidth="1.35"
-                    strokeLinejoin="round"
-                    fill="rgba(15,23,42,0.12)"
-                  />
-                  <path d="M16 8v16M9 12l7-4 7 4" stroke="rgba(45,212,191,0.95)" strokeWidth="1.2" strokeLinecap="round" />
-                  <defs>
-                    <linearGradient id={brandGradId} x1="6" y1="4" x2="28" y2="30" gradientUnits="userSpaceOnUse">
-                      <stop stopColor="#0f766e" />
-                      <stop offset="1" stopColor="#14b8a6" />
-                    </linearGradient>
-                  </defs>
-                </svg>
-              </span>
-              <span className="brand-compact-text">
-                <span className="brand-kicker">LM Studio</span>
-                <span className="brand-title-sm">Control</span>
-              </span>
-            </NavLink>
-            <NavLink
-              to="/info"
-              className={({ isActive }) => "brand-info-btn" + (isActive ? " brand-info-btn-active" : "")}
-              aria-label="About and documentation"
-              title="Info"
-            >
-              <IconInfo />
-            </NavLink>
-          </div>
-          <nav className="topnav-links" aria-label="Primary">
-            <NavLink to="/" end className="topnav-link" aria-label="Overview">
-              <IconOverview />
-              <span className="nav-link-label">Overview</span>
-            </NavLink>
-            <NavLink to="/models" className="topnav-link" aria-label="Models">
-              <IconModels />
-              <span className="nav-link-label">Models</span>
-            </NavLink>
-            <NavLink to="/activity" className="topnav-link" aria-label="Activity">
-              <IconActivity />
-              <span className="nav-link-label">Activity</span>
-            </NavLink>
-            <NavLink to="/hardware" className="topnav-link" aria-label="Hardware">
-              <IconHardware />
-              <span className="nav-link-label">Hardware</span>
-            </NavLink>
-            <NavLink to="/downloads" className="topnav-link" aria-label="Downloads">
-              <IconDownloads />
-              <span className="nav-link-label">Downloads</span>
-            </NavLink>
-            <NavLink to="/logs" className="topnav-link" aria-label="Logs">
-              <IconLogs />
-              <span className="nav-link-label">Logs</span>
-            </NavLink>
-          </nav>
-          <div className="topnav-right">
-            <div className="segmented topnav-theme" role="group" aria-label="Color theme">
-              <Seg active={preference === "system"} onClick={set("system")}>
-                Auto
-              </Seg>
-              <Seg active={preference === "light"} onClick={set("light")}>
-                Light
-              </Seg>
-              <Seg active={preference === "dark"} onClick={set("dark")}>
-                Dark
-              </Seg>
+    <div className="flex min-h-screen flex-col">
+      <header className="sticky top-0 z-50 border-b bg-background/85 backdrop-blur-md supports-[backdrop-filter]:bg-background/70">
+        <div className="mx-auto max-w-[1400px]">
+          <div className="mx-auto flex h-14 items-center gap-2 px-3 sm:px-4">
+            <div className="flex shrink-0 items-center gap-1">
+              <NavLink to="/" end className="flex items-center gap-2 rounded-lg p-1 pr-2 hover:bg-muted" aria-label="LM Studio Control home">
+                <span className="flex h-8 w-8 shrink-0" aria-hidden>
+                  <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 rounded-lg">
+                    <rect width="32" height="32" rx="9" fill={`url(#${brandGradId})`} />
+                    <path
+                      d="M9 22V10l7-4 7 4v12l-7 4-7-4Z"
+                      stroke="rgba(255,255,255,0.92)"
+                      strokeWidth="1.35"
+                      strokeLinejoin="round"
+                      fill="rgba(15,23,42,0.12)"
+                    />
+                    <path d="M16 8v16M9 12l7-4 7 4" stroke="rgba(45,212,191,0.95)" strokeWidth="1.2" strokeLinecap="round" />
+                    <defs>
+                      <linearGradient id={brandGradId} x1="6" y1="4" x2="28" y2="30" gradientUnits="userSpaceOnUse">
+                        <stop stopColor="#0f766e" />
+                        <stop offset="1" stopColor="#14b8a6" />
+                      </linearGradient>
+                    </defs>
+                  </svg>
+                </span>
+                <span className="hidden flex-col leading-tight sm:flex">
+                  <span className="text-[0.6rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">LM Studio</span>
+                  <span className="font-display text-sm font-bold tracking-tight">Control</span>
+                </span>
+              </NavLink>
+              <Button variant="outline" size="icon" className="h-8 w-8 shrink-0 rounded-lg" asChild>
+                <NavLink to="/info" aria-label="About and documentation" title="Info">
+                  <NavIcon name="info" />
+                </NavLink>
+              </Button>
             </div>
-            <NavLink
-              to="/settings"
-              className={({ isActive }) => "shell-settings" + (isActive ? " shell-settings-active" : "")}
-              aria-label="Settings"
-              title="Settings"
-            >
-              <IconSettings />
-            </NavLink>
+
+            <nav className="topnav-links-desktop hidden min-w-0 flex-1 items-center gap-0.5 overflow-x-auto lg:flex" aria-label="Primary">
+              {PRIMARY_NAV_TABS.map((item) => (
+                <NavLink
+                  key={item.path}
+                  to={item.path}
+                  end={item.end}
+                  className={({ isActive }) =>
+                    cn(
+                      "flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-sm font-medium transition-colors",
+                      isActive
+                        ? "bg-accent text-accent-foreground shadow-sm"
+                        : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                    )
+                  }
+                  aria-label={item.label}
+                >
+                  <NavIcon name={item.icon} />
+                  <span className="hidden lg:inline">{item.label}</span>
+                </NavLink>
+              ))}
+            </nav>
+
+            <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2">
+              <Button variant="outline" size="icon" className="h-9 w-9 shrink-0" asChild>
+                <NavLink to="/settings" aria-label="Settings" title="Settings">
+                  <Settings className="h-4 w-4" />
+                </NavLink>
+              </Button>
+            </div>
           </div>
         </div>
       </header>
 
-      <div className="app-main-col">
+      <nav
+        className="fixed bottom-0 left-0 right-0 z-[58] flex h-[52px] items-stretch justify-around gap-0.5 border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
+        aria-label="Primary pages"
+      >
+        {PRIMARY_NAV_TABS.map((item) => (
+          <NavLink
+            key={item.path}
+            to={item.path}
+            end={item.end}
+            className={({ isActive }) =>
+              cn(
+                "flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-t-lg px-1 py-1 text-[0.58rem] font-semibold transition-colors",
+                isActive ? "bg-accent/30 text-primary" : "text-muted-foreground hover:bg-muted",
+              )
+            }
+            aria-label={item.label}
+          >
+            <NavIcon name={item.icon} />
+            <span className="max-w-full truncate">{item.label}</span>
+          </NavLink>
+        ))}
+      </nav>
+
+      <div className="flex min-h-0 flex-1 flex-col pt-14 pb-[calc(2.375rem+52px)] lg:pb-[2.375rem]">
         <h1 id="shell-page-title" className="sr-only">
           {title}
         </h1>
-        <main className="main main-scroll" id="main-content" aria-labelledby="shell-page-title">
+        <main className="main main-scroll flex-1" id="main-content" aria-labelledby="shell-page-title">
           <Outlet />
         </main>
       </div>
+
       <StatusBar />
     </div>
   );

@@ -1,152 +1,153 @@
-import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { apiFetch } from "../lib/api";
-import { formatSampleAgeMs } from "../lib/format";
+import { NavLink } from "react-router-dom";
+import { Cpu, Gauge, Layers } from "lucide-react";
+import { useRuntimeStatus } from "../context/RuntimeContext";
+import { useShellMetricSnapshot } from "../context/DashboardStripContext";
+import { useUiPrefsOptional } from "../context/UiPrefsContext";
 import { truncateMiddle } from "../lib/truncateMiddle";
 import { PanelHelp } from "./PanelHelp";
 import { help } from "../lib/helpCopy";
+import { LmsStatusPanel } from "./LmsStatusPanel";
+import { Badge } from "@/components/ui/badge";
+import { Separator } from "@/components/ui/separator";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 
-type Health = {
-  ok: boolean;
-  time: number;
-  lmBaseUrl: string;
-  listenHost?: string;
-  lastSampleTs?: number | null;
-  lmApiOk?: boolean | null;
-};
-type Config = {
-  proxyEnabled: boolean;
-  proxyPort: number | null;
-  sampleIntervalMs: number;
-  mutationsRequireApiKey: boolean;
-  requireApiKeyForReads: boolean;
-};
+function fmtTps(v: number | null): string {
+  if (v == null || !Number.isFinite(v)) return "—";
+  if (v === 0) return "0";
+  return v.toFixed(1);
+}
+
+function fmtPct(v: number | null, digits = 0): string {
+  if (v == null || !Number.isFinite(v)) return "—";
+  return v.toFixed(digits);
+}
 
 export default function StatusBar() {
-  const [health, setHealth] = useState<Health | null>(null);
-  const [cfg, setCfg] = useState<Config | null>(null);
-  const [lmsText, setLmsText] = useState<string | null>(null);
-  const [lmsErr, setLmsErr] = useState<string | null>(null);
-  const [lmsLoading, setLmsLoading] = useState(false);
+  const rt = useRuntimeStatus();
+  const m = useShellMetricSnapshot();
+  const ui = useUiPrefsOptional();
+  const stripMode = ui?.prefs.shellStripMode ?? "full";
+  const stripHidden = stripMode === "hidden";
+  const stripCompact = stripMode === "compact";
 
-  const tick = useCallback(async (signal: AbortSignal) => {
-    try {
-      const [h, c] = await Promise.all([
-        apiFetch<Health>("/api/health", { signal }),
-        apiFetch<Config>("/api/config", { signal }),
-      ]);
-      setHealth(h);
-      setCfg(c);
-    } catch {
-      /* ignore */
-    }
-  }, []);
-
-  useEffect(() => {
-    const ac = new AbortController();
-    void tick(ac.signal);
-    const id = setInterval(() => void tick(ac.signal), 8000);
-    return () => {
-      clearInterval(id);
-      ac.abort();
-    };
-  }, [tick]);
-
-  const loadLms = useCallback(async () => {
-    setLmsLoading(true);
-    setLmsErr(null);
-    try {
-      const r = await apiFetch<{ text?: string; error?: string }>("/api/lms/server/status");
-      if (r.error) setLmsErr(r.error);
-      else setLmsText(r.text ?? "");
-    } catch (e) {
-      setLmsErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLmsLoading(false);
-    }
-  }, []);
-
-  const sampleAge = formatSampleAgeMs(health?.lastSampleTs);
-  const host = health?.listenHost ?? "—";
-  const port = typeof window !== "undefined" ? window.location.port || "8787" : "";
-  const apiLock = cfg?.mutationsRequireApiKey || cfg?.requireApiKeyForReads;
-  const lmUrl = health?.lmBaseUrl ?? "—";
-  const lmPill =
-    health?.lmApiOk === true ? (
-      <span className="bottombar-pill bottombar-pill-ok" title="LM REST reachable at last sample">
-        LM OK
-      </span>
-    ) : health?.lmApiOk === false ? (
-      <span className="bottombar-pill bottombar-pill-bad" title="LM REST unreachable at last sample">
-        LM fail
-      </span>
-    ) : (
-      <span className="bottombar-pill" title="No LM reachability sample yet">
-        LM —
-      </span>
-    );
+  const lmOk = m?.lmApiOk ?? rt.lmApiOk;
+  const loadsShort =
+    m?.loadedCount != null
+      ? stripCompact
+        ? `${m.loadedCount} loaded`
+        : `${m.loadedCount}×${m.primaryModel ? truncateMiddle(m.primaryModel, 22) : "?"}`
+      : null;
+  const hwShort =
+    m != null && !stripHidden
+      ? `CPU ${fmtPct(m.cpuPct, 0)}% · GPU ${fmtPct(m.gpuPct, 0)}% · RAM ${m.memUsedGiB ?? "—"}/${m.memTotalGiB ?? "—"}G`
+      : null;
 
   return (
-    <footer className="app-bottombar" aria-label="Runtime status">
-      <div className="bottombar-inner">
-        <span className="bottombar-item">
-          <strong>Sample</strong> {sampleAge}
-        </span>
-        <span className="bottombar-sep" aria-hidden>
-          ·
-        </span>
-        <span className="bottombar-item" title="Dashboard listen address">
-          <strong>Bind</strong> {host}:{port || "—"}
-        </span>
-        <span className="bottombar-sep" aria-hidden>
-          ·
-        </span>
-        {lmPill}
-        <span className="bottombar-item bottombar-item-lm" title={lmUrl}>
-          <strong>LM</strong>{" "}
-          <span className="bottombar-truncate mono">{truncateMiddle(lmUrl, 44)}</span>
-        </span>
-        <span className="bottombar-sep" aria-hidden>
-          ·
-        </span>
-        <span className="bottombar-item">
-          <strong>Proxy</strong> {cfg?.proxyEnabled ? `on :${cfg.proxyPort ?? "—"}` : "off"}
-        </span>
-        <span className="bottombar-sep" aria-hidden>
-          ·
-        </span>
-        <span className="bottombar-item">
-          <strong>Sampler</strong> {cfg ? `${cfg.sampleIntervalMs / 1000}s` : "—"}
-        </span>
-        <span className="bottombar-sep" aria-hidden>
-          ·
-        </span>
-        <span className="bottombar-item">{apiLock ? "API key enforced" : "Open reads"}</span>
-        <span className="bottombar-sep" aria-hidden>
-          ·
-        </span>
-        <details
-          className="bottombar-lms bottombar-item"
-          onToggle={(e) => {
-            const el = e.currentTarget;
-            if (!el.open || lmsText != null || lmsErr) return;
-            void loadLms();
-          }}
-        >
-          <summary>LMS</summary>
-          <div className="bottombar-lms-panel">
-            {lmsLoading && <span className="muted">Loading…</span>}
-            {lmsErr && <span className="error">{lmsErr}</span>}
-            {!lmsLoading && !lmsErr && lmsText != null && <pre>{lmsText}</pre>}
+    <footer
+      className="fixed bottom-[52px] left-0 right-0 z-[60] border-t bg-background/90 pb-[env(safe-area-inset-bottom)] text-xs text-muted-foreground backdrop-blur-md lg:bottom-0"
+      aria-label="Runtime telemetry"
+    >
+      <div className="mx-auto flex min-h-[2.375rem] max-w-[1400px] flex-nowrap items-center gap-x-1.5 gap-y-1 px-3 py-0.5 sm:px-4">
+        <div className="flex min-w-0 flex-1 items-center gap-x-1.5 overflow-x-auto">
+          <div className="flex shrink-0 items-center gap-x-1.5 lg:hidden">
+            <span className="shrink-0 whitespace-nowrap">
+              <span className="font-semibold text-muted-foreground/90">Sample</span> {rt.sampleAgeLabel}
+            </span>
+            <Separator orientation="vertical" className="h-3" />
+            <span className="shrink-0 whitespace-nowrap" title="Dashboard listen address">
+              <span className="font-semibold text-muted-foreground/90">Bind</span> {rt.bindLabel}
+            </span>
+            <Separator orientation="vertical" className="h-3" />
+            <Badge
+              variant="outline"
+              className={cn(
+                "h-5 shrink-0 px-1.5 text-[0.62rem] font-bold",
+                lmOk === true && "border-emerald-500/50 text-emerald-600 dark:text-emerald-400",
+                lmOk === false && "border-destructive/50 text-destructive",
+              )}
+            >
+              {lmOk === true ? "LM OK" : lmOk === false ? "LM fail" : "LM —"}
+            </Badge>
+            <span
+              className="min-w-0 max-w-[min(28vw,220px)] shrink truncate whitespace-nowrap font-mono text-[0.65rem]"
+              title={rt.lmUrl}
+            >
+              <span className="font-semibold text-muted-foreground/90">LM</span> {truncateMiddle(rt.lmUrl, 44)}
+            </span>
           </div>
-        </details>
-        <span className="bottombar-sep" aria-hidden>
-          ·
-        </span>
-        <Link to="/logs" className="bottombar-link">
-          Logs
-        </Link>
-        <PanelHelp content={help.bottomBar} label="About the status bar" />
+          <Separator orientation="vertical" className="h-3 lg:hidden" />
+          {hwShort ? (
+            <>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <NavLink
+                    to="/hardware"
+                    className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1 py-0.5 font-mono text-[0.62rem] text-foreground/85 hover:bg-muted"
+                  >
+                    <Cpu className="h-3 w-3 text-primary" aria-hidden />
+                    {hwShort}
+                  </NavLink>
+                </TooltipTrigger>
+                <TooltipContent side="top" className="max-w-xs text-xs">
+                  Latest sampler row — open Hardware for history and gauges.
+                </TooltipContent>
+              </Tooltip>
+              <Separator orientation="vertical" className="h-3" />
+            </>
+          ) : null}
+          {!stripHidden ? (
+          <div className="flex shrink-0 items-center gap-1 whitespace-nowrap font-mono text-[0.62rem]" title="Mean tok/s over completion observations (1h / 24h)">
+            <Gauge className="h-3 w-3 text-primary" aria-hidden />
+            <span className="font-semibold text-muted-foreground/90">Ø tok/s</span>{" "}
+            <span className="tabular-nums text-foreground/90">{fmtTps(m?.avgTps1h ?? null)}</span>
+            {!stripCompact ? (
+              <>
+                <span className="text-border">/</span>
+                <span className="tabular-nums text-foreground/90">{fmtTps(m?.avgTps24h ?? null)}</span>
+              </>
+            ) : null}
+          </div>
+          ) : null}
+          {!stripHidden && loadsShort ? (
+            <>
+              <Separator orientation="vertical" className="h-3" />
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <NavLink
+                    to="/models"
+                    className="flex max-w-[min(200px,40vw)] shrink-0 items-center gap-1 truncate rounded px-1 py-0.5 font-mono text-[0.62rem] text-foreground/85 hover:bg-muted"
+                  >
+                    <Layers className="h-3 w-3 shrink-0 text-primary" aria-hidden />
+                    {loadsShort}
+                  </NavLink>
+                </TooltipTrigger>
+                <TooltipContent side="top" className="max-w-sm text-xs">
+                  Loaded models from last metric sample (see Models for inventory).
+                </TooltipContent>
+              </Tooltip>
+            </>
+          ) : null}
+          <Separator orientation="vertical" className="h-3" />
+          <span className="shrink-0 whitespace-nowrap">
+            <span className="font-semibold text-muted-foreground/90">Proxy</span> {rt.proxySummary}
+          </span>
+          <Separator orientation="vertical" className="h-3" />
+          <span className="shrink-0 whitespace-nowrap">
+            <span className="font-semibold text-muted-foreground/90">Sampler</span> {rt.samplerLabel}
+          </span>
+          <Separator orientation="vertical" className="h-3" />
+          <span className="shrink-0 whitespace-nowrap">{rt.apiLockLabel}</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-x-1.5">
+          <Separator orientation="vertical" className="h-3" />
+          <LmsStatusPanel
+            summaryLabel="LMS"
+            className="group relative shrink-0"
+            panelClassName="absolute bottom-full right-0 z-[90] mb-1.5 max-h-[min(40vh,280px)] w-[min(420px,92vw)] overflow-auto rounded-lg border border-border bg-popover p-2 text-[0.72rem] text-popover-foreground shadow-lg"
+          />
+          <PanelHelp content={help.bottomBar} label="About the status bar" />
+        </div>
       </div>
     </footer>
   );

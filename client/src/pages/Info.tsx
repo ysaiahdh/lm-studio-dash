@@ -1,100 +1,317 @@
 import { useEffect, useState } from "react";
+import { NavLink } from "react-router-dom";
+import {
+  ArrowUpRight,
+  BookOpen,
+  Check,
+  Copy,
+  Cpu,
+  Gauge,
+  LayoutDashboard,
+  Server,
+  Settings,
+  Shield,
+  Shapes,
+  type LucideIcon,
+} from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { PanelHelp } from "../components/PanelHelp";
 import { help } from "../lib/helpCopy";
+import { SectionHeader } from "../components/dash-ui/SectionHeader";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Separator } from "@/components/ui/separator";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 
 type Meta = { serverVersion: string; node: string; platform: string };
 
+type ConfigSnapshot = {
+  listenHost: string;
+  listenPort: number;
+  lmBaseUrl: string;
+  retentionDays: number;
+  proxyEnabled: boolean;
+  proxyPort: number | null;
+};
+
+function MetaSkeleton() {
+  return (
+    <div className="space-y-2 py-1" aria-busy="true" aria-label="Loading build metadata">
+      {[1, 2, 3].map((i) => (
+        <div key={i} className="h-9 animate-pulse rounded-md bg-muted/60" />
+      ))}
+    </div>
+  );
+}
+
+function SnapshotSkeleton() {
+  return (
+    <div className="grid gap-2 sm:grid-cols-2" aria-busy="true" aria-label="Loading server snapshot">
+      {[1, 2, 3, 4].map((i) => (
+        <div key={i} className="h-16 animate-pulse rounded-lg bg-muted/50" />
+      ))}
+    </div>
+  );
+}
+
+function CopyValueButton({ label, value }: { label: string; value: string }) {
+  const [ok, setOk] = useState(false);
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className="h-8 w-8 shrink-0 text-muted-foreground hover:text-foreground"
+      title={`Copy ${label}`}
+      onClick={() => {
+        void navigator.clipboard.writeText(value).then(() => {
+          setOk(true);
+          setTimeout(() => setOk(false), 1600);
+        });
+      }}
+    >
+      {ok ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+      <span className="sr-only">Copy {label}</span>
+    </Button>
+  );
+}
+
 export default function Info() {
   const [meta, setMeta] = useState<Meta | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [snapshot, setSnapshot] = useState<ConfigSnapshot | null>(null);
+  const [metaErr, setMetaErr] = useState<string | null>(null);
+  const [snapErr, setSnapErr] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      try {
-        const m = await apiFetch<Meta>("/api/meta");
-        if (!cancelled) setMeta(m);
-      } catch (e) {
-        if (!cancelled) setErr(e instanceof Error ? e.message : String(e));
-      }
+      const results = await Promise.allSettled([
+        apiFetch<Meta>("/api/meta"),
+        apiFetch<ConfigSnapshot>("/api/config").then((c) => ({
+          listenHost: c.listenHost,
+          listenPort: c.listenPort,
+          lmBaseUrl: c.lmBaseUrl,
+          retentionDays: c.retentionDays,
+          proxyEnabled: c.proxyEnabled,
+          proxyPort: c.proxyPort,
+        })),
+      ]);
+      if (cancelled) return;
+      const [m, s] = results;
+      if (m.status === "fulfilled") setMeta(m.value);
+      else setMetaErr(m.reason instanceof Error ? m.reason.message : String(m.reason));
+      if (s.status === "fulfilled") setSnapshot(s.value);
+      else setSnapErr(s.reason instanceof Error ? s.reason.message : String(s.reason));
     })();
     return () => {
       cancelled = true;
     };
   }, []);
 
+  const quickLinks: { to: string; label: string; icon: LucideIcon; end?: boolean }[] = [
+    { to: "/", label: "Overview", icon: LayoutDashboard, end: true },
+    { to: "/models", label: "Models", icon: Shapes },
+    { to: "/logs", label: "Logs", icon: BookOpen },
+    { to: "/settings", label: "Settings", icon: Settings },
+  ];
+
   return (
-    <div className="grid info-page">
-      <section className="card">
-        <div className="chart-title-row" style={{ marginBottom: "0.75rem" }}>
-          <h2 style={{ margin: 0 }}>About this dashboard</h2>
-          <PanelHelp content={help.infoAbout} label="About this page" />
+    <div className="info-page mx-auto w-full max-w-[1200px] space-y-8 px-4 py-6 md:px-6 md:py-8">
+      <header className="relative overflow-hidden rounded-2xl border border-border/80 bg-gradient-to-br from-card via-card to-muted/25 p-6 shadow-sm md:p-8">
+        <div
+          className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full bg-primary/5 blur-3xl"
+          aria-hidden
+        />
+        <div
+          className="pointer-events-none absolute -bottom-20 -left-16 h-52 w-52 rounded-full bg-cyan-500/5 blur-3xl"
+          aria-hidden
+        />
+        <div className="relative">
+          <p className="font-display text-[0.65rem] font-bold uppercase tracking-[0.2em] text-muted-foreground">
+            Documentation
+          </p>
+          <h2 className="mt-1 font-display text-2xl font-bold tracking-tight text-foreground md:text-3xl">
+            LM Studio Control
+          </h2>
+          <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground md:text-[0.95rem]">
+            Local control surface for LM Studio: model inventory, load and unload, hardware metrics, optional HTTP
+            proxy for token accounting, and operational logs. Not affiliated with LM Studio; uses the official{" "}
+            <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.8em] text-foreground">lms</code> CLI
+            where possible.
+          </p>
+          <div className="mt-5 flex flex-wrap items-center gap-2">
+            {quickLinks.map(({ to, label, icon: Icon, end }) => (
+              <Button key={to} variant="secondary" size="sm" className="h-8 gap-1.5 rounded-full px-3" asChild>
+                <NavLink to={to} end={end}>
+                  <Icon className="h-3.5 w-3.5 opacity-80" />
+                  {label}
+                </NavLink>
+              </Button>
+            ))}
+            <Button variant="outline" size="sm" className="h-8 gap-1 rounded-full px-3" asChild>
+              <a href="https://lmstudio.ai/" target="_blank" rel="noopener noreferrer">
+                LM Studio
+                <ArrowUpRight className="h-3.5 w-3.5 opacity-70" />
+              </a>
+            </Button>
+          </div>
         </div>
-        <p className="muted" style={{ marginTop: 0 }}>
-          A local control surface for LM Studio: inventory, load/unload, metrics, optional HTTP
-          proxy for token accounting, and operational logs. It is not affiliated with LM Studio;
-          it shells out to the official <code>lms</code> CLI where possible.
-        </p>
-      </section>
+      </header>
 
-      <section className="card">
-        <div className="chart-title-row" style={{ marginBottom: "0.75rem" }}>
-          <h3 style={{ margin: 0 }}>Security &amp; scope</h3>
-          <PanelHelp content={help.infoSecurity} label="Security notes" />
-        </div>
-        <ul style={{ margin: 0, paddingLeft: "1.2rem" }}>
-          <li>
-            Treat the dashboard like any admin UI: bind to <code>127.0.0.1</code> unless you
-            intentionally expose it on your LAN.
-          </li>
-          <li>
-            When <code>API_KEY</code> is set, mutating routes require <code>X-API-Key</code>; reads
-            can be locked with <code>REQUIRE_API_KEY_FOR_READS</code>.
-          </li>
-          <li>
-            Live log streams and proxy “full” preview modes may capture model output; keep keys
-            and network posture aligned with your threat model.
-          </li>
-        </ul>
-      </section>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card className="overflow-hidden border-border/80 shadow-sm">
+          <CardContent className="p-5 md:p-6">
+            <SectionHeader title="What you can do here" helpContent={help.infoAbout} helpLabel="About this page" />
+            <ul className="mt-1 space-y-2.5 text-sm text-muted-foreground">
+              <li className="flex gap-2.5">
+                <Gauge className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
+                <span>Watch throughput, VRAM, and sampler health on Overview and Hardware.</span>
+              </li>
+              <li className="flex gap-2.5">
+                <Shapes className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
+                <span>On Models: pull from Hugging Face, browse disk, load with server-built flags, and unload when done.</span>
+              </li>
+              <li className="flex gap-2.5">
+                <Server className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
+                <span>Stream logs, tune proxy and live preview modes, and lock down reads with an API key.</span>
+              </li>
+            </ul>
+          </CardContent>
+        </Card>
 
-      <section className="card">
-        <div className="chart-title-row" style={{ marginBottom: "0.75rem" }}>
-          <h3 style={{ margin: 0 }}>Data retention</h3>
-          <PanelHelp content={help.infoRetention} label="Retention" />
-        </div>
-        <p className="muted" style={{ marginTop: 0 }}>
-          Metrics and completion observations live in a local SQLite database next to the server,
-          pruned on a rolling window (see <code>METRICS_RETENTION_DAYS</code> in server config).
-          Live activity buffers are in-memory only.
-        </p>
-      </section>
+        <Card className="overflow-hidden border-border/80 shadow-sm">
+          <CardContent className="p-5 md:p-6">
+            <SectionHeader
+              title="Server snapshot"
+              helpContent={help.infoSnapshot}
+              helpLabel="About this snapshot"
+            />
+            {snapErr && <p className="text-sm text-destructive">{snapErr}</p>}
+            {!snapshot && !snapErr && <SnapshotSkeleton />}
+            {snapshot && (
+              <div className="mt-1 grid gap-3 sm:grid-cols-2">
+                <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
+                  <p className="text-[0.65rem] font-semibold uppercase tracking-wide text-muted-foreground">Listen</p>
+                  <p className="mt-1 font-mono text-sm font-medium text-foreground">
+                    {snapshot.listenHost}:{snapshot.listenPort}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
+                  <p className="text-[0.65rem] font-semibold uppercase tracking-wide text-muted-foreground">LM base URL</p>
+                  <p className="mt-1 break-all font-mono text-xs leading-snug text-foreground">{snapshot.lmBaseUrl}</p>
+                </div>
+                <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
+                  <p className="text-[0.65rem] font-semibold uppercase tracking-wide text-muted-foreground">Metrics DB</p>
+                  <p className="mt-1 text-sm text-foreground">
+                    Rolling window{" "}
+                    <span className="font-semibold tabular-nums">{snapshot.retentionDays}</span> day
+                    {snapshot.retentionDays === 1 ? "" : "s"}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
+                  <p className="text-[0.65rem] font-semibold uppercase tracking-wide text-muted-foreground">Proxy</p>
+                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                    <Badge variant={snapshot.proxyEnabled ? "default" : "secondary"} className="text-[0.65rem]">
+                      {snapshot.proxyEnabled ? "On" : "Off"}
+                    </Badge>
+                    {snapshot.proxyEnabled && snapshot.proxyPort != null && (
+                      <span className="font-mono text-xs text-muted-foreground">:{snapshot.proxyPort}</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
 
-      <section className="card">
-        <div className="chart-title-row" style={{ marginBottom: "0.75rem" }}>
-          <h3 style={{ margin: 0 }}>Build metadata</h3>
-          <PanelHelp content={help.infoMeta} label="Version metadata" />
-        </div>
-        {err && <p className="error">{err}</p>}
-        {meta && (
-          <ul style={{ margin: 0, paddingLeft: "1.2rem" }}>
-            <li>
-              Server package: <code>{meta.serverVersion}</code>
-            </li>
-            <li>
-              Node: <code>{meta.node}</code>
-            </li>
-            <li>
-              Platform: <code>{meta.platform}</code>
-            </li>
-            <li>
-              UI served from the same process; see <code>GET /api/meta</code> for this payload.
-            </li>
-          </ul>
-        )}
-        {!meta && !err && <p className="muted">Loading…</p>}
-      </section>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card className="border-l-4 border-l-primary/70 border-border/80 shadow-sm">
+          <CardContent className="p-5 md:p-6">
+            <SectionHeader title="Security and scope" helpContent={help.infoSecurity} helpLabel="Security notes" />
+            <ul className="mt-1 space-y-2.5 text-sm text-muted-foreground">
+              <li className="flex gap-2">
+                <Shield className="mt-0.5 h-4 w-4 shrink-0 text-primary/90" aria-hidden />
+                <span>
+                  Treat the dashboard like any admin UI: bind to <code className="rounded bg-muted px-1 font-mono text-xs">127.0.0.1</code> unless you intentionally expose it on your LAN.
+                </span>
+              </li>
+              <li>
+                When <code className="rounded bg-muted px-1 font-mono text-xs">API_KEY</code> is set, mutating routes require{" "}
+                <code className="rounded bg-muted px-1 font-mono text-xs">X-API-Key</code>; reads can be locked with{" "}
+                <code className="rounded bg-muted px-1 font-mono text-xs">REQUIRE_API_KEY_FOR_READS</code>.
+              </li>
+              <li>
+                Live log streams and proxy full preview modes may capture model output; align keys and network posture with your threat model.
+              </li>
+            </ul>
+          </CardContent>
+        </Card>
+
+        <Card className="overflow-hidden border-border/80 shadow-sm">
+          <CardContent className="p-5 md:p-6">
+            <SectionHeader title="Data retention" helpContent={help.infoRetention} helpLabel="Retention" />
+            <div className="mt-1 flex gap-3">
+              <Cpu className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                Metrics and completion observations live in a local SQLite database next to the server, pruned on a rolling window (see{" "}
+                <code className="rounded bg-muted px-1 font-mono text-xs">METRICS_RETENTION_DAYS</code> in server config).
+                Live activity buffers are in-memory only.
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card className="overflow-hidden border-border/80 shadow-sm">
+        <CardContent className="p-5 md:p-6">
+          <SectionHeader title="Build metadata" helpContent={help.infoMeta} helpLabel="Version metadata" />
+          {metaErr && <p className="text-sm text-destructive">{metaErr}</p>}
+          {!meta && !metaErr && <MetaSkeleton />}
+          {meta && (
+            <>
+              <p className="text-sm text-muted-foreground">
+                Same process serves the UI; endpoint <code className="rounded bg-muted px-1 font-mono text-xs">GET /api/meta</code>.
+              </p>
+              <Separator className="my-4" />
+              <Table>
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead className="w-[140px] text-muted-foreground">Field</TableHead>
+                    <TableHead className="text-muted-foreground">Value</TableHead>
+                    <TableHead className="w-12 text-right text-muted-foreground"> </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(
+                    [
+                      { label: "Server package", value: meta.serverVersion },
+                      { label: "Node", value: meta.node },
+                      { label: "Platform", value: meta.platform },
+                    ] as const
+                  ).map((row) => (
+                    <TableRow key={row.label}>
+                      <TableCell className="align-middle text-sm font-medium text-foreground">{row.label}</TableCell>
+                      <TableCell className="align-middle font-mono text-xs text-muted-foreground">{row.value}</TableCell>
+                      <TableCell className="align-middle text-right">
+                        <CopyValueButton label={row.label} value={row.value} />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

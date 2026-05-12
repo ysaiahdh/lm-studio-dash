@@ -31,3 +31,15 @@ export function formatSampleAgeMs(lastSampleTs: number | null | undefined, now =
   const s = Math.max(0, Math.round((now - lastSampleTs) / 1000));
   return `${s}s ago`;
 }
+
+/** Short relative age for activity rows (e.g. "42s ago", "3m ago"). */
+export function formatRelativeShort(ts: number, now = Date.now()): string {
+  const sec = Math.max(0, Math.floor((now - ts) / 1000));
+  if (sec < 60) return `${sec}s ago`;
+  const m = Math.floor(sec / 60);
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `${h}h ago`;
+  const d = Math.floor(h / 24);
+  return `${d}d ago`;
+}

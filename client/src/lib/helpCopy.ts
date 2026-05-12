@@ -19,12 +19,22 @@ export const help: Record<string, PanelHelpContent> = {
       "`GET /api/overview/dashboard` aggregates 1h and 24h.",
     ],
   },
-  overviewPower: {
-    purpose: "Latest system, CPU, and GPU power estimates when the OS exposes them.",
-    dataSource: "`metric_samples` rows from the sampler (Node: systeminformation).",
+  overviewPulse: {
+    purpose: "Single-glance counters for traffic, speed, errors, and live proxy buffer depth.",
+    dataSource: "`GET /api/overview/dashboard` plus `GET /api/live/activity` for stream rows.",
     underTheHood: [
-      "GPU power from `si.graphics()` primary controller when available.",
-      "System power may use battery rate on laptops; often null on desktops.",
+      "TPS averages are arithmetic mean over observations in the window (not weighted by tokens).",
+      "Live rows = current proxy SSE ring buffer depth (server-capped).",
+      "Error count = rows returned for the digest (up to 12), not a full 24h total.",
+    ],
+  },
+  overviewPower: {
+    purpose: "Latest system, CPU, and GPU power estimates when the OS or sidecar exposes them.",
+    dataSource: "`metric_samples` rows from the sampler (Apple Silicon: optional `powermetrics`, battery, `LM_DASH_HW_METRICS_FILE`).",
+    underTheHood: [
+      "GPU power from `powermetrics` average energy or optional JSON when IOKit does not expose watts.",
+      "On macOS laptops, “system” from battery uses discharge only (negative rate); charging is omitted so it is not misread as drain.",
+      "Desktops often need `power_system_watts` from `LM_DASH_HW_METRICS_FILE` when not running the sampler as root.",
     ],
     caveats: "Never inferred from utilization alone; null means unavailable.",
   },
@@ -36,6 +46,14 @@ export const help: Record<string, PanelHelpContent> = {
       "`GET /api/live/activity` returns the latest snapshot.",
     ],
     caveats: "Respects live preview mode from Settings (metadata / redacted / full).",
+  },
+  overviewTopModels: {
+    purpose: "Which models drove the most completion-token volume through the proxy in the last 24 hours.",
+    dataSource: "SQLite `completion_observations` grouped by `model`, top 5 by completion tokens.",
+    underTheHood: [
+      "Avg out / run = completion tokens ÷ run count for that model.",
+      "Share % uses total 24h completion tokens from the dashboard aggregate (all models), not only the top five rows.",
+    ],
   },
   overviewPsRaw: {
     purpose: "Raw JSON from LM Studio for loaded models (advanced troubleshooting).",
@@ -54,7 +72,7 @@ export const help: Record<string, PanelHelpContent> = {
     purpose: "Host telemetry over time, optionally filtered to intervals where a model was loaded.",
     dataSource: "`metric_samples` (+ `active_models_json` from parsed `lms ps --json`).",
     underTheHood: [
-      "Sampler runs `lms ps --json` each tick; hardware from Node: systeminformation.",
+      "Sampler runs `lms ps --json` each tick; Apple Silicon adds optional `macmon` (sudo-less, same IOReport/SMC class as menu apps like Stats from mac-stats.com) and optional root `powermetrics`.",
       "`GET /api/metrics/hardware` with optional `modelKey` filter.",
     ],
   },
@@ -64,10 +82,15 @@ export const help: Record<string, PanelHelpContent> = {
     underTheHood: ["Node: systeminformation host load metrics."],
   },
   hardwareGpu: {
-    purpose: "GPU utilization and fan telemetry from the primary graphics controller.",
-    dataSource: "`metric_samples.gpu_util`, `gpu_fan_rpm` (+ unit in latest row).",
-    underTheHood: ["Node: systeminformation `graphics()`."],
-    caveats: "Fan may be RPM or relative; Apple Silicon often omits fan.",
+    purpose: "GPU utilization, fan raw value, and related power when the sampler can read them.",
+    dataSource: "`metric_samples.gpu_util`, `gpu_fan_speed` with `gpu_fan_unit` (rpm, percent, or ambiguous).",
+    underTheHood: [
+      "Apple Silicon: [`macmon`](https://github.com/vladkens/macmon) JSON exposes `gpu_usage` as `(avg_gpu_mhz, load_vs_max)` and power fields — same IOReport/SMC energy path Stats-style apps use (sudo-less).",
+      "Optional root `powermetrics` (`LM_DASH_POWERMETRICS`) adds package power / GPU idle util; with `LM_DASH_POWERMETRICS_FAN` (default auto) a second SMC sample can fill **fan RPM** when macmon does not ship fans in JSON.",
+      "`LM_DASH_HW_METRICS_FILE` can override any field.",
+    ],
+    caveats:
+      "Fan RPM needs root `powermetrics -s smc`, a driver-reported `si.graphics` fan, or `LM_DASH_HW_METRICS_FILE`; macmon JSON alone does not include fans.",
   },
   hardwareMem: {
     purpose: "Physical memory used by the host during each bucket.",
@@ -75,23 +98,38 @@ export const help: Record<string, PanelHelpContent> = {
     underTheHood: ["Node: systeminformation memory stats."],
   },
   hardwareNet: {
-    purpose: "Estimated network throughput at sample time.",
+    purpose: "Estimated network throughput on physical-style interfaces (loopback/tunnels/bridges excluded).",
     dataSource: "AVG(`net_rx_bps`, `net_tx_bps`) from `metric_samples`.",
-    underTheHood: ["Node: systeminformation network interfaces."],
+    underTheHood: [
+      "Node: systeminformation network interfaces; sampler sums only non-virtual iface names (e.g. skips utun, awdl, docker bridges).",
+    ],
   },
   hardwareDisk: {
     purpose: "Free space on the sampled disk mount.",
-    dataSource: "AVG(`disk_free_bytes`) from `metric_samples`.",
-    underTheHood: ["Sampler records path from systeminformation."],
+    dataSource:
+      "AVG(`disk_free_bytes`), AVG(`disk_total_bytes`) from `metric_samples` (total is volume capacity for the same mount).",
+    underTheHood: [
+      "Sampler path: `DISK_CHECK_PATH`, or on macOS `/System/Volumes/Data` when present, else `/`.",
+      "Capacity comes from systeminformation `fsSize().size` for that mount; the chart Y-axis is 0 to that capacity (like memory vs installed RAM).",
+    ],
   },
   hardwarePower: {
-    purpose: "System, CPU package, and GPU power when the OS/driver exposes watt estimates.",
+    purpose: "System, CPU package, and GPU power when the OS/driver or sidecar exposes watt estimates.",
     dataSource: "AVG(`power_*_watts`) from `metric_samples`.",
     underTheHood: [
-      "GPU watts from systeminformation graphics controller when present.",
-      "System watts may come from battery power on laptops.",
+      "Apple Silicon: [`macmon`](https://github.com/vladkens/macmon) `cpu_power` / `gpu_power` / `sys_power` (no sudo), or root `powermetrics`, or `LM_DASH_HW_METRICS_FILE`.",
+      "When macmon reports `sys_power` as 0 (SMC PSTR missing) but `all_power` is non-zero, the sampler stores `all_power` as `power_system_watts`.",
+      "On macOS laptops, system watts can still fall back to battery discharge rate when package power is missing.",
     ],
     caveats: "Often partially null; never derived from CPU/GPU percent alone.",
+  },
+  hardwareDieTemp: {
+    purpose: "Average CPU and GPU die temperature when Apple Silicon exposes them.",
+    dataSource: "AVG(`hw_cpu_temp_c`, `hw_gpu_temp_c`) from `metric_samples`.",
+    underTheHood: [
+      "Populated from [`macmon`](https://github.com/vladkens/macmon) JSON (`temp.cpu_temp_avg`, `temp.gpu_temp_avg`) — same sudo-less SMC/HID path Stats-style apps use.",
+    ],
+    caveats: "Sensor availability varies by chip and macOS version; null buckets are normal on Intel or without macmon.",
   },
   activitySummary: {
     purpose: "Headline completion counts, tokens, TPS, and error signals for the filter window.",
@@ -138,6 +176,11 @@ export const help: Record<string, PanelHelpContent> = {
     dataSource: "`GET /api/meta` reads `server/package.json` and `process.version`.",
     underTheHood: ["Fastify route in `server/src/routes/api.ts`."],
   },
+  infoSnapshot: {
+    purpose: "Live bind address, LM base URL, proxy toggle, and retention window from the running server (no secrets).",
+    dataSource: "`GET /api/config` (same payload as Settings; API key presence is boolean only).",
+    underTheHood: ["Requires read auth when `REQUIRE_API_KEY_FOR_READS` or browser key is used."],
+  },
   modelsInventory: {
     purpose: "Disk inventory and VRAM/runtime state from LM Studio CLI.",
     dataSource: "`GET /api/lms/ls` and `GET /api/lms/ps`.",
@@ -179,11 +222,15 @@ export const help: Record<string, PanelHelpContent> = {
     underTheHood: ["Never logged by the dashboard client bundle intentionally."],
   },
   settingsInterface: {
-    purpose: "Tighten or loosen UI spacing and set defaults for Activity without touching the server.",
-    dataSource: "Browser-only `localStorage` key `lm-dash-ui-v1` (density, default hours, filter presets).",
+    purpose:
+      "Theme, text scale, motion, UI density, status-bar metrics density, and Activity defaults for this browser.",
+    dataSource:
+      "Theme: `lm-dash-theme-pref` + optional `POST /api/settings/appearance` with API key. Other fields: `localStorage` key `lm-dash-ui-v1` (`shellStripMode`, `uiScale`, `reduceMotion`, `density`, `activityDefaultHours`, filter presets).",
     underTheHood: [
       "Density toggles CSS variables on `<html>` for padding and gaps.",
       "Activity reads the saved default hour window when the page first loads.",
+      "Theme applies via `html[data-theme]`; `data-ui-scale` and `data-reduce-motion` tune presentation.",
+      "`shellStripMode` hidden stops `/api/overview/dashboard` polling; compact trims extra chips in the footer status bar.",
     ],
     caveats: "Clear site data removes these preferences.",
   },
@@ -207,8 +254,9 @@ export const help: Record<string, PanelHelpContent> = {
   },
   bottomBar: {
     purpose:
-      "Sample age, bind address, LM base URL (truncated), LM reachability pill, optional LMS status drawer, proxy, sampler interval, read-lock hint, and Logs link.",
-    dataSource: "`GET /api/health` (includes `lmApiOk` from the latest metric row) and `GET /api/config`.",
+      "Throughput (1h/24h mean tok/s), optional hardware line from latest sampler, loaded-model shortcut, proxy, sampler interval, read-lock hint, and LMS on-demand status. On narrow viewports the leading block also shows sample age, bind, LM URL, and reachability.",
+    dataSource:
+      "`GET /api/overview/dashboard` for hardware, loads, and tok/s; `GET /api/health` + `GET /api/config` for bind, LM reachability, proxy, sampler, and API lock.",
     underTheHood: [
       "Opening **LMS** runs `GET /api/lms/server/status` once (same auth rules as other reads).",
     ],

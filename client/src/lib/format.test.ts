@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coerceNumber, formatBps, formatBytesGiB, formatSampleAgeMs } from "./format";
+import { coerceNumber, formatBps, formatBytesGiB, formatRelativeShort, formatSampleAgeMs } from "./format";
 
 describe("coerceNumber", () => {
   it("accepts finite numbers", () => {
@@ -37,5 +37,20 @@ describe("formatSampleAgeMs", () => {
   });
   it("returns em dash when no sample", () => {
     expect(formatSampleAgeMs(null)).toBe("—");
+  });
+});
+
+describe("formatRelativeShort", () => {
+  it("shows seconds ago", () => {
+    const now = 100_000;
+    expect(formatRelativeShort(now - 12_000, now)).toBe("12s ago");
+  });
+  it("shows minutes ago", () => {
+    const now = 100_000;
+    expect(formatRelativeShort(now - 5 * 60_000, now)).toBe("5m ago");
+  });
+  it("shows hours ago", () => {
+    const now = 100_000_000;
+    expect(formatRelativeShort(now - 3 * 3600_000, now)).toBe("3h ago");
   });
 });

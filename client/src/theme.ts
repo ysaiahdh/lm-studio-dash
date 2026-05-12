@@ -37,6 +37,7 @@ export function applyDomTheme(preference: ThemePreference): void {
   root.dataset.themePref = preference;
   root.dataset.theme = effective;
   root.style.colorScheme = effective === "dark" ? "dark" : "light";
+  root.classList.toggle("dark", effective === "dark");
 }
 
 export function subscribeSystemTheme(cb: () => void): () => void {

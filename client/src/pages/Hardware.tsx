@@ -16,8 +16,11 @@ import { SampleTooltip } from "../components/charts/SampleTooltip";
 import { apiFetch } from "../lib/api";
 import { isAbortError } from "../lib/errors";
 import { formatBps, formatChartAxisTime } from "../lib/format";
+import { dataExtent } from "../lib/chartDomain";
 import { PanelHelp } from "../components/PanelHelp";
 import { help } from "../lib/helpCopy";
+import { useReportError } from "../context/ErrorToastContext";
+import "./hardware-console.css";
 
 type ChartRow = {
   bucket_ts: number;
@@ -25,25 +28,95 @@ type ChartRow = {
   cpu_perf_percent: number | null;
   cpu_eff_percent: number | null;
   mem_used_bytes: number | null;
+  mem_total_bytes: number | null;
   net_rx_bps: number | null;
   net_tx_bps: number | null;
   disk_free_bytes: number | null;
+  disk_total_bytes: number | null;
   gpu_util: number | null;
-  gpu_fan_rpm: number | null;
+  gpu_fan_speed: number | null;
+  gpu_fan_unit: string | null;
   lm_api_ok: number | null;
   power_system_watts: number | null;
   power_cpu_watts: number | null;
   power_gpu_watts: number | null;
+  hw_cpu_temp_c?: number | null;
+  hw_gpu_temp_c?: number | null;
+  batt_power_in_w?: number | null;
+  batt_power_out_w?: number | null;
 };
 
+type LatestRow = {
+  ts: number;
+  cpu_percent: number | null;
+  mem_used_bytes: number | null;
+  mem_total_bytes: number | null;
+  disk_total_bytes: number | null;
+  gpu_util: number | null;
+  gpu_fan_speed: number | null;
+  gpu_fan_unit: string | null;
+  power_system_watts: number | null;
+  power_cpu_watts: number | null;
+  power_gpu_watts: number | null;
+  batt_power_in_w: number | null;
+  batt_power_out_w: number | null;
+};
+
+const ARC_R = 40;
+const ARC_LEN = Math.PI * ARC_R;
+
+function SemiGauge(props: {
+  label: string;
+  display: string;
+  capLine?: string;
+  fraction: number;
+  accent: string;
+}) {
+  const { label, display, capLine, fraction, accent } = props;
+  const f = Math.min(1, Math.max(0, Number.isFinite(fraction) ? fraction : 0));
+  const dash = f * ARC_LEN;
+  return (
+    <div className="hw-gauge">
+      <svg viewBox="0 0 120 76" aria-hidden>
+        <path
+          d="M 20 70 A 40 40 0 0 0 100 70"
+          fill="none"
+          stroke="var(--hw-arc-dim)"
+          strokeWidth="9"
+          strokeLinecap="round"
+        />
+        <path
+          d="M 20 70 A 40 40 0 0 0 100 70"
+          fill="none"
+          stroke={accent}
+          strokeWidth="9"
+          strokeLinecap="round"
+          strokeDasharray={`${dash} ${ARC_LEN}`}
+          style={{ transition: "stroke-dasharray 0.5s var(--ease-out)" }}
+        />
+      </svg>
+      <div className="hw-gauge-label">{label}</div>
+      <div className="hw-gauge-value">{display}</div>
+      {capLine ? <div className="hw-gauge-cap">{capLine}</div> : null}
+    </div>
+  );
+}
+
+function windowMean(values: (number | null | undefined)[]): number | null {
+  const xs = values.filter((x): x is number => x != null && Number.isFinite(x));
+  if (!xs.length) return null;
+  return xs.reduce((a, b) => a + b, 0) / xs.length;
+}
+
 export default function Hardware() {
+  const reportError = useReportError();
   const [hours, setHours] = useState(6);
   const [modelKey, setModelKey] = useState("");
   const [modelChoices, setModelChoices] = useState<string[]>([]);
   const [wideCatalog, setWideCatalog] = useState<string[]>([]);
   const [rows, setRows] = useState<ChartRow[]>([]);
   const [bucketMs, setBucketMs] = useState(60_000);
-  const [err, setErr] = useState<string | null>(null);
+  const [latest, setLatest] = useState<LatestRow | null>(null);
 
   const range = useMemo(() => {
     const to = Date.now();
@@ -79,7 +152,6 @@ export default function Hardware() {
 
   const load = useCallback(
     async (signal: AbortSignal) => {
-      setErr(null);
       const rangeQ = new URLSearchParams({
         from: String(range.from),
         to: String(range.to),
@@ -88,21 +160,25 @@ export default function Hardware() {
       hwQ.set("maxPoints", "520");
       if (modelKey.trim()) hwQ.set("modelKey", modelKey.trim());
       try {
-        const [chart, names] = await Promise.all([
+        const [chart, names, live] = await Promise.all([
           apiFetch<{ bucketMs: number; rows: ChartRow[] }>(`/api/metrics/hardware?${hwQ}`, { signal }),
           apiFetch<{ rows: { model: string }[] }>(`/api/analytics/models?${rangeQ}`, { signal }).catch(
             () => ({ rows: [] as { model: string }[] })
           ),
+          apiFetch<{ row: LatestRow | null }>(`/api/metrics/latest`, { signal }).catch(() => ({
+            row: null as LatestRow | null,
+          })),
         ]);
         setRows(chart.rows);
         setBucketMs(chart.bucketMs);
         setModelChoices(names.rows.map((r) => r.model).filter(Boolean));
+        setLatest(live.row ?? null);
       } catch (e) {
         if (isAbortError(e)) return;
-        setErr(e instanceof Error ? e.message : String(e));
+        reportError(e instanceof Error ? e.message : String(e), { title: "Hardware metrics" });
       }
     },
-    [range.from, range.to, modelKey]
+    [range.from, range.to, modelKey, reportError]
   );
 
   useEffect(() => {
@@ -116,22 +192,89 @@ export default function Hardware() {
       rows.map((r) => ({
         t: r.bucket_ts,
         label: formatChartAxisTime(r.bucket_ts),
-        cpu: r.cpu_percent ?? 0,
+        cpu: r.cpu_percent ?? null,
         cpuPerf: r.cpu_perf_percent ?? null,
         cpuEff: r.cpu_eff_percent ?? null,
-        memGiB: r.mem_used_bytes != null ? r.mem_used_bytes / 1024 ** 3 : 0,
-        netDown: (r.net_rx_bps ?? 0) / 1024,
-        netUp: (r.net_tx_bps ?? 0) / 1024,
-        diskGiB: r.disk_free_bytes != null ? r.disk_free_bytes / 1024 ** 3 : 0,
+        memGiB: r.mem_used_bytes != null ? r.mem_used_bytes / 1024 ** 3 : null,
+        netDown: r.net_rx_bps != null ? r.net_rx_bps / 1024 : null,
+        netUp: r.net_tx_bps != null ? r.net_tx_bps / 1024 : null,
+        diskGiB: r.disk_free_bytes != null ? r.disk_free_bytes / 1024 ** 3 : null,
         gpuUtil: r.gpu_util ?? null,
-        gpuFan: r.gpu_fan_rpm ?? null,
+        gpuFan: r.gpu_fan_speed ?? null,
         apiOk: r.lm_api_ok == null ? 1 : r.lm_api_ok,
         pSys: r.power_system_watts ?? null,
         pCpu: r.power_cpu_watts ?? null,
         pGpu: r.power_gpu_watts ?? null,
+        hwCpuTemp: r.hw_cpu_temp_c ?? null,
+        hwGpuTemp: r.hw_gpu_temp_c ?? null,
+        battIn: r.batt_power_in_w ?? null,
+        battOut: r.batt_power_out_w ?? null,
       })),
     [rows]
   );
+
+  const memCapGiB = useMemo(() => {
+    let cap = 0;
+    for (const r of rows) {
+      if (r.mem_total_bytes != null) cap = Math.max(cap, r.mem_total_bytes / 1024 ** 3);
+    }
+    const lt = latest?.mem_total_bytes;
+    if (lt != null) cap = Math.max(cap, lt / 1024 ** 3);
+    if (cap > 0) return cap;
+    const peak = hardwareSeries.reduce((m, d) => Math.max(m, d.memGiB ?? 0), 0);
+    return peak > 0 ? peak * 1.06 : 8;
+  }, [rows, latest, hardwareSeries]);
+
+  const diskCapGiB = useMemo(() => {
+    let cap = 0;
+    for (const r of rows) {
+      if (r.disk_total_bytes != null) cap = Math.max(cap, r.disk_total_bytes / 1024 ** 3);
+    }
+    const lt = latest?.disk_total_bytes;
+    if (lt != null) cap = Math.max(cap, lt / 1024 ** 3);
+    if (cap > 0) return cap;
+    const peak = hardwareSeries.reduce((m, d) => Math.max(m, d.diskGiB ?? 0), 0);
+    return peak > 0 ? peak * 1.06 : 256;
+  }, [rows, latest, hardwareSeries]);
+
+  const powerGaugeCapW = useMemo(() => {
+    let m = 0;
+    for (const d of hardwareSeries) {
+      if (d.pSys != null) m = Math.max(m, d.pSys);
+      if (d.pCpu != null) m = Math.max(m, d.pCpu);
+      if (d.pGpu != null) m = Math.max(m, d.pGpu);
+    }
+    const l = latest?.power_system_watts;
+    if (l != null) m = Math.max(m, l);
+    const lc = latest?.power_cpu_watts;
+    const lg = latest?.power_gpu_watts;
+    if (lc != null) m = Math.max(m, lc);
+    if (lg != null) m = Math.max(m, lg);
+    return Math.max(24, m * 1.1, 1);
+  }, [hardwareSeries, latest]);
+
+  const fanGaugeCapRpm = useMemo(() => {
+    let m = 0;
+    for (const d of hardwareSeries) {
+      if (d.gpuFan != null) m = Math.max(m, d.gpuFan);
+    }
+    const lf = latest?.gpu_fan_speed;
+    if (lf != null) m = Math.max(m, lf);
+    return Math.max(7200, m * 1.12, 1);
+  }, [hardwareSeries, latest]);
+
+  const battGaugeCapW = useMemo(() => {
+    let m = 0;
+    for (const d of hardwareSeries) {
+      if (d.battIn != null) m = Math.max(m, d.battIn);
+      if (d.battOut != null) m = Math.max(m, d.battOut);
+    }
+    const li = latest?.batt_power_in_w;
+    const lo = latest?.batt_power_out_w;
+    if (li != null) m = Math.max(m, li);
+    if (lo != null) m = Math.max(m, lo);
+    return Math.max(6, m * 1.15, 1);
+  }, [hardwareSeries, latest]);
 
   const hasPeCpu = useMemo(
     () => hardwareSeries.some((d) => d.cpuPerf != null || d.cpuEff != null),
@@ -141,19 +284,267 @@ export default function Hardware() {
   const hasPower = useMemo(
     () =>
       hardwareSeries.some(
-        (d) => d.pSys != null || d.pCpu != null || d.pGpu != null
+        (d) => d.pSys != null || d.pCpu != null || d.pGpu != null || d.battIn != null || d.battOut != null
       ),
     [hardwareSeries]
   );
+
+  const hasBattFlow = useMemo(
+    () => hardwareSeries.some((d) => d.battIn != null || d.battOut != null),
+    [hardwareSeries]
+  );
+
+  const hasGpuTelemetry = useMemo(
+    () =>
+      hardwareSeries.some(
+        (d) => d.gpuUtil != null || d.gpuFan != null || d.hwCpuTemp != null || d.hwGpuTemp != null
+      ),
+    [hardwareSeries]
+  );
+
+  const hasDieTemp = useMemo(
+    () => hardwareSeries.some((d) => d.hwCpuTemp != null || d.hwGpuTemp != null),
+    [hardwareSeries]
+  );
+
+  const cpuYDomain = useMemo((): [number, number] => {
+    const keys = hasPeCpu ? (["cpu", "cpuPerf", "cpuEff"] as const) : (["cpu"] as const);
+    const ext = dataExtent(hardwareSeries, keys);
+    if (!ext) return [0, 100];
+    let lo = Math.max(0, ext[0]);
+    let hi = Math.min(100, ext[1]);
+    if (hi <= lo) hi = Math.min(100, lo + 1e-3);
+    return [lo, hi];
+  }, [hardwareSeries, hasPeCpu]);
+
+  const powerYDomain = useMemo((): [number, number] => {
+    const ext = dataExtent(hardwareSeries, ["pSys", "pCpu", "pGpu", "battIn", "battOut"]);
+    if (!ext) return [0, 1];
+    const [lo, hi] = ext;
+    const lo2 = lo >= 0 ? lo : 0;
+    return [lo2, Math.max(lo2 + 1e-6, hi)];
+  }, [hardwareSeries]);
+
+  const gpuUtilYDomain = useMemo((): [number, number] => {
+    const ext = dataExtent(hardwareSeries, ["gpuUtil"]);
+    if (!ext) return [0, 100];
+    let lo = Math.max(0, ext[0]);
+    let hi = Math.min(100, ext[1]);
+    if (hi <= lo) hi = Math.min(100, lo + 1e-3);
+    return [lo, hi];
+  }, [hardwareSeries]);
+
+  const gpuFanYDomain = useMemo((): [number, number] => {
+    const ext = dataExtent(hardwareSeries, ["gpuFan"], { padRatio: 0.08 });
+    if (!ext) return [0, 1];
+    const [lo, hi] = ext;
+    const lo2 = lo >= 0 ? lo : 0;
+    return [lo2, Math.max(lo2 + 1e-6, hi)];
+  }, [hardwareSeries]);
+
+  const memYDomain = useMemo((): [number, number] => {
+    const ext = dataExtent(hardwareSeries, ["memGiB"], { padRatio: 0.02 });
+    const hiData = ext ? ext[1] : 0;
+    const hi = Math.max(memCapGiB * 1.01, hiData, 0.25);
+    return [0, hi];
+  }, [hardwareSeries, memCapGiB]);
+
+  const netYDomain = useMemo((): [number, number] => {
+    const ext = dataExtent(hardwareSeries, ["netDown", "netUp"], { padRatio: 0.06 });
+    if (!ext) return [0, 1];
+    const [lo, hi] = ext;
+    const lo2 = Math.max(0, lo);
+    return [lo2, Math.max(lo2 + 1e-6, hi)];
+  }, [hardwareSeries]);
+
+  const diskYDomain = useMemo((): [number, number] => {
+    const ext = dataExtent(hardwareSeries, ["diskGiB"], { padRatio: 0.02 });
+    const hiData = ext ? ext[1] : 0;
+    const hi = Math.max(diskCapGiB * 1.01, hiData, 0.25);
+    return [0, hi];
+  }, [hardwareSeries, diskCapGiB]);
+
+  const dieTempYDomain = useMemo((): [number, number] => {
+    const ext = dataExtent(hardwareSeries, ["hwCpuTemp", "hwGpuTemp"], { padRatio: 0.06 });
+    if (!ext) return [30, 100];
+    const [lo, hi] = ext;
+    return [Math.max(0, lo - 1), Math.min(120, hi + 2)];
+  }, [hardwareSeries]);
+
+  const avgCpu = useMemo(() => windowMean(hardwareSeries.map((d) => d.cpu)), [hardwareSeries]);
+  const avgMemGiB = useMemo(() => windowMean(hardwareSeries.map((d) => d.memGiB)), [hardwareSeries]);
+  const avgSysW = useMemo(() => windowMean(hardwareSeries.map((d) => d.pSys)), [hardwareSeries]);
+  const avgBattIn = useMemo(() => windowMean(hardwareSeries.map((d) => d.battIn)), [hardwareSeries]);
+  const avgBattOut = useMemo(() => windowMean(hardwareSeries.map((d) => d.battOut)), [hardwareSeries]);
+  const avgFan = useMemo(() => windowMean(hardwareSeries.map((d) => d.gpuFan)), [hardwareSeries]);
+
+  const latestMemTotal = latest?.mem_total_bytes ?? null;
+  const latestMemUsed = latest?.mem_used_bytes ?? null;
+  const memFrac =
+    latestMemTotal != null && latestMemTotal > 0 && latestMemUsed != null
+      ? Math.min(1, latestMemUsed / latestMemTotal)
+      : 0;
+  const latestCpu = latest?.cpu_percent ?? null;
+  const latestGpu = latest?.gpu_util ?? null;
+  const latestFan = latest?.gpu_fan_speed ?? null;
+  const latestFanUnit = latest?.gpu_fan_unit?.trim() || "";
+  const latestSysW = latest?.power_system_watts ?? null;
+  const latestChipW =
+    latest != null ? (latest.power_cpu_watts ?? 0) + (latest.power_gpu_watts ?? 0) : 0;
+  const displaySysW =
+    latestSysW != null && latestSysW > 0
+      ? `${latestSysW.toFixed(1)} W`
+      : latestChipW > 0.001
+        ? `Σ ${latestChipW.toFixed(2)} W`
+        : "—";
+  const sysGaugeFrac =
+    latestSysW != null && latestSysW > 0
+      ? latestSysW / powerGaugeCapW
+      : latestChipW > 0
+        ? latestChipW / powerGaugeCapW
+        : 0;
+  const latestBattIn = latest?.batt_power_in_w ?? null;
+  const latestBattOut = latest?.batt_power_out_w ?? null;
 
   const bucketLabel =
     bucketMs >= 3600000
       ? `~${(bucketMs / 3600000).toFixed(1)} h buckets`
       : `~${Math.round(bucketMs / 60000)} min buckets`;
 
+  const trendParts: string[] = [];
+  if (avgCpu != null) trendParts.push(`CPU μ ${avgCpu.toFixed(1)}%`);
+  if (avgMemGiB != null) trendParts.push(`RAM μ ${avgMemGiB.toFixed(2)} GiB`);
+  if (avgSysW != null) trendParts.push(`Sys μ ${avgSysW.toFixed(1)} W`);
+  if (avgBattIn != null) trendParts.push(`Batt in μ ${avgBattIn.toFixed(2)} W`);
+  if (avgBattOut != null) trendParts.push(`Batt out μ ${avgBattOut.toFixed(2)} W`);
+  if (avgFan != null) trendParts.push(`Fan μ ${avgFan.toFixed(0)}`);
+
+  const battDisplay =
+    latestBattOut != null && latestBattOut > 0
+      ? `${latestBattOut.toFixed(1)} W`
+      : latestBattIn != null && latestBattIn > 0
+        ? `${latestBattIn.toFixed(1)} W`
+        : "—";
+  const battCap =
+    latestBattOut != null && latestBattOut > 0
+      ? "discharge"
+      : latestBattIn != null && latestBattIn > 0
+        ? "charge"
+        : "pack flow";
+  const battFrac =
+    latestBattOut != null && latestBattOut > 0
+      ? latestBattOut / battGaugeCapW
+      : latestBattIn != null && latestBattIn > 0
+        ? latestBattIn / battGaugeCapW
+        : 0;
+
   return (
-    <div>
-      <div className="grid">
+    <div className="hw-console-page">
+      <header className="hw-console-hero">
+        <div className="hw-console-hero-inner">
+          <p className="hw-console-kicker">Live host telemetry</p>
+          <h1 className="hw-console-title">Hardware console</h1>
+          <p className="hw-console-sub">
+            Cluster readouts mirror the latest sample; charts below are bucketed history for the selected window.
+            GPU load comes from macmon <code>gpu_usage</code> (IOReport); fan RPM can come from root{" "}
+            <code>powermetrics -s smc</code> or driver telemetry. Memory axis spans installed RAM when totals are in
+            samples.
+          </p>
+
+          <div className="hw-gauge-grid">
+            <SemiGauge
+              label="CPU"
+              display={latestCpu != null ? `${latestCpu.toFixed(1)}%` : "—"}
+              capLine="vs 100%"
+              fraction={(latestCpu ?? 0) / 100}
+              accent="var(--accent)"
+            />
+            <SemiGauge
+              label="GPU"
+              display={latestGpu != null ? `${latestGpu.toFixed(1)}%` : "—"}
+              capLine={
+                latestFan != null
+                  ? `fan ${Math.round(latestFan)}${latestFanUnit ? ` ${latestFanUnit}` : ""}`
+                  : "load vs 100% (macmon)"
+              }
+              fraction={(latestGpu ?? 0) / 100}
+              accent="#38bdf8"
+            />
+            <SemiGauge
+              label="Fan"
+              display={
+                latestFan != null
+                  ? `${Math.round(latestFan)}${latestFanUnit ? ` ${latestFanUnit}` : ""}`
+                  : "—"
+              }
+              capLine={`≤ ${Math.round(fanGaugeCapRpm)}`}
+              fraction={latestFan != null ? latestFan / fanGaugeCapRpm : 0}
+              accent="#a78bfa"
+            />
+            <SemiGauge
+              label="Memory"
+              display={
+                latestMemUsed != null && latestMemTotal != null
+                  ? `${(latestMemUsed / 1024 ** 3).toFixed(2)} / ${(latestMemTotal / 1024 ** 3).toFixed(1)} GiB`
+                  : "—"
+              }
+              capLine={latestMemTotal != null ? `cap ${(latestMemTotal / 1024 ** 3).toFixed(1)} GiB` : "unknown cap"}
+              fraction={memFrac}
+              accent="var(--ok)"
+            />
+            <SemiGauge
+              label="System power"
+              display={displaySysW}
+              capLine={
+                latestSysW != null && latestSysW > 0
+                  ? `gauge ≤ ${powerGaugeCapW.toFixed(0)} W`
+                  : latestChipW > 0
+                    ? "chip CPU+GPU (no PSTR)"
+                    : `gauge ≤ ${powerGaugeCapW.toFixed(0)} W`
+              }
+              fraction={sysGaugeFrac}
+              accent="#f472b6"
+            />
+            <SemiGauge
+              label="Battery"
+              display={battDisplay}
+              capLine={battCap}
+              fraction={battFrac}
+              accent="#fbbf24"
+            />
+            <SemiGauge
+              label="CPU + GPU W"
+              display={
+                latest?.power_cpu_watts != null || latest?.power_gpu_watts != null
+                  ? `${(latest.power_cpu_watts ?? 0).toFixed(1)} + ${(latest.power_gpu_watts ?? 0).toFixed(1)}`
+                  : "—"
+              }
+              capLine="package split"
+              fraction={(() => {
+                const c = latest?.power_cpu_watts ?? 0;
+                const g = latest?.power_gpu_watts ?? 0;
+                const t = c + g;
+                if (t <= 0) return 0;
+                return Math.min(1, t / Math.max(powerGaugeCapW, t));
+              })()}
+              accent="#34d399"
+            />
+          </div>
+
+          {trendParts.length > 0 ? (
+            <div className="hw-trend-strip" role="status">
+              <span>
+                <strong>Window averages</strong>
+              </span>
+              {trendParts.map((t) => (
+                <span key={t}>{t}</span>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      </header>
+
+      <div className="hw-stack">
         <div className="card">
           <div className="chart-title-row">
             <h3 style={{ margin: 0 }}>Window &amp; attribution</h3>
@@ -204,8 +595,7 @@ export default function Hardware() {
               {bucketLabel}
             </span>
           </div>
-          {err && <p className="error">{err}</p>}
-          {!err && rows.length === 0 && (
+          {rows.length === 0 && (
             <p className="muted empty-hint" style={{ marginTop: "0.75rem" }}>
               No metric buckets in this window yet.
             </p>
@@ -219,12 +609,14 @@ export default function Hardware() {
               <PanelHelp content={help.hardwarePower} label="About power metrics" />
             </div>
             <p className="muted" style={{ marginTop: "0.5rem", fontSize: "0.86rem" }}>
-              No system / CPU / GPU power samples in this window. On many desktops the sampler cannot read
-              package power. You can merge optional readings from a JSON sidecar by setting{" "}
+              No system / CPU / GPU power samples in this window. On many desktops the sampler cannot read package
+              power. You can merge optional readings from a JSON sidecar by setting{" "}
               <code>LM_DASH_HW_METRICS_FILE</code> in <code>.env</code> (see <code>.env.example</code>).
             </p>
           </div>
         )}
+
+        <h2 className="hw-section-label">History</h2>
 
         <div className="card chart-card">
           <div className="chart-head">
@@ -244,8 +636,8 @@ export default function Hardware() {
               <YAxis
                 tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
                 width={44}
-                domain={[0, 100]}
-                tickFormatter={(v) => `${v}`}
+                domain={cpuYDomain}
+                tickFormatter={(v) => `${Math.round(v)}`}
               />
               <Tooltip content={<SampleTooltip />} />
               <Legend />
@@ -256,6 +648,7 @@ export default function Hardware() {
                 stroke="var(--accent)"
                 strokeWidth={2.5}
                 dot={false}
+                connectNulls
                 isAnimationActive={false}
               />
               {hasPeCpu && (
@@ -292,8 +685,10 @@ export default function Hardware() {
               <h3 style={{ margin: 0 }}>Power</h3>
               <PanelHelp content={help.hardwarePower} label="About power metrics" />
             </div>
-            <span className="chart-kicker">W · nullable per OS / driver</span>
-            <ResponsiveContainer width="100%" height={260}>
+            <span className="chart-kicker">
+              W · system / CPU / GPU{hasBattFlow ? " · battery in∕out (ioreg)" : ""}
+            </span>
+            <ResponsiveContainer width="100%" height={280}>
               <LineChart data={hardwareSeries} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} />
                 <XAxis
@@ -302,7 +697,17 @@ export default function Hardware() {
                   interval="preserveStartEnd"
                   minTickGap={28}
                 />
-                <YAxis tick={{ fill: "var(--chart-axis)", fontSize: 11 }} width={48} domain={[0, "auto"]} />
+                <YAxis
+                  tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                  width={48}
+                  domain={powerYDomain}
+                  tickFormatter={(v) => {
+                    const span = powerYDomain[1] - powerYDomain[0];
+                    if (span < 2) return v.toFixed(2);
+                    if (span < 25) return v.toFixed(1);
+                    return `${Math.round(v)}`;
+                  }}
+                />
                 <Tooltip content={<SampleTooltip />} />
                 <Legend />
                 <Line
@@ -335,20 +740,111 @@ export default function Hardware() {
                   connectNulls
                   isAnimationActive={false}
                 />
+                {hasBattFlow && (
+                  <>
+                    <Line
+                      type="monotone"
+                      dataKey="battIn"
+                      name="Batt charge W"
+                      stroke="#fbbf24"
+                      strokeWidth={2}
+                      dot={false}
+                      connectNulls
+                      isAnimationActive={false}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="battOut"
+                      name="Batt discharge W"
+                      stroke="#fb923c"
+                      strokeWidth={2}
+                      dot={false}
+                      connectNulls
+                      isAnimationActive={false}
+                    />
+                  </>
+                )}
               </LineChart>
             </ResponsiveContainer>
           </div>
         )}
 
-        {hardwareSeries.length > 0 && (
+        <div className="card chart-card">
+          <div className="chart-head">
+            <h3 style={{ margin: 0 }}>GPU &amp; fan</h3>
+            <PanelHelp content={help.hardwareGpu} label="About GPU chart" />
+          </div>
+          <span className="chart-kicker">
+            util % (macmon load) · fan telemetry · optional root powermetrics / JSON overrides
+          </span>
+          {!hasGpuTelemetry && rows.length > 0 && (
+            <p className="muted" style={{ marginTop: "0.35rem", fontSize: "0.82rem" }}>
+              No GPU or fan points in this window yet. Use <code>macmon serve</code> +{" "}
+              <code>LM_DASH_MACMON_URL</code>, put <code>macmon</code> on <code>PATH</code>, run the sampler with sudo
+              for <code>powermetrics</code>, or merge <code>LM_DASH_HW_METRICS_FILE</code>.
+            </p>
+          )}
+          <ResponsiveContainer width="100%" height={260}>
+            <ComposedChart data={hardwareSeries} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} />
+              <XAxis
+                dataKey="label"
+                tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                interval="preserveStartEnd"
+                minTickGap={28}
+              />
+              <YAxis
+                yAxisId="left"
+                tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                width={40}
+                domain={gpuUtilYDomain}
+                tickFormatter={(v) => `${Math.round(v)}`}
+              />
+              <YAxis
+                yAxisId="right"
+                orientation="right"
+                tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                width={52}
+                domain={gpuFanYDomain}
+                tickFormatter={(v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}`)}
+              />
+              <Tooltip content={<SampleTooltip />} />
+              <Legend />
+              <Line
+                yAxisId="left"
+                type="monotone"
+                dataKey="gpuUtil"
+                name="GPU util %"
+                stroke="var(--accent)"
+                strokeWidth={2}
+                dot={false}
+                connectNulls
+                isAnimationActive={false}
+              />
+              <Line
+                yAxisId="right"
+                type="monotone"
+                dataKey="gpuFan"
+                name="Fan (telemetry)"
+                stroke="var(--warn)"
+                strokeWidth={2}
+                dot={false}
+                connectNulls
+                isAnimationActive={false}
+              />
+            </ComposedChart>
+          </ResponsiveContainer>
+        </div>
+
+        {hasDieTemp && (
           <div className="card chart-card">
             <div className="chart-head">
-              <h3 style={{ margin: 0 }}>GPU</h3>
-              <PanelHelp content={help.hardwareGpu} label="About GPU chart" />
+              <h3 style={{ margin: 0 }}>CPU / GPU die temperature</h3>
+              <PanelHelp content={help.hardwareDieTemp} label="About die temperature" />
             </div>
-            <span className="chart-kicker">util % · fan (unit varies)</span>
-            <ResponsiveContainer width="100%" height={260}>
-              <ComposedChart data={hardwareSeries} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+            <span className="chart-kicker">°C · Apple Silicon (macmon SMC / HID averages)</span>
+            <ResponsiveContainer width="100%" height={220}>
+              <LineChart data={hardwareSeries} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} />
                 <XAxis
                   dataKey="label"
@@ -357,44 +853,34 @@ export default function Hardware() {
                   minTickGap={28}
                 />
                 <YAxis
-                  yAxisId="left"
                   tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
-                  width={40}
-                  domain={[0, 100]}
-                  tickFormatter={(v) => `${v}`}
-                />
-                <YAxis
-                  yAxisId="right"
-                  orientation="right"
-                  tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
-                  width={52}
-                  tickFormatter={(v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}`)}
+                  width={44}
+                  domain={dieTempYDomain}
+                  tickFormatter={(v) => `${v.toFixed(0)}°`}
                 />
                 <Tooltip content={<SampleTooltip />} />
                 <Legend />
                 <Line
-                  yAxisId="left"
                   type="monotone"
-                  dataKey="gpuUtil"
-                  name="GPU util %"
-                  stroke="var(--accent)"
+                  dataKey="hwCpuTemp"
+                  name="CPU die °C"
+                  stroke="#f97316"
                   strokeWidth={2}
                   dot={false}
                   connectNulls
                   isAnimationActive={false}
                 />
                 <Line
-                  yAxisId="right"
                   type="monotone"
-                  dataKey="gpuFan"
-                  name="Fan (reported)"
-                  stroke="var(--warn)"
+                  dataKey="hwGpuTemp"
+                  name="GPU die °C"
+                  stroke="#22d3ee"
                   strokeWidth={2}
                   dot={false}
                   connectNulls
                   isAnimationActive={false}
                 />
-              </ComposedChart>
+              </LineChart>
             </ResponsiveContainer>
           </div>
         )}
@@ -404,7 +890,9 @@ export default function Hardware() {
             <h3 style={{ margin: 0 }}>Memory used</h3>
             <PanelHelp content={help.hardwareMem} label="About memory chart" />
           </div>
-          <span className="chart-kicker">GiB</span>
+          <span className="chart-kicker">
+            GiB · Y-axis to ~{memCapGiB.toFixed(1)} GiB installed (from samples)
+          </span>
           <ResponsiveContainer width="100%" height={260}>
             <AreaChart data={hardwareSeries} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
               <defs>
@@ -423,8 +911,13 @@ export default function Hardware() {
               <YAxis
                 tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
                 width={48}
-                domain={[0, "auto"]}
-                tickFormatter={(v) => v.toFixed(1)}
+                domain={memYDomain}
+                tickFormatter={(v) => {
+                  const span = memYDomain[1] - memYDomain[0];
+                  if (span < 2) return v.toFixed(2);
+                  if (span < 20) return v.toFixed(1);
+                  return `${Math.round(v)}`;
+                }}
               />
               <Tooltip content={<SampleTooltip />} />
               <Area
@@ -456,7 +949,15 @@ export default function Hardware() {
                 interval="preserveStartEnd"
                 minTickGap={28}
               />
-              <YAxis tick={{ fill: "var(--chart-axis)", fontSize: 11 }} width={44} tickFormatter={(v) => `${v}`} />
+              <YAxis
+                tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
+                width={44}
+                domain={netYDomain}
+                tickFormatter={(v) => {
+                  const span = netYDomain[1] - netYDomain[0];
+                  return span < 8 ? v.toFixed(1) : `${Math.round(v)}`;
+                }}
+              />
               <Tooltip
                 content={({ active, payload, label }) => {
                   if (!active || !payload?.length) return null;
@@ -484,6 +985,7 @@ export default function Hardware() {
                 stroke="var(--accent)"
                 strokeWidth={2}
                 dot={false}
+                connectNulls
                 isAnimationActive={false}
               />
               <Line
@@ -493,6 +995,7 @@ export default function Hardware() {
                 stroke="var(--warn)"
                 strokeWidth={2}
                 dot={false}
+                connectNulls
                 isAnimationActive={false}
               />
             </LineChart>
@@ -504,7 +1007,9 @@ export default function Hardware() {
             <h3 style={{ margin: 0 }}>Disk free</h3>
             <PanelHelp content={help.hardwareDisk} label="About disk chart" />
           </div>
-          <span className="chart-kicker">GiB</span>
+          <span className="chart-kicker">
+            GiB · Y-axis 0–~{diskCapGiB.toFixed(1)} GiB volume (from samples)
+          </span>
           <ResponsiveContainer width="100%" height={240}>
             <AreaChart data={hardwareSeries} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
               <defs>
@@ -523,8 +1028,14 @@ export default function Hardware() {
               <YAxis
                 tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
                 width={52}
-                domain={["auto", "auto"]}
-                tickFormatter={(v) => v.toFixed(0)}
+                domain={diskYDomain}
+                tickFormatter={(v) => {
+                  const span = diskYDomain[1] - diskYDomain[0];
+                  if (span < 1) return v.toFixed(3);
+                  if (span < 5) return v.toFixed(2);
+                  if (span < 40) return v.toFixed(1);
+                  return `${Math.round(v)}`;
+                }}
               />
               <Tooltip content={<SampleTooltip />} />
               <Area

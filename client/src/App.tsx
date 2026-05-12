@@ -6,6 +6,7 @@ const Overview = lazy(() => import("./pages/Overview"));
 const Models = lazy(() => import("./pages/Models"));
 const Downloads = lazy(() => import("./pages/Downloads"));
 const Hardware = lazy(() => import("./pages/Hardware"));
+const Chat = lazy(() => import("./pages/Chat"));
 const Activity = lazy(() => import("./pages/Activity"));
 const Logs = lazy(() => import("./pages/Logs"));
 const Info = lazy(() => import("./pages/Info"));
@@ -28,6 +29,7 @@ export default function App() {
         <Route element={<Layout />}>
           <Route index element={<Overview />} />
           <Route path="models" element={<Models />} />
+          <Route path="chat" element={<Chat />} />
           <Route path="activity" element={<Activity />} />
           <Route path="hardware" element={<Hardware />} />
           <Route path="downloads" element={<Downloads />} />

@@ -32,10 +32,17 @@ export async function apiFetch<T>(
     data = text;
   }
   if (!res.ok) {
-    const msg =
+    let msg =
       typeof data === "object" && data && "error" in data
         ? String((data as { error: unknown }).error)
         : text;
+    if (
+      res.status === 401 &&
+      (msg === "Unauthorized" || msg.includes("Unauthorized"))
+    ) {
+      msg +=
+        " Set the API key in Settings (same value as server API_KEY in .env), or open the app via Vite dev (npm run dev) or http://127.0.0.1 on the host so the key can be applied automatically.";
+    }
     throw new Error(msg || `HTTP ${res.status}`);
   }
   return data as T;

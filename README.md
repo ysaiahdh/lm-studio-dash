@@ -4,7 +4,7 @@ Web dashboard next to **LM Studio** on the same machine: SQLite metrics, `lms` l
 
 ### UI overview
 
-**Top bar:** Overview, Models, Activity, Hardware, Downloads, Logs, theme, Settings, plus **Info**. **Bottom bar:** bind address, LM URL, LM reachability pill, proxy, sampler interval, sample age, API key mode, Logs link, optional LMS status. **Overview:** runtime status, throughput spark, power, live proxy activity, errors, on-demand `lms ps`. **Activity:** filtered analytics, presets, model picker. **Hardware:** CPU/GPU/memory/network/disk/power charts. **Logs:** `lms log stream` over SSE. **`/metrics`** → **`/hardware`**.
+**Top bar:** Overview, Models, Activity, Hardware, Downloads, Logs, theme, Settings, plus **Info**. **Bottom bar:** bind address, LM URL, LM reachability pill, proxy, sampler interval, sample age, API key mode, Logs link, optional LMS status. **Overview:** runtime status, throughput spark, power, live proxy activity, errors, on-demand `lms ps`. **Activity:** filtered analytics, presets, model picker. **Hardware:** CPU/GPU/memory/network/disk/power charts (Apple Silicon: **macmon** for GPU/chip power; optional root **powermetrics** for fan). **Logs:** `lms log stream` over SSE. **`/metrics`** → **`/hardware`**.
 
 ### Browser preferences
 
@@ -31,6 +31,8 @@ make down        # stop the background server
 
 **Open** `http://127.0.0.1:8787` (or your `PORT`). In **Settings**, paste the same **`API_KEY`** as in `.env` so the browser sends **`X-API-Key`** on protected routes.
 
+On **Apple Silicon** Macs, install **[macmon](https://github.com/vladkens/macmon)** (`brew install macmon`) so the **Hardware** page gets GPU load and chip power without sudo; see **Hardware metrics** below.
+
 ### Development (Vite + API)
 
 ```bash
@@ -51,7 +53,22 @@ npm start
 
 See [.env.example](.env.example). The server reads **`server-prefs.json`** next to the database for LAN bind and related prefs.
 
-Optional Apple Silicon telemetry (documented in `.env.example`): merge **`powermetrics`** power/GPU stats (often needs root), optional fan SMC pass, **`macmon`** JSON when `brew install macmon` / `macmon serve` is available, **`LM_POLL_INTERVAL_MS`** / **`LMS_PS_CACHE_MS`** to throttle `lms ps` + model polling vs hardware sampling, and **`METRICS_JSON_MAX_CHARS`** to cap stored JSON payloads.
+Other useful env knobs (see `.env.example`): **`LM_POLL_INTERVAL_MS`** / **`LMS_PS_CACHE_MS`** to throttle `lms ps` + model polling vs hardware sampling, and **`METRICS_JSON_MAX_CHARS`** to cap stored `ps_json` / `models_json` payloads.
+
+### Hardware metrics (Apple Silicon)
+
+The **Hardware** page and `metric_samples` power/GPU fields use the same **sudo-less IOReport energy path** as menu-bar tools such as [Stats](https://mac-stats.com/) (via **[macmon](https://github.com/vladkens/macmon)**):
+
+1. **Install macmon** (recommended): `brew install macmon` so `macmon` is on **`PATH`**, or set **`LM_DASH_MACMON_PATH`** to the binary.
+2. **`LM_DASH_MACMON`** — `auto` (default), `on`, or `off`. In `auto`/`on`, the sampler runs **`macmon -i <ms> pipe -s <n>`** and averages several JSON lines for stable **CPU/GPU/package power**, **GPU load** (`gpu_usage`), and **die temperatures**.
+3. **`LM_DASH_MACMON_SAMPLE_MS`** (default **900**) — per-sample window passed to macmon’s `-i`. **`LM_DASH_MACMON_PIPE_SAMPLES`** (default **4**) — number of pipe lines averaged per poll.
+4. **`LM_DASH_MACMON_URL`** — optional `http://127.0.0.1:9090/json` if you run **`macmon serve`** instead of `pipe`.
+
+**Optional root `powermetrics`** (`LM_DASH_POWERMETRICS`, default `auto`): can supplement package power / GPU energy when the Node process runs **as root** (or passwordless sudo for `/usr/bin/powermetrics`). **`LM_DASH_POWERMETRICS_FAN`** (default `auto`): second SMC pass for **fan RPM** — also needs root; macmon’s JSON does **not** include fans.
+
+**Fan without root:** sometimes **`systeminformation`** reports a value on **`graphics.controllers`**; otherwise fan stays empty unless you run the server with sufficient privileges for SMC.
+
+There is **no** JSON sidecar for hardware overrides; telemetry is read directly from macmon and the OS.
 
 ### `spawn lms ENOENT`
 

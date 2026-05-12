@@ -26,6 +26,10 @@ help: ## List targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*?##' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
 	@echo ""
 	@echo "Vars: PORT=$(PORT)  NET_PORT=$(NET_PORT)  PIDFILE=$(PIDFILE)  LOGFILE=$(LOGFILE)"
+	@echo ""
+	@echo "Apple Silicon hardware (GPU / power / temps): install macmon —  brew install macmon"
+	@echo "  See README \"Hardware metrics (Apple Silicon)\" and .env.example (LM_DASH_MACMON_*)."
+	@echo "Fan RPM: usually needs root powermetrics SMC; see README \"Hardware metrics (Apple Silicon)\" and .env.example (LM_DASH_POWERMETRICS_*)."
 
 env-check: ## Require .env (see .env.example)
 	@test -f .env || (echo "Missing .env — cp .env.example .env  (set API_KEY)"; exit 1)

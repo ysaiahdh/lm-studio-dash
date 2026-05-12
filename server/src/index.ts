@@ -7,19 +7,36 @@ import fastifyStatic from "@fastify/static";
 import { env } from "./env.js";
 import { getDb } from "./db/index.js";
 import { registerApiRoutes } from "./routes/api.js";
+import { maybeInjectLoopbackApiKey } from "./auth.js";
 import { startSampler } from "./metricsSampler.js";
 import { startLmProxy } from "./proxy.js";
 import { getListenHost, setRuntimeListenHost } from "./serverPrefs.js";
+import { appendDashboardLogChunk } from "./dashboardLogBuffer.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+function createDashboardLoggerStream(): { write(msg: string): void } {
+  return {
+    write(msg: string) {
+      process.stdout.write(msg);
+      appendDashboardLogChunk(msg);
+    },
+  };
+}
 
 async function main(): Promise<void> {
   getDb();
 
-  const app = Fastify({ logger: true });
+  const app = Fastify({
+    logger: { level: "info", stream: createDashboardLoggerStream() },
+  });
 
   await app.register(cors, {
     origin: env.CORS_ORIGIN === "*" ? true : env.CORS_ORIGIN.split(","),
+  });
+
+  app.addHook("onRequest", async (req) => {
+    if (req.url.startsWith("/api")) maybeInjectLoopbackApiKey(req);
   });
 
   app.setErrorHandler((err, _req, reply) => {
@@ -48,7 +65,19 @@ async function main(): Promise<void> {
 
   const listenHost = getListenHost();
   setRuntimeListenHost(listenHost);
-  await app.listen({ port: env.PORT, host: listenHost });
+  try {
+    await app.listen({ port: env.PORT, host: listenHost });
+  } catch (err: unknown) {
+    const e = err as NodeJS.ErrnoException;
+    if (e?.code === "EADDRINUSE") {
+      console.error(
+        `[lm-dash] Port ${env.PORT} (${listenHost}) is already in use. ` +
+          "Another process (or an old dashboard) owns this port — the UI would show a misleading health check if something else responds on /api/health. " +
+          "Free the port, set PORT in .env, or run `make down` if you started via Makefile.",
+      );
+    }
+    throw err;
+  }
 
   const sampler = startSampler();
 

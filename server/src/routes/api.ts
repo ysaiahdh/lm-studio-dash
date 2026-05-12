@@ -1,9 +1,10 @@
-import { PassThrough } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { env } from "../env.js";
 import { assertReadAuth, assertWriteAuth } from "../auth.js";
 import { getDb, insertEvent, insertCompletion } from "../db/index.js";
+import { recordCompletionFromSseBuffer } from "../sseCompletion.js";
 import {
   loadServerPrefs,
   patchServerPrefs,
@@ -26,7 +27,9 @@ import {
   spawnLmsLogStream,
 } from "../lmsRunner.js";
 import { registerAnalyticsApi } from "../analyticsApi.js";
+import { getSamplerLmHealth } from "../metricsSampler.js";
 import { resolveHfModelIds } from "../hfModelCache.js";
+import { getDashboardLogsSnapshot } from "../dashboardLogBuffer.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -54,14 +57,24 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
         `SELECT ts, lm_api_ok FROM metric_samples ORDER BY ts DESC LIMIT 1`
       )
       .get() as { ts: number | null; lm_api_ok: number | null } | undefined;
+    const lmPoll = getSamplerLmHealth();
     return {
       ok: true,
       time: Date.now(),
       lmBaseUrl: env.LM_BASE_URL,
       listenHost: getRuntimeListenHost() ?? getListenHost(),
+      listenPort: env.PORT,
       lastSampleTs: row?.ts ?? null,
       lmApiOk: row?.lm_api_ok == null ? null : Boolean(row.lm_api_ok),
+      lastLmPollTs: lmPoll.lastLmPollTs,
+      lmPollIntervalMs: lmPoll.lmPollIntervalMs,
+      lmApiOkLastPoll: lmPoll.lmApiOkLastPoll,
     };
+  });
+
+  app.get("/api/dashboard/logs", async (req) => {
+    assertReadAuth(req);
+    return { lines: getDashboardLogsSnapshot() };
   });
 
   app.get("/api/meta", async (req) => {
@@ -88,6 +101,14 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       lmBaseUrl: env.LM_BASE_URL,
       hasLmToken: Boolean(env.LM_API_TOKEN),
       sampleIntervalMs: env.SAMPLE_INTERVAL_MS,
+      lmPollIntervalMs: env.LM_POLL_INTERVAL_MS ?? env.SAMPLE_INTERVAL_MS,
+      metricsJsonMaxChars: env.METRICS_JSON_MAX_CHARS,
+      lmsPsCacheMs: env.LMS_PS_CACHE_MS,
+      lmDashPowermetrics: env.LM_DASH_POWERMETRICS,
+      lmDashPowermetricsIntervalMs: env.LM_DASH_POWERMETRICS_INTERVAL_MS,
+      lmDashMacmon: env.LM_DASH_MACMON,
+      lmDashMacmonUrl: env.LM_DASH_MACMON_URL ?? null,
+      hasHwMetricsFile: Boolean(env.LM_DASH_HW_METRICS_FILE?.trim()),
       retentionDays: env.METRICS_RETENTION_DAYS,
       proxyEnabled: env.PROXY_ENABLED,
       proxyPort: env.PROXY_ENABLED ? (env.PROXY_PORT ?? 8788) : null,
@@ -95,6 +116,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       mutationsRequireApiKey: Boolean(env.API_KEY?.length),
       serveOnLan: loadServerPrefs().serveOnLan,
       listenHost: getRuntimeListenHost() ?? getListenHost(),
+      listenPort: env.PORT,
       envHost: env.HOST,
       networkRestartPending: networkRestartPending(),
       themeMode: loadServerPrefs().themeMode,
@@ -172,6 +194,8 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       .object({
         gpu: z.string().optional(),
         contextLength: z.number().optional(),
+        contextLengthMin: z.number().optional(),
+        contextLengthMax: z.number().optional(),
         parallel: z.number().optional(),
         ttl: z.number().optional(),
         identifier: z.string().optional(),
@@ -395,8 +419,10 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     const row = db
       .prepare(
         `SELECT id, ts, cpu_percent, cpu_perf_percent, cpu_eff_percent, mem_used_bytes, mem_total_bytes, disk_free_bytes,
-                disk_path, net_rx_bps, net_tx_bps, gpu_util, gpu_fan_rpm, gpu_fan_unit,
+                disk_total_bytes, disk_path, net_rx_bps, net_tx_bps, gpu_util, gpu_fan_speed, gpu_fan_unit,
                 power_system_watts, power_cpu_watts, power_gpu_watts,
+                hw_cpu_temp_c, hw_gpu_temp_c,
+                batt_power_in_w, batt_power_out_w,
                 primary_loaded_model, loaded_model_count, active_models_json, lm_api_ok
          FROM metric_samples ORDER BY ts DESC LIMIT 1`
       )
@@ -422,8 +448,10 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     const rows = db
       .prepare(
         `SELECT id, ts, cpu_percent, cpu_perf_percent, cpu_eff_percent, mem_used_bytes, mem_total_bytes, disk_free_bytes,
-                disk_path, net_rx_bps, net_tx_bps, gpu_util, gpu_fan_rpm, gpu_fan_unit,
+                disk_total_bytes, disk_path, net_rx_bps, net_tx_bps, gpu_util, gpu_fan_speed, gpu_fan_unit,
                 power_system_watts, power_cpu_watts, power_gpu_watts,
+                hw_cpu_temp_c, hw_gpu_temp_c,
+                batt_power_in_w, batt_power_out_w,
                 primary_loaded_model, loaded_model_count, active_models_json, lm_api_ok
          FROM metric_samples WHERE ts >= ? AND ts <= ? ORDER BY ts ASC LIMIT ?`
       )
@@ -460,14 +488,21 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
            AVG(cpu_perf_percent) AS cpu_perf_percent,
            AVG(cpu_eff_percent) AS cpu_eff_percent,
            AVG(mem_used_bytes) AS mem_used_bytes,
+           AVG(mem_total_bytes) AS mem_total_bytes,
            AVG(net_rx_bps) AS net_rx_bps,
            AVG(net_tx_bps) AS net_tx_bps,
            AVG(disk_free_bytes) AS disk_free_bytes,
+           AVG(disk_total_bytes) AS disk_total_bytes,
            AVG(gpu_util) AS gpu_util,
-           AVG(gpu_fan_rpm) AS gpu_fan_rpm,
+           AVG(gpu_fan_speed) AS gpu_fan_speed,
+           MAX(gpu_fan_unit) AS gpu_fan_unit,
            AVG(power_system_watts) AS power_system_watts,
            AVG(power_cpu_watts) AS power_cpu_watts,
            AVG(power_gpu_watts) AS power_gpu_watts,
+           AVG(hw_cpu_temp_c) AS hw_cpu_temp_c,
+           AVG(hw_gpu_temp_c) AS hw_gpu_temp_c,
+           AVG(batt_power_in_w) AS batt_power_in_w,
+           AVG(batt_power_out_w) AS batt_power_out_w,
            MIN(lm_api_ok) AS lm_api_ok
          FROM metric_samples
          WHERE ts >= ? AND ts <= ?
@@ -579,6 +614,54 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       )
       .all();
     return { rows };
+  });
+
+  app.get("/api/hf/models/search", async (req, reply) => {
+    assertReadAuth(req);
+    const q = z
+      .object({
+        q: z.string().min(1).max(160),
+        limit: z.coerce.number().int().min(1).max(30).optional().default(15),
+      })
+      .safeParse(req.query);
+    if (!q.success) {
+      reply.code(400);
+      return { error: q.error.flatten() };
+    }
+    const { q: search, limit } = q.data;
+    const url = `https://huggingface.co/api/models?search=${encodeURIComponent(search)}&limit=${limit}`;
+    try {
+      const res = await fetch(url, { headers: { Accept: "application/json" } });
+      const text = await res.text();
+      if (!res.ok) {
+        reply.code(res.status);
+        return { error: text.slice(0, 2000) };
+      }
+      const raw = JSON.parse(text) as unknown;
+      if (!Array.isArray(raw)) {
+        reply.code(502);
+        return { error: "Unexpected Hugging Face response" };
+      }
+      const models = raw
+        .map((row) => {
+          if (!row || typeof row !== "object") return null;
+          const o = row as Record<string, unknown>;
+          const id = typeof o.id === "string" ? o.id : typeof o.modelId === "string" ? o.modelId : "";
+          if (!id) return null;
+          return {
+            id,
+            pipeline_tag: typeof o.pipeline_tag === "string" ? o.pipeline_tag : undefined,
+            likes: typeof o.likes === "number" ? o.likes : undefined,
+            downloads: typeof o.downloads === "number" ? o.downloads : undefined,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x != null);
+      return { models };
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      reply.code(500);
+      return { error: msg };
+    }
   });
 
   app.get("/api/hf/model", async (req, reply) => {
@@ -693,6 +776,110 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       reply.code(500);
       return { error: msg };
     }
+  });
+
+  const chatMsgSchema = z.object({
+    role: z.enum(["user", "assistant", "system"]),
+    content: z.string().max(96_000),
+  });
+
+  app.post("/api/lm/chat-stream", async (req, reply) => {
+    assertWriteAuth(req);
+    const parsed = z
+      .object({
+        model: z.string().min(1),
+        messages: z.array(chatMsgSchema).min(1).max(100),
+        max_tokens: z.number().int().positive().max(8192).optional(),
+        temperature: z.number().min(0).max(2).optional(),
+        conversation_id: z.string().min(8).max(128).optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      reply.code(400);
+      return { error: parsed.error.flatten() };
+    }
+    const { model, messages, max_tokens, temperature, conversation_id } = parsed.data;
+    const url = new URL("/api/v0/chat/completions", env.LM_BASE_URL).toString();
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (env.LM_API_TOKEN) {
+      headers.Authorization = `Bearer ${env.LM_API_TOKEN}`;
+    }
+    const payload = {
+      model,
+      messages,
+      stream: true,
+      temperature: temperature ?? 0.7,
+      max_tokens: max_tokens ?? 512,
+    };
+    let upstream: Response;
+    try {
+      upstream = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(payload),
+      });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      insertEvent(getDb(), "http_error", { path: "chat-stream", message: msg });
+      reply.code(502);
+      return { error: msg };
+    }
+    const ct = upstream.headers.get("content-type") ?? "";
+    if (!upstream.ok || !upstream.body) {
+      const text = await upstream.text();
+      insertEvent(getDb(), "http_error", {
+        path: "chat-stream",
+        status: upstream.status,
+        text: text.slice(0, 2000),
+      });
+      reply.code(upstream.status);
+      try {
+        return JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        return { error: text.slice(0, 500) };
+      }
+    }
+    reply
+      .code(upstream.status)
+      .header(
+        "Content-Type",
+        ct.toLowerCase().includes("event-stream") ? ct : "text/event-stream; charset=utf-8"
+      )
+      .header("Cache-Control", "no-cache")
+      .header("Connection", "keep-alive");
+    const pass = new PassThrough();
+    const status = upstream.status;
+    let buf = "";
+    const nodeIn = Readable.fromWeb(
+      upstream.body as import("stream/web").ReadableStream<Uint8Array>
+    );
+    nodeIn.on("data", (c: Buffer) => {
+      buf += c.toString("utf8");
+      pass.write(c);
+    });
+    nodeIn.on("end", () => {
+      recordCompletionFromSseBuffer(
+        buf,
+        "/dashboard/chat",
+        status,
+        false,
+        conversation_id ?? null
+      );
+      pass.end();
+    });
+    nodeIn.on("error", (err: Error) => {
+      insertEvent(getDb(), "http_error", {
+        path: "chat-stream-upstream",
+        message: err.message,
+      });
+      pass.destroy(err);
+    });
+    req.raw.on("close", () => {
+      if (!nodeIn.destroyed) nodeIn.destroy();
+    });
+    return reply.send(pass);
   });
 
   app.get("/api/downloads/stream", async (req, reply) => {

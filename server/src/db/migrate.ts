@@ -55,14 +55,26 @@ export function migrate(db: Database.Database): void {
     );
   `);
   ensureMetricSampleColumns(db);
+  ensureCompletionObservationColumns(db);
 }
 
-function ensureMetricSampleColumns(db: Database.Database): void {
-  const names = new Set(
+function columnNames(db: Database.Database): Set<string> {
+  return new Set(
     (db.prepare(`PRAGMA table_info(metric_samples)`).all() as { name: string }[]).map(
       (r) => r.name
     )
   );
+}
+
+function ensureMetricSampleColumns(db: Database.Database): void {
+  let names = columnNames(db);
+
+  /** Legacy mis-name: column held RPM or percent; renamed to `gpu_fan_speed`. */
+  if (names.has("gpu_fan_rpm") && !names.has("gpu_fan_speed")) {
+    db.exec(`ALTER TABLE metric_samples RENAME COLUMN gpu_fan_rpm TO gpu_fan_speed`);
+    names = columnNames(db);
+  }
+
   const add = (col: string, decl: string) => {
     if (!names.has(col)) {
       db.exec(`ALTER TABLE metric_samples ADD COLUMN ${col} ${decl}`);
@@ -71,7 +83,7 @@ function ensureMetricSampleColumns(db: Database.Database): void {
   };
   add("cpu_perf_percent", "REAL");
   add("cpu_eff_percent", "REAL");
-  add("gpu_fan_rpm", "REAL");
+  add("gpu_fan_speed", "REAL");
   add("gpu_fan_unit", "TEXT");
   add("power_system_watts", "REAL");
   add("power_cpu_watts", "REAL");
@@ -80,4 +92,24 @@ function ensureMetricSampleColumns(db: Database.Database): void {
   add("primary_loaded_model", "TEXT");
   add("loaded_model_count", "INTEGER");
   add("gpu_controllers_json", "TEXT");
+  add("hw_cpu_temp_c", "REAL");
+  add("hw_gpu_temp_c", "REAL");
+  add("batt_power_in_w", "REAL");
+  add("batt_power_out_w", "REAL");
+  add("disk_total_bytes", "INTEGER");
+}
+
+function completionColumnNames(db: Database.Database): Set<string> {
+  return new Set(
+    (
+      db.prepare(`PRAGMA table_info(completion_observations)`).all() as { name: string }[]
+    ).map((r) => r.name)
+  );
+}
+
+function ensureCompletionObservationColumns(db: Database.Database): void {
+  const names = completionColumnNames(db);
+  if (!names.has("conversation_id")) {
+    db.exec(`ALTER TABLE completion_observations ADD COLUMN conversation_id TEXT`);
+  }
 }

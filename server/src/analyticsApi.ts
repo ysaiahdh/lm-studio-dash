@@ -64,8 +64,11 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
            COUNT(*) AS n,
            COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
            COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+           COALESCE(SUM(COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0)), 0) AS total_tokens,
            COALESCE(AVG(tps), 0) AS avg_tps,
-           COALESCE(AVG(CASE WHEN tps IS NOT NULL THEN tps END), 0) AS avg_tps_nonempty
+           COALESCE(AVG(CASE WHEN tps IS NOT NULL THEN tps END), 0) AS avg_tps_nonempty,
+           COALESCE(MAX(tps), 0) AS max_tps,
+           COUNT(CASE WHEN tps IS NOT NULL THEN 1 END) AS tps_samples
          FROM completion_observations
          WHERE ts >= ? AND ts <= ?${mf.sql}${vf.sql}${pf.sql}`
       )
@@ -73,8 +76,11 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
       n: number;
       prompt_tokens: number;
       completion_tokens: number;
+      total_tokens: number;
       avg_tps: number;
       avg_tps_nonempty: number;
+      max_tps: number;
+      tps_samples: number;
     };
 
     const errors = db
@@ -261,14 +267,21 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
            AVG(cpu_perf_percent) AS cpu_perf_percent,
            AVG(cpu_eff_percent) AS cpu_eff_percent,
            AVG(mem_used_bytes) AS mem_used_bytes,
+           AVG(mem_total_bytes) AS mem_total_bytes,
            AVG(net_rx_bps) AS net_rx_bps,
            AVG(net_tx_bps) AS net_tx_bps,
            AVG(disk_free_bytes) AS disk_free_bytes,
+           AVG(disk_total_bytes) AS disk_total_bytes,
            AVG(gpu_util) AS gpu_util,
-           AVG(gpu_fan_rpm) AS gpu_fan_rpm,
+           AVG(gpu_fan_speed) AS gpu_fan_speed,
+           MAX(gpu_fan_unit) AS gpu_fan_unit,
            AVG(power_system_watts) AS power_system_watts,
            AVG(power_cpu_watts) AS power_cpu_watts,
            AVG(power_gpu_watts) AS power_gpu_watts,
+           AVG(hw_cpu_temp_c) AS hw_cpu_temp_c,
+           AVG(hw_gpu_temp_c) AS hw_gpu_temp_c,
+           AVG(batt_power_in_w) AS batt_power_in_w,
+           AVG(batt_power_out_w) AS batt_power_out_w,
            MIN(lm_api_ok) AS lm_api_ok
          FROM metric_samples
          WHERE ts >= ? AND ts <= ?${modelClause}
@@ -288,8 +301,10 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
     const latest = db
       .prepare(
         `SELECT ts, cpu_percent, cpu_perf_percent, cpu_eff_percent, mem_used_bytes, mem_total_bytes,
-                disk_free_bytes, net_rx_bps, net_tx_bps, gpu_util, gpu_fan_rpm, gpu_fan_unit,
+                disk_free_bytes, disk_total_bytes, net_rx_bps, net_tx_bps, gpu_util, gpu_fan_speed, gpu_fan_unit,
                 power_system_watts, power_cpu_watts, power_gpu_watts,
+                hw_cpu_temp_c, hw_gpu_temp_c,
+                batt_power_in_w, batt_power_out_w,
                 primary_loaded_model, loaded_model_count, active_models_json, lm_api_ok
          FROM metric_samples ORDER BY ts DESC LIMIT 1`
       )
@@ -346,6 +361,7 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
       psSummary: null,
       serverStatusText: "",
       listenHost: getRuntimeListenHost() ?? getListenHost(),
+      listenPort: env.PORT,
       lmBaseUrl: env.LM_BASE_URL,
       proxyEnabled: env.PROXY_ENABLED,
       proxyPort: env.PROXY_ENABLED ? (env.PROXY_PORT ?? 8788) : null,

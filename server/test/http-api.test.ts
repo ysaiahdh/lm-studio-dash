@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { buildTestApp } from "./helpers/app.js";
 
@@ -37,14 +37,31 @@ describe("GET /api/health", () => {
       ok: boolean;
       lmBaseUrl: string;
       listenHost?: string;
+      listenPort?: number;
       lastSampleTs?: number | null;
       lmApiOk?: boolean | null;
+      lastLmPollTs?: number | null;
+      lmPollIntervalMs?: number;
+      lmApiOkLastPoll?: boolean | null;
     };
     expect(body.ok).toBe(true);
     expect(body.lmBaseUrl).toMatch(/^http:\/\//);
+    expect(body.listenPort).toBe(Number(process.env.PORT));
     expect(body).toHaveProperty("lastSampleTs");
     expect(body).toHaveProperty("lmApiOk");
+    expect(body).toHaveProperty("lastLmPollTs");
+    expect(body).toHaveProperty("lmPollIntervalMs");
+    expect(body).toHaveProperty("lmApiOkLastPoll");
     expect([true, false, null]).toContain(body.lmApiOk ?? null);
+  });
+});
+
+describe("GET /api/dashboard/logs", () => {
+  it("returns lines array", async () => {
+    const res = await app.inject({ method: "GET", url: "/api/dashboard/logs" });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body) as { lines: unknown };
+    expect(Array.isArray(body.lines)).toBe(true);
   });
 });
 
@@ -99,6 +116,7 @@ describe("GET /api/metrics/chart", () => {
       mem_used_bytes: 1e9,
       mem_total_bytes: 16e9,
       disk_free_bytes: 100e9,
+      disk_total_bytes: 500e9,
       disk_path: "/",
       net_rx_bps: 1000,
       net_tx_bps: 500,
@@ -115,6 +133,7 @@ describe("GET /api/metrics/chart", () => {
       mem_used_bytes: 2e9,
       mem_total_bytes: 16e9,
       disk_free_bytes: 99e9,
+      disk_total_bytes: 500e9,
       disk_path: "/",
       net_rx_bps: 2000,
       net_tx_bps: 800,
@@ -185,5 +204,84 @@ describe("GET /api/metrics/summary", () => {
     expect(body.n).toBeGreaterThanOrEqual(1);
     expect(body.prompt_tokens).toBeGreaterThanOrEqual(4);
     expect(body.completion_tokens).toBeGreaterThanOrEqual(8);
+  });
+});
+
+describe("POST /api/lm/chat-stream", () => {
+  it("returns 401 without API key", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/lm/chat-stream",
+      headers: { "content-type": "application/json" },
+      payload: JSON.stringify({
+        model: "test-m",
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    });
+    expect(res.statusCode).toBe(401);
+  });
+
+  it("proxies SSE and records completion with conversation_id", async () => {
+    const chunk1 = { choices: [{ delta: { content: "Hi" } }] };
+    const chunk2 = {
+      choices: [{ delta: {} }],
+      usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+      stats: { tokens_per_second: 42.25 },
+      model: "m-mock",
+    };
+    const sse =
+      `data: ${JSON.stringify(chunk1)}\n\n` +
+      `data: ${JSON.stringify(chunk2)}\n\n` +
+      `data: [DONE]\n\n`;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(sse));
+        controller.close();
+      },
+    });
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream; charset=utf-8" },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/lm/chat-stream",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": "vitest-api-key",
+      },
+      payload: JSON.stringify({
+        model: "m-ext",
+        messages: [{ role: "user", content: "hey" }],
+        conversation_id: "conv-test-123456",
+      }),
+    });
+    vi.unstubAllGlobals();
+    expect(fetchMock).toHaveBeenCalled();
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toContain("Hi");
+    const { getDb } = await import("../src/db/index.ts");
+    const row = getDb()
+      .prepare(
+        `SELECT model, path, conversation_id, completion_tokens, tps
+         FROM completion_observations WHERE conversation_id = ?`
+      )
+      .get("conv-test-123456") as
+      | {
+          model: string | null;
+          path: string | null;
+          conversation_id: string | null;
+          completion_tokens: number | null;
+          tps: number | null;
+        }
+      | undefined;
+    expect(row?.path).toBe("/dashboard/chat");
+    expect(row?.conversation_id).toBe("conv-test-123456");
+    expect(row?.completion_tokens).toBe(2);
+    expect(row?.tps).toBeCloseTo(42.25, 2);
+    expect(row?.model).toBe("m-mock");
   });
 });

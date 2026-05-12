@@ -117,8 +117,25 @@ export async function lmsLsJson(): Promise<unknown> {
   return lmsJson(["ls", "--json"]);
 }
 
-export async function lmsPsJson(): Promise<unknown> {
-  return lmsJson(["ps", "--json"]);
+let lmsPsJsonCache: { value: unknown; ts: number } | null = null;
+
+/**
+ * `lms ps --json` with short in-process TTL so `/api/lms/ps` and the sampler do not spawn
+ * duplicate processes back-to-back. Sampler passes `{ bypassCache: true }` on scheduled LM polls.
+ */
+export async function lmsPsJson(opts?: { bypassCache?: boolean }): Promise<unknown> {
+  const ttl = env.LMS_PS_CACHE_MS;
+  if (
+    !opts?.bypassCache &&
+    ttl > 0 &&
+    lmsPsJsonCache &&
+    Date.now() - lmsPsJsonCache.ts < ttl
+  ) {
+    return lmsPsJsonCache.value;
+  }
+  const value = await lmsJson(["ps", "--json"]);
+  lmsPsJsonCache = { value, ts: Date.now() };
+  return value;
 }
 
 export async function lmsServerStatus(): Promise<string> {

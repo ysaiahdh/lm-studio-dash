@@ -46,12 +46,13 @@ export function insertCompletion(
     via_proxy: boolean;
     status_code?: number;
     path?: string;
+    conversation_id?: string | null;
   }
 ): void {
   db.prepare(
     `INSERT INTO completion_observations
-     (ts, model, prompt_tokens, completion_tokens, total_tokens, tps, via_proxy, status_code, path)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     (ts, model, prompt_tokens, completion_tokens, total_tokens, tps, via_proxy, status_code, path, conversation_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     Date.now(),
     row.model ?? null,
@@ -61,7 +62,8 @@ export function insertCompletion(
     row.tps ?? null,
     row.via_proxy ? 1 : 0,
     row.status_code ?? null,
-    row.path ?? null
+    row.path ?? null,
+    row.conversation_id ?? null
   );
 }
 
@@ -72,11 +74,14 @@ export type MetricSampleRow = {
   mem_used_bytes: number | null;
   mem_total_bytes: number | null;
   disk_free_bytes: number | null;
+  /** Volume capacity in bytes for the same mount as `disk_free_bytes` (systeminformation `size`). */
+  disk_total_bytes?: number | null;
   disk_path: string | null;
   net_rx_bps: number | null;
   net_tx_bps: number | null;
   gpu_util: number | null;
-  gpu_fan_rpm?: number | null;
+  /** Fan telemetry: numeric value; meaning in `gpu_fan_unit` (rpm, percent, ambiguous). */
+  gpu_fan_speed?: number | null;
   gpu_fan_unit?: string | null;
   power_system_watts?: number | null;
   power_cpu_watts?: number | null;
@@ -85,6 +90,14 @@ export type MetricSampleRow = {
   primary_loaded_model?: string | null;
   loaded_model_count?: number | null;
   gpu_controllers_json?: string | null;
+  /** Package / die CPU temp (°C) from macmon-style telemetry when available. */
+  hw_cpu_temp_c?: number | null;
+  /** GPU die temp (°C) from macmon-style telemetry when available. */
+  hw_gpu_temp_c?: number | null;
+  /** Estimated power flowing into the battery pack (W), when current telemetry is valid. */
+  batt_power_in_w?: number | null;
+  /** Estimated power drawn from the battery pack (W), when current telemetry is valid. */
+  batt_power_out_w?: number | null;
   ps_json: string | null;
   models_json: string | null;
   lm_api_ok: boolean;
@@ -94,11 +107,13 @@ export function insertMetricSample(db: Database.Database, row: MetricSampleRow):
   db.prepare(
     `INSERT INTO metric_samples
      (ts, cpu_percent, cpu_perf_percent, cpu_eff_percent, mem_used_bytes, mem_total_bytes,
-      disk_free_bytes, disk_path, net_rx_bps, net_tx_bps, gpu_util, gpu_fan_rpm, gpu_fan_unit,
+      disk_free_bytes, disk_total_bytes, disk_path, net_rx_bps, net_tx_bps, gpu_util, gpu_fan_speed, gpu_fan_unit,
       power_system_watts, power_cpu_watts, power_gpu_watts,
       active_models_json, primary_loaded_model, loaded_model_count, gpu_controllers_json,
+      hw_cpu_temp_c, hw_gpu_temp_c,
+      batt_power_in_w, batt_power_out_w,
       ps_json, models_json, lm_api_ok)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     Date.now(),
     row.cpu_percent,
@@ -107,11 +122,12 @@ export function insertMetricSample(db: Database.Database, row: MetricSampleRow):
     row.mem_used_bytes,
     row.mem_total_bytes,
     row.disk_free_bytes,
+    row.disk_total_bytes ?? null,
     row.disk_path,
     row.net_rx_bps,
     row.net_tx_bps,
     row.gpu_util,
-    row.gpu_fan_rpm ?? null,
+    row.gpu_fan_speed ?? null,
     row.gpu_fan_unit ?? null,
     row.power_system_watts ?? null,
     row.power_cpu_watts ?? null,
@@ -120,6 +136,10 @@ export function insertMetricSample(db: Database.Database, row: MetricSampleRow):
     row.primary_loaded_model ?? null,
     row.loaded_model_count ?? null,
     row.gpu_controllers_json ?? null,
+    row.hw_cpu_temp_c ?? null,
+    row.hw_gpu_temp_c ?? null,
+    row.batt_power_in_w ?? null,
+    row.batt_power_out_w ?? null,
     row.ps_json,
     row.models_json,
     row.lm_api_ok ? 1 : 0

@@ -9,6 +9,8 @@ export type LivePreviewMode = "metadata" | "redacted" | "full";
 export type DefaultLoadOptions = {
   gpu?: string;
   contextLength?: number;
+  contextLengthMin?: number;
+  contextLengthMax?: number;
   parallel?: number;
   ttl?: number;
   identifier?: string;

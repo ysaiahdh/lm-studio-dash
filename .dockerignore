@@ -1,0 +1,16 @@
+node_modules
+**/node_modules
+server/dist
+client/dist
+data
+.git
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+.cursor
+README.md
+**/README.md
+.vscode
+.idea

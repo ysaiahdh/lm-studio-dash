@@ -1,0 +1,148 @@
+import fs from "node:fs";
+import path from "node:path";
+import Database from "better-sqlite3";
+import { env } from "../env.js";
+import { migrate } from "./migrate.js";
+
+let dbSingleton: Database.Database | null = null;
+
+export function getDb(): Database.Database {
+  if (dbSingleton) return dbSingleton;
+  const resolved = path.resolve(env.DB_PATH);
+  fs.mkdirSync(path.dirname(resolved), { recursive: true });
+  const db = new Database(resolved);
+  db.pragma("journal_mode = WAL");
+  migrate(db);
+  dbSingleton = db;
+  return db;
+}
+
+/** Close singleton (tests only). */
+export function closeDb(): void {
+  if (dbSingleton) {
+    dbSingleton.close();
+    dbSingleton = null;
+  }
+}
+
+export function insertEvent(
+  db: Database.Database,
+  type: string,
+  payload: Record<string, unknown>
+): void {
+  db.prepare(
+    `INSERT INTO events (ts, type, payload) VALUES (?, ?, ?)`
+  ).run(Date.now(), type, JSON.stringify(payload));
+}
+
+export function insertCompletion(
+  db: Database.Database,
+  row: {
+    model?: string;
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+    tps?: number;
+    via_proxy: boolean;
+    status_code?: number;
+    path?: string;
+  }
+): void {
+  db.prepare(
+    `INSERT INTO completion_observations
+     (ts, model, prompt_tokens, completion_tokens, total_tokens, tps, via_proxy, status_code, path)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    Date.now(),
+    row.model ?? null,
+    row.prompt_tokens ?? null,
+    row.completion_tokens ?? null,
+    row.total_tokens ?? null,
+    row.tps ?? null,
+    row.via_proxy ? 1 : 0,
+    row.status_code ?? null,
+    row.path ?? null
+  );
+}
+
+export function insertMetricSample(
+  db: Database.Database,
+  row: {
+    cpu_percent: number | null;
+    mem_used_bytes: number | null;
+    mem_total_bytes: number | null;
+    disk_free_bytes: number | null;
+    disk_path: string | null;
+    net_rx_bps: number | null;
+    net_tx_bps: number | null;
+    gpu_util: number | null;
+    ps_json: string | null;
+    models_json: string | null;
+    lm_api_ok: boolean;
+  }
+): void {
+  db.prepare(
+    `INSERT INTO metric_samples
+     (ts, cpu_percent, mem_used_bytes, mem_total_bytes, disk_free_bytes, disk_path,
+      net_rx_bps, net_tx_bps, gpu_util, ps_json, models_json, lm_api_ok)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    Date.now(),
+    row.cpu_percent,
+    row.mem_used_bytes,
+    row.mem_total_bytes,
+    row.disk_free_bytes,
+    row.disk_path,
+    row.net_rx_bps,
+    row.net_tx_bps,
+    row.gpu_util,
+    row.ps_json,
+    row.models_json,
+    row.lm_api_ok ? 1 : 0
+  );
+}
+
+export function pruneOldSamples(db: Database.Database, retentionMs: number): void {
+  const cutoff = Date.now() - retentionMs;
+  db.prepare(`DELETE FROM metric_samples WHERE ts < ?`).run(cutoff);
+  db.prepare(`DELETE FROM events WHERE ts < ?`).run(cutoff);
+  db.prepare(`DELETE FROM completion_observations WHERE ts < ?`).run(cutoff);
+}
+
+export function rollupDay(db: Database.Database, day: string): void {
+  const start = new Date(`${day}T00:00:00.000Z`).getTime();
+  const end = start + 86_400_000;
+  const agg = db
+    .prepare(
+      `SELECT
+         COALESCE(SUM(prompt_tokens), 0) AS pt,
+         COALESCE(SUM(completion_tokens), 0) AS ct,
+         COUNT(*) AS cc
+       FROM completion_observations
+       WHERE ts >= ? AND ts < ?`
+    )
+    .get(start, end) as { pt: number; ct: number; cc: number };
+
+  const httpErr = db
+    .prepare(
+      `SELECT COUNT(*) AS c FROM events WHERE ts >= ? AND ts < ? AND type = 'http_error'`
+    )
+    .get(start, end) as { c: number };
+
+  const lmsErr = db
+    .prepare(
+      `SELECT COUNT(*) AS c FROM events WHERE ts >= ? AND ts < ? AND type = 'lms_error'`
+    )
+    .get(start, end) as { c: number };
+
+  db.prepare(
+    `INSERT INTO rollups_daily (day, prompt_tokens, completion_tokens, completion_count, http_errors, lms_errors)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(day) DO UPDATE SET
+       prompt_tokens = excluded.prompt_tokens,
+       completion_tokens = excluded.completion_tokens,
+       completion_count = excluded.completion_count,
+       http_errors = excluded.http_errors,
+       lms_errors = excluded.lms_errors`
+  ).run(day, agg.pt, agg.ct, agg.cc, httpErr.c, lmsErr.c);
+}

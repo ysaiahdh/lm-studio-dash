@@ -1,0 +1,28 @@
+services:
+  lm-studio-dash:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: lm-studio-dash:latest
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      HOST: "0.0.0.0"
+      LM_BASE_URL: ${LM_BASE_URL:-http://host.docker.internal:1234}
+      DB_PATH: /app/data/lm-dash.db
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${PORT:-8787}:${PORT:-8787}"
+      - "${PROXY_PORT:-8788}:${PROXY_PORT:-8788}"
+    volumes:
+      - lm_dash_data:/app/data
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M,mode=1777
+
+volumes:
+  lm_dash_data:

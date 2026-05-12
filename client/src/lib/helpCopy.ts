@@ -1,14 +1,15 @@
 import type { PanelHelpContent } from "../components/PanelHelp";
 
 export const help: Record<string, PanelHelpContent> = {
-  overviewFleet: {
-    purpose: "Shows whether LM Studio REST and the sampler are healthy.",
-    dataSource: "`GET /api/overview/dashboard` (composed); LM check from stored `lm_api_ok` samples.",
+  overviewRuntime: {
+    purpose:
+      "Shows whether LM Studio’s REST API responded at the last sampler tick, plus bind address and proxy mode.",
+    dataSource: "Latest row in SQLite `metric_samples` (`lm_api_ok`) and fields from `GET /api/overview/dashboard`.",
     underTheHood: [
-      "Sampler polls `GET {LM_BASE_URL}/api/v0/models` each interval.",
-      "`lms ps --json` for loaded models snapshot.",
+      "Each interval the sampler calls LM Studio at `{LM_BASE_URL}/api/v0/models`.",
+      "Reachability is a snapshot, not a continuous monitor.",
     ],
-    caveats: "REST reachability is sampled, not continuous.",
+    caveats: "If the sampler is slow or stopped, this pill can lag real LM Studio state.",
   },
   overviewThroughput: {
     purpose: "Prompt and completion token volume and average throughput for recent windows.",
@@ -38,7 +39,7 @@ export const help: Record<string, PanelHelpContent> = {
   },
   overviewPsRaw: {
     purpose: "Raw JSON from LM Studio for loaded models (advanced troubleshooting).",
-    dataSource: "`lms ps --json` via dashboard `GET /api/overview/dashboard` (embedded).",
+    dataSource: "`lms ps --json` via dashboard `GET /api/lms/ps` when you open this section.",
     underTheHood: ["`lms ps --json`"],
     caveats: "Shape depends on LM Studio version; collapse when not needed.",
   },
@@ -177,6 +178,15 @@ export const help: Record<string, PanelHelpContent> = {
     dataSource: "localStorage in this origin; server validates against `API_KEY`.",
     underTheHood: ["Never logged by the dashboard client bundle intentionally."],
   },
+  settingsInterface: {
+    purpose: "Tighten or loosen UI spacing and set defaults for Activity without touching the server.",
+    dataSource: "Browser-only `localStorage` key `lm-dash-ui-v1` (density, default hours, filter presets).",
+    underTheHood: [
+      "Density toggles CSS variables on `<html>` for padding and gaps.",
+      "Activity reads the saved default hour window when the page first loads.",
+    ],
+    caveats: "Clear site data removes these preferences.",
+  },
   settingsLivePreview: {
     purpose: "How much live completion detail is retained for the Overview strip.",
     dataSource: "`POST /api/settings/live-preview` → `server-prefs.json`; enforced in HTTP proxy.",
@@ -196,8 +206,11 @@ export const help: Record<string, PanelHelpContent> = {
     ],
   },
   bottomBar: {
-    purpose: "Runtime bind address, LM URL, proxy, sampler cadence, and API key requirement.",
-    dataSource: "`GET /api/health` and `GET /api/config`.",
-    underTheHood: ["Fastify static + API on `PORT` / `HOST` from env."],
+    purpose:
+      "Sample age, bind address, LM base URL (truncated), LM reachability pill, optional LMS status drawer, proxy, sampler interval, read-lock hint, and Logs link.",
+    dataSource: "`GET /api/health` (includes `lmApiOk` from the latest metric row) and `GET /api/config`.",
+    underTheHood: [
+      "Opening **LMS** runs `GET /api/lms/server/status` once (same auth rules as other reads).",
+    ],
   },
 };

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { apiFetch, getApiKey, setApiKey } from "../lib/api";
 import { PanelHelp } from "../components/PanelHelp";
 import { help } from "../lib/helpCopy";
+import { applyUiDensityToDocument, readUiPrefs, writeUiPrefs, type UiDensity } from "../lib/uiPrefs";
 
 type Config = {
   lmBaseUrl: string;
@@ -29,6 +30,9 @@ export default function Settings() {
   const [chatModel, setChatModel] = useState("");
   const [chatOut, setChatOut] = useState<string | null>(null);
   const [liveMode, setLiveMode] = useState<Config["livePreviewMode"]>("metadata");
+  const prefsInit = readUiPrefs();
+  const [uiDensity, setUiDensity] = useState<UiDensity>(prefsInit.density);
+  const [activityDefHours, setActivityDefHours] = useState(prefsInit.activityDefaultHours);
 
   useEffect(() => {
     setKeyInput(getApiKey());
@@ -150,6 +154,53 @@ export default function Settings() {
         {err && <p className="error">{err}</p>}
       </section>
 
+      <section className="card" id="settings-interface">
+        <div className="chart-title-row">
+          <h2 style={{ margin: 0 }}>Interface</h2>
+          <PanelHelp content={help.settingsInterface} label="About interface preferences" />
+        </div>
+        <p className="muted">
+          Density and Activity defaults are stored in this browser (<code>localStorage</code> key{" "}
+          <code>lm-dash-ui-v1</code>). Activity filter presets live in the same blob.
+        </p>
+        <label>
+          UI density
+          <select
+            value={uiDensity}
+            onChange={(e) => {
+              const d = e.target.value as UiDensity;
+              setUiDensity(d);
+              writeUiPrefs({ density: d });
+              applyUiDensityToDocument(d);
+            }}
+          >
+            <option value="cozy">Cozy</option>
+            <option value="compact">Compact</option>
+          </select>
+        </label>
+        <label style={{ marginTop: "0.75rem" }}>
+          Default Activity window (hours)
+          <select
+            value={activityDefHours}
+            onChange={(e) => {
+              const h = Number(e.target.value);
+              if (![1, 6, 12, 24, 72, 168].includes(h)) return;
+              setActivityDefHours(h);
+              writeUiPrefs({ activityDefaultHours: h });
+            }}
+          >
+            {[1, 6, 12, 24, 72, 168].map((h) => (
+              <option key={h} value={h}>
+                Last {h}h
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="muted" style={{ marginTop: "0.65rem", fontSize: "0.82rem" }}>
+          Reload the Activity page to pick up a new default window after changing it here.
+        </p>
+      </section>
+
       <section className="card">
         <div className="chart-title-row">
           <h2 style={{ margin: 0 }}>Network bind (LAN)</h2>
@@ -263,7 +314,7 @@ export default function Settings() {
         </p>
       </section>
 
-      <section className="card">
+      <section className="card" id="settings-diagnostics">
         <div className="chart-title-row">
           <h2 style={{ margin: 0 }}>Diagnostics</h2>
           <PanelHelp content={help.modelsLoad} label="About chat test" />

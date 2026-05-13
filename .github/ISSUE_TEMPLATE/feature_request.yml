@@ -1,0 +1,31 @@
+name: Feature request
+description: Suggest an improvement or new capability
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to achieve? What is painful or missing today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How could LM Studio Dash help? UI, API, docs, or operational changes welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Optional — other tools, workarounds, or designs you thought about.
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope
+      description: Helps maintainers route the request.
+      options:
+        - label: I am willing to contribute a PR if the approach is agreed
+          required: false

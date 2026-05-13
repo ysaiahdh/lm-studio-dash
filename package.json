@@ -1,6 +1,19 @@
 {
   "name": "lm-studio-dash",
   "private": true,
+  "description": "Single-machine dashboard for LM Studio: SQLite telemetry, React UI, optional completion proxy.",
+  "license": "MIT",
+  "keywords": [
+    "lm-studio",
+    "dashboard",
+    "fastify",
+    "react",
+    "sqlite",
+    "telemetry"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "workspaces": [
     "server",
     "client"

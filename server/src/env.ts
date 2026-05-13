@@ -106,6 +106,12 @@ const envSchema = z
      * Proxy SSE: max UTF-8 carry when a line has no newline (defensive cap against pathological streams).
      */
     PROXY_SSE_LINE_CARRY_MAX_CHARS: z.coerce.number().int().min(4096).max(2_097_152).default(262_144),
+    /** Pino level: trace|debug|info|warn|error|fatal. Higher verbosity → more request/detail logs. */
+    LOG_LEVEL: z
+      .enum(["trace", "debug", "info", "warn", "error", "fatal"])
+      .default("info"),
+    /** Append same NDJSON lines as stdout (compact one line per event). Empty = file logging off. */
+    LOG_FILE: z.string().optional(),
   })
   .superRefine((data, ctx) => {
     const lmPoll = data.LM_POLL_INTERVAL_MS;

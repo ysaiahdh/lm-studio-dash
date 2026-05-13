@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
@@ -8,28 +9,32 @@ import { env } from "./env.js";
 import { getDb } from "./db/index.js";
 import { registerApiRoutes } from "./routes/api.js";
 import { maybeInjectTrustedLocalApiKey } from "./auth.js";
-import { startSampler, stopSampler } from "./metricsSampler.js";
-import { closeLmProxy, startProxyIfEnabled } from "./proxyRuntime.js";
+import { setSamplerLogger, startSampler, stopSampler } from "./metricsSampler.js";
+import { closeLmProxy, setProxyLogger, startProxyIfEnabled } from "./proxyRuntime.js";
 import { getListenHost, setRuntimeListenHost } from "./serverPrefs.js";
-import { appendDashboardLogChunk } from "./dashboardLogBuffer.js";
+import { createDashboardLogDestination, fastifyLoggerOptions } from "./logging.js";
 import { stopLmsCacheLogIngest, syncCacheLogIngestWithEffective } from "./lmsCacheLogIngest.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-function createDashboardLoggerStream(): { write(msg: string): void } {
-  return {
-    write(msg: string) {
-      process.stdout.write(msg);
-      appendDashboardLogChunk(msg);
-    },
-  };
-}
-
 async function main(): Promise<void> {
   getDb();
 
+  const logDest = createDashboardLogDestination(env.LOG_FILE);
   const app = Fastify({
-    logger: { level: "info", stream: createDashboardLoggerStream() },
+    logger: fastifyLoggerOptions(logDest.stream, env.LOG_LEVEL),
+    requestIdHeader: "x-request-id",
+    genReqId: (req) => {
+      const raw = req.headers["x-request-id"];
+      const fromHeader =
+        typeof raw === "string"
+          ? raw
+          : Array.isArray(raw)
+            ? raw[0]
+            : undefined;
+      return fromHeader && fromHeader.length > 0 ? fromHeader : randomUUID();
+    },
+    disableRequestLogging: false,
   });
 
   await app.register(cors, {
@@ -38,12 +43,18 @@ async function main(): Promise<void> {
 
   app.addHook("onRequest", async (req) => {
     if (req.url.startsWith("/api")) maybeInjectTrustedLocalApiKey(req);
+    req.log.debug(
+      { reqId: req.id, method: req.method, url: req.url },
+      "request received",
+    );
   });
 
-  app.setErrorHandler((err, _req, reply) => {
+  app.setErrorHandler((err, req, reply) => {
     const e = err as Error & { statusCode?: number };
     const status =
       typeof e.statusCode === "number" ? e.statusCode : 500;
+    if (status >= 500) req.log.error({ err, status }, "request failed");
+    else req.log.warn({ err: e.message, status }, "request rejected");
     reply.code(status).send({ error: e.message });
   });
 
@@ -68,6 +79,10 @@ async function main(): Promise<void> {
   setRuntimeListenHost(listenHost);
   try {
     await app.listen({ port: env.PORT, host: listenHost });
+    app.log.info(
+      { port: env.PORT, host: listenHost, logLevel: env.LOG_LEVEL, logFile: env.LOG_FILE ?? null },
+      "server listening",
+    );
   } catch (err: unknown) {
     const e = err as NodeJS.ErrnoException;
     if (e?.code === "EADDRINUSE") {
@@ -80,7 +95,9 @@ async function main(): Promise<void> {
     throw err;
   }
 
-  const sampler = startSampler();
+  setSamplerLogger(app.log);
+  setProxyLogger(app.log);
+  startSampler();
   startProxyIfEnabled();
   syncCacheLogIngestWithEffective();
 
@@ -89,6 +106,7 @@ async function main(): Promise<void> {
     stopLmsCacheLogIngest();
     await closeLmProxy();
     await app.close();
+    await logDest.closeFile().catch(() => {});
     process.exit(0);
   };
 

@@ -1,6 +1,7 @@
 import http from "node:http";
 import https from "node:https";
 import { URL } from "node:url";
+import type { FastifyBaseLogger } from "fastify";
 import { env } from "./env.js";
 import { getDb, insertCompletion, insertEvent } from "./db/index.js";
 import { enqueueCompletionWrite } from "./completionWriteQueue.js";
@@ -100,7 +101,10 @@ function tryRecordCompletion(
   });
 }
 
-export function startLmProxy(listenPortOverride?: number): http.Server {
+export function startLmProxy(
+  listenPortOverride?: number,
+  log?: FastifyBaseLogger,
+): http.Server {
   const target = new URL(env.LM_BASE_URL);
   const agent = pickAgent(target);
 
@@ -256,9 +260,15 @@ export function startLmProxy(listenPortOverride?: number): http.Server {
   const port = listenPortOverride ?? env.PROXY_PORT ?? 8788;
   const bindHost = getRuntimeListenHost() ?? getListenHost();
   server.listen(port, bindHost, () => {
-    console.log(
-      `LM proxy listening on http://${bindHost}:${port} -> ${env.LM_BASE_URL}`
-    );
+    const msg = `LM proxy listening on http://${bindHost}:${port} -> ${env.LM_BASE_URL}`;
+    if (log) {
+      log.info(
+        { bindHost, port, target: env.LM_BASE_URL, evt: "proxy_listen" },
+        msg,
+      );
+    } else {
+      console.log(msg);
+    }
   });
 
   return server;

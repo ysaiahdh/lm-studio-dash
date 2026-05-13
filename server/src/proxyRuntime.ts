@@ -1,13 +1,19 @@
 import type http from "node:http";
+import type { FastifyBaseLogger } from "fastify";
 import { startLmProxy } from "./proxy.js";
 import { effectiveProxyEnabled, effectiveProxyPort } from "./runtimeSettings.js";
 
 let instance: http.Server | null = null;
+let proxyLog: FastifyBaseLogger | undefined;
+
+export function setProxyLogger(log: FastifyBaseLogger): void {
+  proxyLog = log.child({ mod: "proxy" });
+}
 
 function ensureProxyRunning(): void {
   if (!effectiveProxyEnabled()) return;
   if (instance) return;
-  instance = startLmProxy(effectiveProxyPort());
+  instance = startLmProxy(effectiveProxyPort(), proxyLog);
 }
 
 export function startProxyIfEnabled(): void {

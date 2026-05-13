@@ -1156,7 +1156,8 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       }[];
       const completions = db
         .prepare(
-          `SELECT id, ts, model, prompt_tokens, completion_tokens, tps, path, lm_studio_session_id
+          `SELECT id, ts, model, prompt_tokens, completion_tokens, tps, path, lm_studio_session_id,
+                  stream_elapsed_ms, time_to_first_token_ms, prompt_cached_tokens
            FROM completion_observations
            WHERE conversation_id = ? AND path = '/dashboard/chat'
            ORDER BY ts ASC`

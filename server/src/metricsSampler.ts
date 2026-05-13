@@ -1,3 +1,4 @@
+import type { FastifyBaseLogger } from "fastify";
 import si from "systeminformation";
 import fs from "node:fs";
 import path from "node:path";
@@ -19,6 +20,12 @@ import { dedupePsLoadedKeys } from "./psLoadedDedupe.js";
 
 let lastNet: { ts: number; rx: number; tx: number } | null = null;
 let lastRollupDay: string | null = null;
+
+let samplerLog: FastifyBaseLogger | undefined;
+
+export function setSamplerLogger(log: FastifyBaseLogger): void {
+  samplerLog = log.child({ mod: "sampler" });
+}
 
 type LmSamplerCache = {
   ts: number;
@@ -524,7 +531,8 @@ export function startSampler(): void {
     try {
       await collectSample();
     } catch (err) {
-      console.error("sampler error", err);
+      if (samplerLog) samplerLog.error({ err }, "sampler tick failed");
+      else console.error("sampler error", err);
     }
     if (samplerLoopState.stopped) return;
     const ms = getTelemetrySamplingConfig().sampleIntervalMs;

@@ -10,12 +10,12 @@ A **single-machine dashboard** for [LM Studio](https://lmstudio.ai/): it samples
 
 ## Community
 
-- [Contributing](CONTRIBUTING.md) — dev setup, tests, and pull request expectations  
-- [Code of Conduct](CODE_OF_CONDUCT.md) — community standards  
-- [Security](SECURITY.md) — responsible disclosure  
-- [Changelog](CHANGELOG.md) — notable changes between releases  
-- **License:** [MIT](LICENSE)  
-- **CI:** [GitHub Actions](.github/workflows/ci.yml) on pushes and pull requests to `main` or `master` (typecheck + tests on Node 20 and 22).
+- [Contributing](CONTRIBUTING.md) — dev setup, tests, and pull request expectations
+- [Code of Conduct](CODE_OF_CONDUCT.md) — community standards
+- [Security](SECURITY.md) — responsible disclosure
+- [Changelog](CHANGELOG.md) — notable changes between releases
+- **License:** [MIT](LICENSE)
+- **CI:** [GitHub Actions](.github/workflows/ci.yml) — **Lint** (pre-commit), **Test** (Node 20 & 22: typecheck + Vitest), **Production build** (`npm run build`). Runs on pushes and pull requests to `main` or `master`; use **Actions → CI → Run workflow** for a manual run.
 
 ## Screenshots
 
@@ -33,10 +33,10 @@ More views (Chat, Downloads, Logs, Info, Settings) live under [`docs/images/`](d
 
 ## What you get
 
-- **Overview** — reachability, sampler status, loaded models, runtime context at a glance  
-- **Models & Chat** — `lms` inventory, load/unload, Hugging Face pulls, streamed chat via LM Studio  
-- **Activity & Hardware** — completion telemetry and host metrics over selectable windows  
-- **Logs & Downloads** — LM Studio log streaming and `lms get` output as SSE  
+- **Overview** — reachability, sampler status, loaded models, runtime context at a glance
+- **Models & Chat** — `lms` inventory, load/unload, Hugging Face pulls, streamed chat via LM Studio
+- **Activity & Hardware** — completion telemetry and host metrics over selectable windows
+- **Logs & Downloads** — LM Studio log streaming and `lms get` output as SSE
 - **Settings** — API key, appearance, telemetry intervals, optional proxy, LAN bind (persisted where applicable)
 
 ## Requirements

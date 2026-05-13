@@ -25,15 +25,15 @@ Two switches in **`server/src/env.ts`**:
 
 Clients may send the secret as:
 
-- Header **`X-API-Key: <value>`**, or  
+- Header **`X-API-Key: <value>`**, or
 - Header **`Authorization: Bearer <value>`**
 
 ### Trusted local injection
 
 For **`/api`** only, **`maybeInjectTrustedLocalApiKey`** (`server/src/auth.ts`) may set **`X-API-Key`** from the server’s configured key when the client sent none, **only if**:
 
-- **`API_KEY`** is set, and  
-- **`X-Forwarded-For`** is absent, and  
+- **`API_KEY`** is set, and
+- **`X-Forwarded-For`** is absent, and
 - the TCP peer is loopback, or (when **`LM_DASH_TRUST_PRIVATE_NETWORK_FOR_API_KEY=true`**) a private/LAN address.
 
 Do **not** expose this server on the public Internet without TLS and a reverse proxy that sets **`X-Forwarded-For`** when you rely on that gate.

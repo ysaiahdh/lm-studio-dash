@@ -16,7 +16,7 @@ endif
 PIDFILE := .lm-dash.pid
 LOGFILE := .lm-dash.log
 
-.PHONY: help env-check install rebuild-sqlite build-native dev typecheck test ci up up-start logs down restart status health health-pretty clean-logs
+.PHONY: help env-check install rebuild-sqlite build-native dev typecheck test ci lint pre-commit up up-start logs down restart status health health-pretty clean-logs
 
 .DEFAULT_GOAL := help
 
@@ -52,7 +52,13 @@ typecheck: ## TypeScript (server + client workspaces)
 test: ## Vitest (server + client)
 	npm test
 
-ci: typecheck test ## CI-style gate
+ci: typecheck test ## CI-style gate (typecheck + tests; use `make lint` if pre-commit is installed)
+
+lint: ## File hygiene + typecheck via pre-commit (requires: python3 -m pip install pre-commit; npm ci)
+	@command -v pre-commit >/dev/null 2>&1 || (echo "Install pre-commit: python3 -m pip install --user pre-commit  (then add ~/.local/bin to PATH if needed)"; exit 1)
+	pre-commit run --all-files
+
+pre-commit: lint ## Alias for `make lint`
 
 up-start: env-check install build-native ## Build, install, start production server in background
 	@command -v npm >/dev/null || (echo "npm not found"; exit 1)

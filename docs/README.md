@@ -53,4 +53,4 @@ When you add or change an HTTP route, update **[openapi.yaml](openapi.yaml)** an
 
 ## Governance
 
-Contributing, security reporting, and community standards live in the repository root: [CONTRIBUTING.md](../CONTRIBUTING.md), [SECURITY.md](../SECURITY.md), [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md), and [LICENSE](../LICENSE) (MIT).
+Contributing, security reporting, and community standards live in the repository root: [CONTRIBUTING.md](../CONTRIBUTING.md), [SECURITY.md](../SECURITY.md), [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md), and [LICENSE](../LICENSE) (MIT). Automated checks use [pre-commit](https://pre-commit.com/) and [GitHub Actions](../.github/workflows/ci.yml) (see **Contributing** for local setup).

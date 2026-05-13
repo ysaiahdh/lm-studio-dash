@@ -18,6 +18,21 @@ export function formatBytesGiB(n: number | null | undefined): string {
   return `${(n / 1024 ** 3).toFixed(2)} GiB`;
 }
 
+/** Compact binary size for UI badges (KiB / MiB / …). */
+export function formatBytesShort(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n) || n < 0) return "—";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let v = n;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i += 1;
+  }
+  if (i === 0) return `${Math.round(v)} ${units[i]}`;
+  const decimals = v < 10 ? 2 : v < 100 ? 1 : 0;
+  return `${v.toFixed(decimals)} ${units[i]}`;
+}
+
 /** Format bytes per second (network throughput). */
 export function formatBps(bps: number | null | undefined): string {
   if (bps == null || Number.isNaN(bps)) return "—";

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useId } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useState } from "react";
 import {
   NavLink,
   Outlet,
@@ -19,6 +19,53 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
+import { apiFetch } from "../lib/api";
+import { formatBytesShort } from "../lib/format";
+import { useVisibilityIntervalPoll } from "../lib/useVisibilityIntervalPoll";
+
+function MobileNavLogStorage() {
+  const [label, setLabel] = useState("—");
+  const [title, setTitle] = useState("Dashboard log storage");
+  const tick = useCallback(async (signal: AbortSignal) => {
+    try {
+      const r = await apiFetch<{
+        totalBytes: number;
+        bufferBytes: number;
+        fileBytes: number | null;
+        logFileConfigured: boolean;
+      }>("/api/dashboard/log-storage", { signal });
+      if (signal.aborted) return;
+      setLabel(formatBytesShort(r.totalBytes));
+      const parts = [
+        `Total ${formatBytesShort(r.totalBytes)}`,
+        `Memory tail ${formatBytesShort(r.bufferBytes)}`,
+        r.logFileConfigured
+          ? r.fileBytes != null
+            ? `Log file ${formatBytesShort(r.fileBytes)}`
+            : "Log file not created yet"
+          : "No LOG_FILE (memory tail only)",
+      ];
+      setTitle(parts.join(" · "));
+    } catch {
+      if (signal.aborted) return;
+      setLabel("—");
+    }
+  }, []);
+  useVisibilityIntervalPoll(true, tick, 45_000);
+  return (
+    <div
+      className="flex max-w-[4.75rem] shrink-0 flex-col justify-center border-l border-border/50 px-2 text-left"
+      title={title}
+    >
+      <span className="text-[0.5rem] font-semibold uppercase tracking-wide text-muted-foreground">
+        Logs
+      </span>
+      <span className="truncate font-mono text-[0.62rem] font-medium tabular-nums text-foreground/90">
+        {label}
+      </span>
+    </div>
+  );
+}
 
 const SettingsPanelLazy = lazy(() =>
   import("../pages/Settings").then((m) => ({ default: m.SettingsPanel })),
@@ -189,28 +236,31 @@ export default function Layout() {
       </header>
 
       <nav
-        className="fixed bottom-0 left-0 right-0 z-[58] flex h-[52px] items-stretch justify-around gap-0.5 border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
+        className="fixed bottom-0 left-0 right-0 z-[58] flex h-[52px] items-stretch border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
         aria-label="Primary pages"
       >
-        {PRIMARY_NAV_TABS.map((item) => (
-          <NavLink
-            key={item.path}
-            to={item.path}
-            end={item.end}
-            className={({ isActive }) =>
-              cn(
-                "flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-t-lg px-1 py-1 text-[0.58rem] font-semibold transition-colors",
-                isActive
-                  ? "bg-accent/30 text-primary"
-                  : "text-muted-foreground hover:bg-muted",
-              )
-            }
-            aria-label={item.label}
-          >
-            <NavIcon name={item.icon} />
-            <span className="max-w-full truncate">{item.label}</span>
-          </NavLink>
-        ))}
+        <div className="flex min-w-0 flex-1 items-stretch justify-around gap-0.5">
+          {PRIMARY_NAV_TABS.map((item) => (
+            <NavLink
+              key={item.path}
+              to={item.path}
+              end={item.end}
+              className={({ isActive }) =>
+                cn(
+                  "flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-t-lg px-1 py-1 text-[0.58rem] font-semibold transition-colors",
+                  isActive
+                    ? "bg-accent/30 text-primary"
+                    : "text-muted-foreground hover:bg-muted",
+                )
+              }
+              aria-label={item.label}
+            >
+              <NavIcon name={item.icon} />
+              <span className="max-w-full truncate">{item.label}</span>
+            </NavLink>
+          ))}
+        </div>
+        <MobileNavLogStorage />
       </nav>
 
       <div className="flex min-h-0 flex-1 flex-col pb-[calc(2.375rem+52px)] lg:pb-[2.375rem]">

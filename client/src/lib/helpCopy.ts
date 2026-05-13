@@ -122,7 +122,7 @@ export const help: Record<string, PanelHelpContent> = {
     underTheHood: [
       "RAM: `mem_used_bytes` from `systeminformation.mem()` — prefers **total − free**, then **`used`**, then **`active`** (we do not prefer `active` first on macOS; it only counts a subset of pages and can read far below Activity Monitor while much memory is wired or compressed).",
       "VRAM (discrete): primary `graphics.controllers[]` — `memoryUsed` / `memoryTotal` (MiB from `nvidia-smi`) or `vram` (MB) for capacity-only rows.",
-      "VRAM (Apple Silicon): `systeminformation` often leaves `vram` null; sampler fills from IORegistry `IOAccelerator` → `PerformanceStatistics` (`Alloc system memory`, `In use system memory`) via `/usr/sbin/ioreg -a` (no sudo).",
+      "VRAM (Apple Silicon): `systeminformation` often leaves `vram` null; sampler uses IORegistry `PerformanceStatistics` for **in-use** bytes (`In use system memory` / driver). **Total** is the machine’s **unified RAM** (`mem.total`) so the cap does not collapse when GPU allocations shrink after unloading models; if RAM total is unavailable, IORegistry alloc sums are used as a fallback.",
     ],
   },
   hardwareNet: {

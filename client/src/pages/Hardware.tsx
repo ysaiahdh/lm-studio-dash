@@ -800,7 +800,7 @@ export default function Hardware() {
             On Apple Silicon, GPU load and <strong>platform</strong> power (IOReport; not the same as battery drain) usually come from{" "}
             <code>macmon</code>. Pack charge and discharge use <code>ioreg</code>. SMC fan RPM is sampled via{" "}
             <code>ismc</code> when installed, or an optional root <code>powermetrics</code> SMC pass.{" "}
-            <strong>VRAM</strong> comes from the same <code>systeminformation</code> graphics probe as discrete GPU memory (often absent on Apple Silicon). The memory chart shares one GiB axis for RAM and VRAM when both appear.
+            <strong>VRAM</strong> on Apple Silicon uses IORegistry for usage and system RAM total as the unified-memory cap; discrete GPUs still use the <code>systeminformation</code> graphics probe. The memory chart shares one GiB axis for RAM and VRAM when both appear.
           </p>
 
           <div className="hw-gauge-grid" aria-label="Hardware gauges">
@@ -844,7 +844,7 @@ export default function Hardware() {
               }
               capLine={
                 latestVramTotal != null
-                  ? `cap ${(latestVramTotal / 1024 ** 3).toFixed(1)} GiB · si.graphics`
+                  ? `cap ${(latestVramTotal / 1024 ** 3).toFixed(1)} GiB · sampler`
                   : "often null on integrated Apple GPU"
               }
               fraction={vramFrac}

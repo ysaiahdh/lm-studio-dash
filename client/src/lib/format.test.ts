@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coerceNumber, formatBps, formatBytesGiB, formatRelativeShort, formatSampleAgeMs } from "./format";
+import { coerceNumber, formatBps, formatBytesGiB, formatBytesShort, formatRelativeShort, formatSampleAgeMs } from "./format";
 
 describe("coerceNumber", () => {
   it("accepts finite numbers", () => {
@@ -18,6 +18,20 @@ describe("formatBytesGiB", () => {
   });
   it("returns em dash for nullish", () => {
     expect(formatBytesGiB(null)).toBe("—");
+  });
+});
+
+describe("formatBytesShort", () => {
+  it("formats small byte counts", () => {
+    expect(formatBytesShort(0)).toBe("0 B");
+    expect(formatBytesShort(500)).toBe("500 B");
+  });
+  it("steps through KiB and MiB", () => {
+    expect(formatBytesShort(1536)).toBe("1.50 KiB");
+    expect(formatBytesShort(5 * 1024 ** 2)).toBe("5.00 MiB");
+  });
+  it("returns em dash for nullish", () => {
+    expect(formatBytesShort(null)).toBe("—");
   });
 });
 

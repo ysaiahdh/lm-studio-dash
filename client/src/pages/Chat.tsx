@@ -179,7 +179,7 @@ function StatRow({ label, value }: { label: string; value: ReactNode }) {
 }
 
 type ChatSessionRow = {
-  kind: "thread" | "lm";
+  kind: "thread" | "lm" | "proxy";
   id: string;
   last_ts: number;
   turn_count: number;
@@ -213,7 +213,7 @@ type ChatCompletionRow = {
 };
 
 type ChatSessionDetail = {
-  kind: "thread" | "lm";
+  kind: "thread" | "lm" | "proxy";
   id: string;
   turns: ChatTurnSnapshot[];
   completions: ChatCompletionRow[];
@@ -644,7 +644,7 @@ export default function Chat() {
                 "Rows use path `/dashboard/chat` and this thread’s `conversation_id`.",
                 "Time-to-first-token is measured in the browser (first non-empty assistant delta vs stream start); Activity uses the same value persisted from the server.",
                 "`prompt_tokens_details.cached_tokens` is shown when the final usage chunk includes it (often absent in LM Studio).",
-                "`GET /api/chat/sessions` lists dashboard transcript threads plus LM-only `lm_studio_session_id` groups from telemetry.",
+                "`GET /api/chat/sessions` lists dashboard transcript threads, LM `lm_studio_session_id` groups (including proxy fallback ids), and proxy-only `conversation_id` threads.",
                 "`GET /api/chat/session` returns transcript turns (dashboard) or completion rows (proxy / external clients).",
               ],
             }}
@@ -697,10 +697,12 @@ export default function Chat() {
                               "shrink-0 rounded px-1 py-0.5 font-mono text-[0.6rem] font-medium",
                               s.kind === "thread"
                                 ? "bg-sky-500/15 text-sky-800 dark:text-sky-200"
-                                : "bg-amber-500/15 text-amber-900 dark:text-amber-100",
+                                : s.kind === "lm"
+                                  ? "bg-amber-500/15 text-amber-900 dark:text-amber-100"
+                                  : "bg-violet-500/15 text-violet-900 dark:text-violet-100",
                             )}
                           >
-                            {s.kind === "thread" ? "App" : "LM"}
+                            {s.kind === "thread" ? "App" : s.kind === "lm" ? "LM" : "Proxy"}
                           </span>
                           <span className="min-w-0 truncate text-foreground">
                             {formatChartAxisTime(s.last_ts)}
@@ -732,7 +734,12 @@ export default function Chat() {
               ) : sessionDetail ? (
                 <>
                   <p className="mb-2 shrink-0 truncate font-mono text-[0.6rem] text-muted-foreground">
-                    {selectedSession.kind === "thread" ? "thread" : "lm"}:
+                    {selectedSession.kind === "thread"
+                      ? "thread"
+                      : selectedSession.kind === "proxy"
+                        ? "proxy thread"
+                        : "LM session"}
+                    :
                     <span className="text-foreground">
                       {" "}
                       {selectedSession.id.length > 36
@@ -768,7 +775,9 @@ export default function Chat() {
                       )
                     ) : sessionDetail.completions.length === 0 ? (
                       <p className="py-4 text-center text-xs text-muted-foreground">
-                        No completions for this LM session id.
+                        {selectedSession.kind === "proxy"
+                          ? "No completions for this proxy thread id."
+                          : "No completions for this LM session id."}
                       </p>
                     ) : (
                       <div className="flex flex-col gap-2">
@@ -820,6 +829,19 @@ export default function Chat() {
                     >
                       Open in composer
                     </Button>
+                  ) : selectedSession.kind === "proxy" ? (
+                    <p className="mt-2 shrink-0 text-[0.65rem] leading-snug text-muted-foreground">
+                      Proxy thread: read-only completion rows (no stored transcript).
+                      Set{" "}
+                      <code className="rounded bg-muted px-0.5">
+                        X-LM-Dash-Conversation-Id
+                      </code>{" "}
+                      or{" "}
+                      <code className="rounded bg-muted px-0.5">
+                        dash_conversation_id
+                      </code>{" "}
+                      on each request to group multi-turn traffic here.
+                    </p>
                   ) : (
                     <p className="mt-2 shrink-0 text-[0.65rem] leading-snug text-muted-foreground">
                       LM-only sessions are read-only here (no stored

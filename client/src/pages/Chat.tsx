@@ -23,6 +23,12 @@ type TurnMetric = {
   prompt_tokens: number;
   completion_tokens: number;
   tps: number | null;
+  /** From `usage.prompt_tokens_details.cached_tokens` when LM Studio sends it. */
+  prompt_cached_tokens?: number | null;
+  /** Wall ms from stream start to first assistant delta (client-measured). */
+  time_to_first_token_ms?: number | null;
+  /** Wall ms for the full stream (client-measured). */
+  stream_elapsed_ms?: number | null;
 };
 
 function newConversationId(): string {
@@ -52,6 +58,20 @@ function readUsageNum(v: unknown): number | null {
     return Number.isFinite(n) ? n : null;
   }
   return null;
+}
+
+function extractPromptCachedTokensFromUsage(
+  usageRaw: Record<string, unknown>,
+): number | null {
+  const details =
+    usageRaw.prompt_tokens_details ?? usageRaw.promptTokensDetails;
+  if (!details || typeof details !== "object") return null;
+  const d = details as Record<string, unknown>;
+  const v =
+    (typeof d.cached_tokens === "number" ? d.cached_tokens : null) ??
+    (typeof d.cachedTokens === "number" ? d.cachedTokens : null);
+  if (typeof v !== "number" || !Number.isFinite(v) || v < 0) return null;
+  return Math.floor(v);
 }
 
 function extractTpsFromOpenAiStyleChunk(
@@ -102,15 +122,30 @@ function parseUsage(payload: string): TurnMetric | null {
     if (ct == null) return null;
 
     const tps = extractTpsFromOpenAiStyleChunk(j);
+    const prompt_cached_tokens =
+      extractPromptCachedTokensFromUsage(usage) ??
+      readUsageNum(usage.prompt_cached_tokens) ??
+      readUsageNum(usage.promptCachedTokens);
 
     return {
       prompt_tokens: pt,
       completion_tokens: ct,
       tps,
+      prompt_cached_tokens:
+        prompt_cached_tokens != null && prompt_cached_tokens > 0
+          ? prompt_cached_tokens
+          : null,
     };
   } catch {
     return null;
   }
+}
+
+function formatMsDur(ms: number | null | undefined): string {
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return "—";
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
+  return `${(ms / 60_000).toFixed(1)} min`;
 }
 
 async function consumeSseDataLines(
@@ -174,6 +209,7 @@ type ChatCompletionRow = {
   lm_studio_session_id?: string | null;
   stream_elapsed_ms?: number | null;
   time_to_first_token_ms?: number | null;
+  prompt_cached_tokens?: number | null;
 };
 
 type ChatSessionDetail = {
@@ -279,12 +315,22 @@ export default function Chat() {
     let ct = 0;
     let tpsSum = 0;
     let tpsN = 0;
+    let cachedSum = 0;
+    let ttftSum = 0;
+    let ttftN = 0;
     for (const t of turns) {
       pt += t.prompt_tokens;
       ct += t.completion_tokens;
       if (t.tps != null) {
         tpsSum += t.tps;
         tpsN += 1;
+      }
+      const pc = t.prompt_cached_tokens;
+      if (pc != null && pc > 0) cachedSum += pc;
+      const tt = t.time_to_first_token_ms;
+      if (tt != null && Number.isFinite(tt) && tt >= 0) {
+        ttftSum += tt;
+        ttftN += 1;
       }
     }
     const last = turns[turns.length - 1];
@@ -296,6 +342,14 @@ export default function Chat() {
       lastTps: last?.tps ?? null,
       lastPrompt: last?.prompt_tokens ?? null,
       lastCompletion: last?.completion_tokens ?? null,
+      sumCached: cachedSum,
+      lastCached:
+        last?.prompt_cached_tokens != null && last.prompt_cached_tokens > 0
+          ? last.prompt_cached_tokens
+          : null,
+      avgTtft: ttftN ? ttftSum / ttftN : null,
+      lastTtft: last?.time_to_first_token_ms ?? null,
+      lastStreamMs: last?.stream_elapsed_ms ?? null,
     };
   }, [turns]);
 
@@ -360,6 +414,9 @@ export default function Chat() {
         prompt_tokens: c.prompt_tokens ?? 0,
         completion_tokens: c.completion_tokens ?? 0,
         tps: c.tps ?? null,
+        prompt_cached_tokens: c.prompt_cached_tokens ?? null,
+        time_to_first_token_ms: c.time_to_first_token_ms ?? null,
+        stream_elapsed_ms: c.stream_elapsed_ms ?? null,
       })),
     );
     const lastModel =
@@ -440,6 +497,7 @@ export default function Chat() {
       if (!res.body) throw new Error("No response body");
       const streamT0 = performance.now();
       let assembled = "";
+      let firstTokenAt: number | null = null;
       const sseAcc = {
         turnUsage: null as TurnMetric | null,
         lastStreamTps: null as number | null,
@@ -464,6 +522,9 @@ export default function Chat() {
         }
         const piece = parseDeltaContent(payload);
         if (piece) {
+          if (firstTokenAt == null && piece.length > 0) {
+            firstTokenAt = performance.now();
+          }
           assembled += piece;
           streamPendingRef.current = assembled;
           if (streamFlushRaf.current == null) {
@@ -488,6 +549,7 @@ export default function Chat() {
       setStreaming("");
       const u = sseAcc.turnUsage;
       const lastStreamTps = sseAcc.lastStreamTps;
+      const streamWallMs = performance.now() - streamT0;
       if (u) {
         let merged: TurnMetric = {
           ...u,
@@ -497,12 +559,15 @@ export default function Chat() {
               : lastStreamTps != null && Number.isFinite(lastStreamTps)
                 ? lastStreamTps
                 : null,
+          stream_elapsed_ms: streamWallMs,
+          time_to_first_token_ms:
+            firstTokenAt != null ? firstTokenAt - streamT0 : null,
         };
         if (
           (merged.tps == null || !Number.isFinite(merged.tps)) &&
           merged.completion_tokens > 0
         ) {
-          const sec = (performance.now() - streamT0) / 1000;
+          const sec = streamWallMs / 1000;
           if (sec >= 0.05) {
             merged = { ...merged, tps: merged.completion_tokens / sec };
           }
@@ -558,7 +623,8 @@ export default function Chat() {
               Chat
             </h2>
             <p className="w-full text-pretty text-xs leading-relaxed text-muted-foreground sm:text-sm">
-              OpenAI-compatible chat through this app. Token counts and speed below
+              OpenAI-compatible chat through this app. Token counts, TPS, prompt
+              cache hits (when LM reports them), and time-to-first-token below
               apply to this thread only (
               <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.65rem]">
                 {conversationId.slice(0, 8)}…
@@ -570,12 +636,14 @@ export default function Chat() {
             label="About chat"
             content={{
               purpose:
-                "Proxy to a loaded model with streaming replies. Metrics here are per conversation thread.",
+                "Proxy to a loaded model with streaming replies. Metrics here are per conversation thread: tokens, TPS, prompt-cache hits when reported, and TTFT / stream wall time.",
               dataSource:
-                "OpenAI-compatible SSE from LM Studio; usage on the final chunk when available. TPS from stream stats when present, else from completion tokens ÷ wall time.",
+                "OpenAI-compatible SSE from LM Studio; usage on the final chunk when present. TTFT is measured client-side to the first assistant token.",
               underTheHood: [
                 "`POST /api/lm/chat-stream` forwards to LM with `stream_options.include_usage` when supported.",
                 "Rows use path `/dashboard/chat` and this thread’s `conversation_id`.",
+                "Time-to-first-token is measured in the browser (first non-empty assistant delta vs stream start); Activity uses the same value persisted from the server.",
+                "`prompt_tokens_details.cached_tokens` is shown when the final usage chunk includes it (often absent in LM Studio).",
                 "`GET /api/chat/sessions` lists dashboard transcript threads plus LM-only `lm_studio_session_id` groups from telemetry.",
                 "`GET /api/chat/session` returns transcript turns (dashboard) or completion rows (proxy / external clients).",
               ],
@@ -726,7 +794,14 @@ export default function Chat() {
                               {c.completion_tokens ?? "—"}
                               {c.tps != null ? ` · ${c.tps.toFixed(1)} t/s` : ""}
                               {c.stream_elapsed_ms != null
-                                ? ` · ${(c.stream_elapsed_ms / 1000).toFixed(1)}s`
+                                ? ` · stream ${(c.stream_elapsed_ms / 1000).toFixed(1)}s`
+                                : ""}
+                              {c.time_to_first_token_ms != null
+                                ? ` · ttft ${formatMsDur(c.time_to_first_token_ms)}`
+                                : ""}
+                              {c.prompt_cached_tokens != null &&
+                              c.prompt_cached_tokens > 0
+                                ? ` · cache ${c.prompt_cached_tokens} tok`
                                 : ""}
                             </div>
                           </div>
@@ -886,7 +961,12 @@ export default function Chat() {
               This conversation
             </p>
             <p className="mb-3 text-[0.7rem] text-muted-foreground">
-              From completion usage for the current composer thread.
+              From completion usage and timing for the current composer thread
+              (cache when LM includes{" "}
+              <code className="rounded bg-muted px-0.5 font-mono text-[0.65rem]">
+                cached_tokens
+              </code>
+              ).
             </p>
             <div className="rounded-lg border border-border/40 bg-background/90 px-2.5 py-0.5">
               <StatRow label="Assistant turns" value={sessionAgg.turns} />
@@ -897,6 +977,34 @@ export default function Chat() {
               <StatRow
                 label="Completion Σ"
                 value={sessionAgg.completion_tokens.toLocaleString()}
+              />
+              <StatRow
+                label="Prompt cache Σ"
+                value={
+                  sessionAgg.sumCached > 0
+                    ? `${sessionAgg.sumCached.toLocaleString()} tok`
+                    : "—"
+                }
+              />
+              <StatRow
+                label="Last TTFT"
+                value={formatMsDur(sessionAgg.lastTtft)}
+              />
+              <StatRow
+                label="Avg TTFT"
+                value={
+                  sessionAgg.turns > 0 && sessionAgg.avgTtft != null
+                    ? formatMsDur(sessionAgg.avgTtft)
+                    : "—"
+                }
+              />
+              <StatRow
+                label="Last stream"
+                value={
+                  sessionAgg.lastStreamMs != null
+                    ? `${(sessionAgg.lastStreamMs / 1000).toFixed(1)} s wall`
+                    : "—"
+                }
               />
               <StatRow
                 label="Last TPS"
@@ -917,6 +1025,16 @@ export default function Chat() {
             <p className="text-[0.7rem] leading-snug text-muted-foreground">
               Last turn: {sessionAgg.lastPrompt ?? "—"} in /{" "}
               {sessionAgg.lastCompletion ?? "—"} out
+              {sessionAgg.lastCached != null ? (
+                <>
+                  {" "}
+                  · cache{" "}
+                  <span className="tabular-nums">
+                    {sessionAgg.lastCached.toLocaleString()}
+                  </span>{" "}
+                  tok
+                </>
+              ) : null}
             </p>
           </aside>
           </div>

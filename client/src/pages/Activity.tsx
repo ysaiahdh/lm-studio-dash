@@ -1139,10 +1139,10 @@ export default function Activity() {
                     </button>
                   ))}
                 </div>
+                <span className="activity-path-hint muted" id="activity-path-hint">
+                  Quick picks toggle the prefix filter.
+                </span>
               </div>
-              <p className="activity-path-hint muted" id="activity-path-hint">
-                Quick picks toggle the prefix filter.
-              </p>
             </div>
             <details className="activity-model-pick activity-model-pick--toolbar">
               <summary>

@@ -578,31 +578,36 @@ html[data-theme="light"] .card::before {
 }
 
 .activity-field--scope.activity-field--path {
-  flex: 1 1 14rem;
-  min-width: min(100%, 11rem);
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(100%, 32rem);
 }
 
 .activity-scope-path-wrap {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.35rem 0.45rem;
+  gap: 0.3rem 0.45rem;
 }
 
 .activity-scope-path-wrap > input {
-  flex: 1 1 9rem;
-  min-width: 0;
+  flex: 0 1 auto;
+  width: clamp(8.5rem, 18vw, 14rem);
+  min-width: 7.5rem;
+  max-width: 15rem;
 }
 
 .activity-path-quick--inline {
   margin-top: 0;
-  gap: 0.3rem;
+  gap: 0.28rem;
 }
 
 .activity-field--path .activity-path-hint {
-  margin-top: 0.2rem;
-  font-size: 0.65rem;
-  line-height: 1.35;
+  margin: 0;
+  flex: 0 1 auto;
+  max-width: min(100%, 13rem);
+  font-size: 0.62rem;
+  line-height: 1.25;
 }
 
 .activity-scope-toolbar .activity-path-pill {
@@ -654,7 +659,7 @@ html[data-theme="light"] .card::before {
 }
 
 .activity-path-hint {
-  margin: 0.35rem 0 0;
+  margin: 0;
   font-size: 0.72rem;
   line-height: 1.45;
 }
@@ -1150,10 +1155,6 @@ html[data-theme="light"] .card::before {
   font-size: 0.74rem;
   line-height: 1.35;
 }
-
-.activity-summary-section {
-  padding: 1rem 1.1rem;
-}
 .activity-summary-primary {
   display: grid;
   gap: 1rem;
@@ -1394,8 +1395,6 @@ html[data-theme="light"] .card::before {
 }
 .activity-cal-card {
   border-left: 3px solid var(--accent);
-  padding-left: 0.45rem;
-  margin-left: -0.05rem;
 }
 
 .filter-preset-chip {
@@ -1706,6 +1705,7 @@ html[data-theme="light"] .chart-surface {
   border: 1px solid color-mix(in srgb, var(--border) 42%, transparent);
   background: color-mix(in srgb, var(--panel) 24%, transparent);
   box-shadow: none;
+  padding: 0.75rem 0.95rem 0.95rem;
 }
 .surface-quiet h2,
 .surface-quiet h3,

@@ -69,7 +69,9 @@ export function PageSection({
             titleBlock
           )}
           {description ? (
-            <div className="max-w-[68ch] text-sm leading-relaxed text-muted-foreground">{description}</div>
+            <div className="w-full min-w-0 max-w-full text-sm leading-relaxed text-muted-foreground">
+              {description}
+            </div>
           ) : null}
         </div>
         {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}

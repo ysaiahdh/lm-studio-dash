@@ -269,7 +269,7 @@ export default function Logs() {
         className="mt-8"
         title="Dashboard server"
         emphasis
-        description="Fastify / pino ring buffer (not on disk). Paused until Resume; Refresh pulls once."
+        description="Fastify / pino: stdout + in-memory tail here. Optional LOG_FILE env appends same NDJSON to disk. Paused until Resume; Refresh pulls once."
         actions={
           <div className="flex flex-wrap gap-2">
             <Button

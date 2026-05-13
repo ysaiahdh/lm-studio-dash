@@ -4,8 +4,19 @@ import { z } from "zod";
 import { env } from "../env.js";
 import { toErrMessage } from "../errorMessage.js";
 import { assertReadAuth, assertWriteAuth } from "../auth.js";
-import { getDb, insertEvent, insertCompletion } from "../db/index.js";
-import { recordCompletionFromSseBuffer, pickLmStudioSessionId } from "../sseCompletion.js";
+import { getDb, insertEvent, insertCompletion, insertChatTurnSnapshot } from "../db/index.js";
+import { enqueueCompletionWrite } from "../completionWriteQueue.js";
+import {
+  recordCompletionFromSseRollup,
+  pickLmStudioSessionId,
+  consumeSseUtf8ForFirstStreamedToken,
+  extractPromptCachedTokensFromUsage,
+  parsedUsageFromRollup,
+  withFallbackStreamTps,
+  emptySseRollupState,
+  ingestSseDataLineIntoRollup,
+  type SseLineCarry,
+} from "../sseCompletion.js";
 import {
   loadServerPrefs,
   patchServerPrefs,
@@ -124,6 +135,9 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       ? httpUrlsForIpv4Port(lanIpv4, effectiveProxyPort())
       : null;
     const telem = getTelemetrySamplingConfig();
+    const dbPathResolved = path.isAbsolute(env.DB_PATH)
+      ? path.resolve(env.DB_PATH)
+      : path.resolve(process.cwd(), env.DB_PATH);
     return {
       lmBaseUrl: env.LM_BASE_URL,
       hasLmToken: Boolean(effectiveLmApiToken()),
@@ -140,6 +154,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       lmDashMacmonUrl: telem.lmDashMacmonUrl ?? null,
       lmDashMacmonSampleMs: telem.lmDashMacmonSampleMs,
       lmDashMacmonPipeSamples: telem.lmDashMacmonPipeSamples,
+      cacheLogIngest: telem.cacheLogIngest,
       retentionDays: telem.metricsRetentionDays,
       telemetryEnvDefaults: {
         sampleIntervalMs: env.SAMPLE_INTERVAL_MS,
@@ -158,8 +173,15 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
         lmDashMacmonSampleMs: env.LM_DASH_MACMON_SAMPLE_MS,
         lmDashMacmonPipeSamples: env.LM_DASH_MACMON_PIPE_SAMPLES,
         retentionDays: env.METRICS_RETENTION_DAYS,
+        cacheLogIngest: env.LM_DASH_CACHE_LOG_INGEST,
       },
       telemetryPrefKeys: telemetryPrefOverrideKeys(),
+      dbPath: dbPathResolved,
+      corsOrigin: env.CORS_ORIGIN,
+      diskCheckPath: env.DISK_CHECK_PATH ?? null,
+      powermetricsPath: telem.lmDashPowermetricsPath ?? null,
+      macmonPath: telem.lmDashMacmonPath ?? null,
+      lmsPath: env.LMS_PATH ?? null,
       dashboardLocalUrl: formatDashboardLocalUrl(bindHost, env.PORT),
       dashboardLanIpv4: lanIpv4,
       dashboardLanUrls,
@@ -310,6 +332,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     "lmDashMacmonSampleMs",
     "lmDashMacmonPipeSamples",
     "lmDashMacmonUrl",
+    "cacheLogIngest",
   ]);
   const telemetrySettingsBody = z.object({
     resetToEnvironment: z.boolean().optional(),
@@ -327,6 +350,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     lmDashMacmonSampleMs: z.coerce.number().min(200).max(5000).optional(),
     lmDashMacmonPipeSamples: z.coerce.number().min(1).max(12).optional(),
     lmDashMacmonUrl: z.union([z.string().url(), z.literal(""), z.null()]).optional(),
+    cacheLogIngest: z.boolean().optional(),
   });
 
   app.post("/api/settings/telemetry", async (req, reply) => {
@@ -341,6 +365,8 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       clearTelemetryPrefs();
       insertEvent(getDb(), "telemetry_pref", { reset: true });
       const t = getTelemetrySamplingConfig();
+      const { syncCacheLogIngestWithEffective } = await import("../lmsCacheLogIngest.js");
+      syncCacheLogIngestWithEffective();
       return {
         ok: true,
         telemetry: t,
@@ -368,6 +394,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       if (d.lmDashMacmonUrl === null || d.lmDashMacmonUrl === "") patch.lmDashMacmonUrl = undefined;
       else patch.lmDashMacmonUrl = d.lmDashMacmonUrl;
     }
+    if (d.cacheLogIngest !== undefined) patch.cacheLogIngest = d.cacheLogIngest;
     if (d.clearTelemetryKeys?.length) {
       for (const k of d.clearTelemetryKeys) {
         (patch as Record<keyof TelemetryPrefs, unknown>)[k] = undefined;
@@ -384,6 +411,8 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     }
     patchServerPrefs({ telemetry: patch });
     insertEvent(getDb(), "telemetry_pref", patch);
+    const { syncCacheLogIngestWithEffective } = await import("../lmsCacheLogIngest.js");
+    syncCacheLogIngestWithEffective();
     const t = getTelemetrySamplingConfig();
     return {
       ok: true,
@@ -1009,6 +1038,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       const tps =
         typeof stats.tokens_per_second === "number" ? stats.tokens_per_second : undefined;
       const lmSid = json ? pickLmStudioSessionId(json) : null;
+      const promptCached = json ? extractPromptCachedTokensFromUsage(usage) : null;
       insertCompletion(getDb(), {
         model: body.data.model,
         prompt_tokens: pt,
@@ -1019,6 +1049,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
         status_code: res.status,
         path: "/api/v0/chat/completions",
         lm_studio_session_id: lmSid ?? undefined,
+        prompt_cached_tokens: promptCached,
       });
       if (!res.ok) {
         insertEvent(getDb(), "http_error", {
@@ -1035,6 +1066,115 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       reply.code(500);
       return { error: msg };
     }
+  });
+
+  app.get("/api/chat/sessions", async (req) => {
+    assertReadAuth(req);
+    const q = z
+      .object({ limit: z.coerce.number().int().min(1).max(200).default(80) })
+      .safeParse(req.query);
+    const limit = q.success ? q.data.limit : 80;
+    const db = getDb();
+    const threads = db
+      .prepare(
+        `SELECT
+           'thread' AS kind,
+           conversation_id AS id,
+           MAX(ts) AS last_ts,
+           COUNT(*) AS turn_count,
+           (SELECT model FROM chat_turn_snapshots s2
+            WHERE s2.conversation_id = s.conversation_id
+            ORDER BY s2.ts DESC LIMIT 1) AS model
+         FROM chat_turn_snapshots s
+         GROUP BY conversation_id`
+      )
+      .all() as {
+      kind: string;
+      id: string;
+      last_ts: number;
+      turn_count: number;
+      model: string | null;
+    }[];
+    const lm = db
+      .prepare(
+        `SELECT
+           'lm' AS kind,
+           TRIM(lm_studio_session_id) AS id,
+           MAX(ts) AS last_ts,
+           COUNT(*) AS turn_count,
+           (SELECT model FROM completion_observations o2
+            WHERE TRIM(o2.lm_studio_session_id) = TRIM(o.lm_studio_session_id)
+              AND (o2.conversation_id IS NULL OR TRIM(o2.conversation_id) = '')
+            ORDER BY o2.ts DESC LIMIT 1) AS model
+         FROM completion_observations o
+         WHERE (o.conversation_id IS NULL OR TRIM(o.conversation_id) = '')
+           AND o.lm_studio_session_id IS NOT NULL AND TRIM(o.lm_studio_session_id) != ''
+         GROUP BY TRIM(lm_studio_session_id)`
+      )
+      .all() as {
+      kind: string;
+      id: string;
+      last_ts: number;
+      turn_count: number;
+      model: string | null;
+    }[];
+    const sessions = [...threads, ...lm]
+      .sort((a, b) => Number(b.last_ts) - Number(a.last_ts))
+      .slice(0, limit);
+    return { sessions };
+  });
+
+  const chatSessionDetailQuery = z.object({
+    kind: z.enum(["thread", "lm"]),
+    id: z.string().min(1).max(2048),
+  });
+
+  app.get("/api/chat/session", async (req, reply) => {
+    assertReadAuth(req);
+    const q = chatSessionDetailQuery.safeParse(req.query);
+    if (!q.success) {
+      reply.code(400);
+      return { error: q.error.flatten() };
+    }
+    const { kind, id } = q.data;
+    const db = getDb();
+    if (kind === "thread") {
+      const turns = db
+        .prepare(
+          `SELECT id, ts, model, messages_json, assistant_text, prompt_tokens, completion_tokens, tps
+           FROM chat_turn_snapshots WHERE conversation_id = ? ORDER BY ts ASC`
+        )
+        .all(id.trim()) as {
+        id: number;
+        ts: number;
+        model: string | null;
+        messages_json: string;
+        assistant_text: string;
+        prompt_tokens: number | null;
+        completion_tokens: number | null;
+        tps: number | null;
+      }[];
+      const completions = db
+        .prepare(
+          `SELECT id, ts, model, prompt_tokens, completion_tokens, tps, path, lm_studio_session_id
+           FROM completion_observations
+           WHERE conversation_id = ? AND path = '/dashboard/chat'
+           ORDER BY ts ASC`
+        )
+        .all(id.trim());
+      return { kind, id: id.trim(), turns, completions };
+    }
+    const completions = db
+      .prepare(
+        `SELECT id, ts, model, prompt_tokens, completion_tokens, tps, path, conversation_id, lm_studio_session_id,
+                stream_elapsed_ms, time_to_first_token_ms
+         FROM completion_observations
+         WHERE TRIM(lm_studio_session_id) = ?
+           AND (conversation_id IS NULL OR TRIM(conversation_id) = '')
+         ORDER BY ts ASC`
+      )
+      .all(id.trim());
+    return { kind, id: id.trim(), turns: [] as unknown[], completions };
   });
 
   const chatMsgSchema = z.object({
@@ -1114,27 +1254,86 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     const pass = new PassThrough();
     const status = upstream.status;
     const streamT0 = Date.now();
-    const sseChunks: Buffer[] = [];
+    const ttftCarry: SseLineCarry = { buf: "" };
+    let firstTokenRelMs: number | null = null;
+    const rollup = emptySseRollupState();
+    let sseLineCarry = "";
     const nodeIn = Readable.fromWeb(
       upstream.body as import("stream/web").ReadableStream<Uint8Array>
     );
+    const flushSseLines = (chunkUtf8: string): void => {
+      sseLineCarry += chunkUtf8;
+      const maxCarry = env.PROXY_SSE_LINE_CARRY_MAX_CHARS;
+      if (sseLineCarry.length > maxCarry) {
+        sseLineCarry = sseLineCarry.slice(-maxCarry);
+      }
+      const parts = sseLineCarry.split("\n");
+      sseLineCarry = parts.pop() ?? "";
+      for (const line of parts) {
+        if (line.startsWith("data: ")) {
+          ingestSseDataLineIntoRollup(line, rollup, { collectAssistant: true });
+        }
+      }
+    };
     nodeIn.on("data", (c: Buffer) => {
       pass.write(c);
-      sseChunks.push(c);
+      const chunkUtf8 = c.toString("utf8");
+      if (
+        firstTokenRelMs == null &&
+        consumeSseUtf8ForFirstStreamedToken(ttftCarry, chunkUtf8)
+      ) {
+        firstTokenRelMs = Date.now() - streamT0;
+      }
+      flushSseLines(chunkUtf8);
     });
     nodeIn.on("end", () => {
-      const bufStr = Buffer.concat(sseChunks).toString("utf8");
+      if (sseLineCarry.startsWith("data: ")) {
+        ingestSseDataLineIntoRollup(sseLineCarry, rollup, { collectAssistant: true });
+      }
       const elapsed = Date.now() - streamT0;
       pass.end();
-      setImmediate(() => {
-        recordCompletionFromSseBuffer(
-          bufStr,
+      const cid = conversation_id?.trim();
+      enqueueCompletionWrite(() => {
+        recordCompletionFromSseRollup(
+          rollup,
           "/dashboard/chat",
           status,
           false,
           conversation_id ?? null,
-          elapsed
+          elapsed,
+          firstTokenRelMs,
+          { queueInsert: false }
         );
+        if (cid && status >= 200 && status < 300) {
+          try {
+            const assistantText = rollup.assistantParts.join("");
+            const mj = JSON.stringify(messages);
+            const capped =
+              mj.length > 400_000 ? `${mj.slice(0, 400_000)}\n\n/*…truncated…*/` : mj;
+            const capA =
+              assistantText.length > 500_000
+                ? `${assistantText.slice(0, 500_000)}\n\n/*…truncated…*/`
+                : assistantText;
+            const pu = parsedUsageFromRollup(rollup);
+            const merged = pu ? withFallbackStreamTps(pu, elapsed) : null;
+            insertChatTurnSnapshot(getDb(), {
+              ts: Date.now(),
+              conversation_id: cid,
+              model,
+              messages_json: capped,
+              assistant_text: capA,
+              prompt_tokens: merged?.prompt_tokens ?? null,
+              completion_tokens: merged?.completion_tokens ?? null,
+              tps:
+                merged?.tps != null && Number.isFinite(merged.tps) ? merged.tps : null,
+            });
+          } catch (e) {
+            insertEvent(getDb(), "chat_turn_snapshot_failed", {
+              conversation_id: cid,
+              message: toErrMessage(e),
+            });
+          }
+        }
       });
     });
     nodeIn.on("error", (err: Error) => {

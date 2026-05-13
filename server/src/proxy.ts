@@ -3,13 +3,22 @@ import https from "node:https";
 import { URL } from "node:url";
 import { env } from "./env.js";
 import { getDb, insertCompletion, insertEvent } from "./db/index.js";
-import { recordCompletionFromSseBuffer, pickLmStudioSessionId } from "./sseCompletion.js";
+import { enqueueCompletionWrite } from "./completionWriteQueue.js";
+import {
+  recordCompletionFromSseRollup,
+  pickLmStudioSessionId,
+  consumeSseUtf8ForFirstStreamedToken,
+  extractPromptCachedTokensFromUsage,
+  emptySseRollupState,
+  ingestSseDataLineIntoRollup,
+  type SseLineCarry,
+} from "./sseCompletion.js";
 import { getListenHost, getRuntimeListenHost } from "./serverPrefs.js";
 import { noteSseDataLine } from "./liveActivity.js";
 import { isLmCompletionPath } from "./lmCompletionPath.js";
 
-/** Max SSE chunks parsed per setImmediate slice so one stream cannot monopolize the event loop. */
-const SSE_TELEMETRY_CHUNK_BUDGET = 256;
+/** Max complete SSE lines processed per upstream `data` event (pathological newline flood guard). */
+const SSE_LINES_PER_DATA_EVENT_CAP = 8000;
 
 function insertProxyHttpError(fields: Record<string, unknown>): void {
   setImmediate(() => {
@@ -66,24 +75,28 @@ function tryRecordCompletion(
   const stats = (json.stats ?? {}) as Record<string, unknown>;
   const model = typeof json.model === "string" ? json.model : undefined;
   const lmSid = pickLmStudioSessionId(json);
-  insertCompletion(getDb(), {
-    model,
-    prompt_tokens:
-      typeof usage.prompt_tokens === "number" ? usage.prompt_tokens : undefined,
-    completion_tokens:
-      typeof usage.completion_tokens === "number"
-        ? usage.completion_tokens
-        : undefined,
-    total_tokens:
-      typeof usage.total_tokens === "number" ? usage.total_tokens : undefined,
-    tps:
-      typeof stats.tokens_per_second === "number"
-        ? stats.tokens_per_second
-        : undefined,
-    via_proxy: viaProxy,
-    status_code: statusCode,
-    path,
-    lm_studio_session_id: lmSid ?? undefined,
+  const promptCached = extractPromptCachedTokensFromUsage(usage);
+  enqueueCompletionWrite(() => {
+    insertCompletion(getDb(), {
+      model,
+      prompt_tokens:
+        typeof usage.prompt_tokens === "number" ? usage.prompt_tokens : undefined,
+      completion_tokens:
+        typeof usage.completion_tokens === "number"
+          ? usage.completion_tokens
+          : undefined,
+      total_tokens:
+        typeof usage.total_tokens === "number" ? usage.total_tokens : undefined,
+      tps:
+        typeof stats.tokens_per_second === "number"
+          ? stats.tokens_per_second
+          : undefined,
+      via_proxy: viaProxy,
+      status_code: statusCode,
+      path,
+      lm_studio_session_id: lmSid ?? undefined,
+      prompt_cached_tokens: promptCached,
+    });
   });
 }
 
@@ -116,12 +129,12 @@ export function startLmProxy(listenPortOverride?: number): http.Server {
 
       if (isSse) {
         const streamT0 = Date.now();
-        const sseChunks: Buffer[] = [];
+        const ttftCarry: SseLineCarry = { buf: "" };
+        let firstTokenRelMs: number | null = null;
+        const rollup = emptySseRollupState();
         let lineCarry = "";
-        let telProcessed = 0;
-        let upstreamEnded = false;
+        let activityLineOrdinal = 0;
         let sseFinalized = false;
-        let telDrainScheduled = false;
         let clientAwaitingDrain = false;
 
         const onClientDrain = (): void => {
@@ -129,83 +142,97 @@ export function startLmProxy(listenPortOverride?: number): http.Server {
           upstreamRes.resume();
         };
 
+        const flushUtf8Lines = (utf8: string): void => {
+          lineCarry += utf8;
+          const maxCarry = env.PROXY_SSE_LINE_CARRY_MAX_CHARS;
+          if (lineCarry.length > maxCarry) {
+            lineCarry = lineCarry.slice(-maxCarry);
+          }
+          const parts = lineCarry.split("\n");
+          lineCarry = parts.pop() ?? "";
+          let complete = parts;
+          if (complete.length > SSE_LINES_PER_DATA_EVENT_CAP) {
+            const overflow = complete.slice(SSE_LINES_PER_DATA_EVENT_CAP);
+            complete = complete.slice(0, SSE_LINES_PER_DATA_EVENT_CAP);
+            lineCarry = overflow.join("\n") + "\n" + lineCarry;
+          }
+          if (!isLmCompletionPath(pathWithQuery)) return;
+          for (const line of complete) {
+            if (!line.startsWith("data: ")) continue;
+            noteSseDataLine(pathWithQuery, line, activityLineOrdinal);
+            activityLineOrdinal += 1;
+            ingestSseDataLineIntoRollup(line, rollup);
+          }
+        };
+
         const finalizeSse = (): void => {
           if (sseFinalized || sseAborted) return;
           sseFinalized = true;
-          if (lineCarry.startsWith("data: ")) {
-            noteSseDataLine(pathWithQuery, lineCarry);
+          if (isLmCompletionPath(pathWithQuery) && lineCarry.startsWith("data: ")) {
+            noteSseDataLine(pathWithQuery, lineCarry, activityLineOrdinal);
+            activityLineOrdinal += 1;
+            ingestSseDataLineIntoRollup(lineCarry, rollup);
           }
           clientRes.end();
-          const bufStr = Buffer.concat(sseChunks).toString("utf8");
           const elapsed = Date.now() - streamT0;
-          setImmediate(() => {
-            recordCompletionFromSseBuffer(
-              bufStr,
-              pathWithQuery,
-              status,
-              true,
-              null,
-              elapsed
-            );
-          });
-        };
-
-        const runSseTelemetryDrain = (): void => {
-          telDrainScheduled = false;
-          if (sseAborted) return;
-          let budget = SSE_TELEMETRY_CHUNK_BUDGET;
-          while (telProcessed < sseChunks.length && budget-- > 0) {
-            const c = sseChunks[telProcessed]!;
-            telProcessed += 1;
-            const chunk = c.toString("utf8");
-            const s = lineCarry + chunk;
-            const parts = s.split("\n");
-            lineCarry = parts.pop() ?? "";
-            for (const line of parts) {
-              if (line.startsWith("data: ")) {
-                noteSseDataLine(pathWithQuery, line);
-              }
-            }
-          }
-          if (telProcessed < sseChunks.length) {
-            scheduleSseTelemetryDrain();
-            return;
-          }
-          if (upstreamEnded && !sseFinalized) {
-            finalizeSse();
-          }
-        };
-
-        const scheduleSseTelemetryDrain = (): void => {
-          if (telDrainScheduled || sseAborted) return;
-          telDrainScheduled = true;
-          setImmediate(runSseTelemetryDrain);
+          recordCompletionFromSseRollup(
+            rollup,
+            pathWithQuery,
+            status,
+            true,
+            null,
+            elapsed,
+            firstTokenRelMs
+          );
         };
 
         clientRes.writeHead(status, outHeaders);
         upstreamRes.on("data", (c: Buffer) => {
           if (sseAborted) return;
-          sseChunks.push(c);
+          const chunkUtf8 = c.toString("utf8");
+          if (
+            firstTokenRelMs == null &&
+            consumeSseUtf8ForFirstStreamedToken(ttftCarry, chunkUtf8)
+          ) {
+            firstTokenRelMs = Date.now() - streamT0;
+          }
+          flushUtf8Lines(chunkUtf8);
           const ok = clientRes.write(c);
           if (!ok && !clientAwaitingDrain) {
             clientAwaitingDrain = true;
             upstreamRes.pause();
             clientRes.once("drain", onClientDrain);
           }
-          scheduleSseTelemetryDrain();
         });
         upstreamRes.on("end", () => {
-          upstreamEnded = true;
-          scheduleSseTelemetryDrain();
+          finalizeSse();
         });
       } else {
-        const chunks: Buffer[] = [];
-        upstreamRes.on("data", (c: Buffer) => chunks.push(c));
-        upstreamRes.on("end", () => {
-          const body = Buffer.concat(chunks).toString("utf8");
+        const recordChunks: Buffer[] = [];
+        let recordBytes = 0;
+        const maxRec = env.PROXY_NON_SSE_RECORD_MAX_BYTES;
+        let headersSent = false;
+        const sendHead = (): void => {
+          if (headersSent) return;
+          headersSent = true;
           clientRes.writeHead(status, outHeaders);
-          clientRes.end(body);
-          setImmediate(() => tryRecordCompletion(pathWithQuery, status, body, true));
+        };
+        upstreamRes.on("data", (c: Buffer) => {
+          sendHead();
+          clientRes.write(c);
+          if (isLmCompletionPath(pathWithQuery) && recordBytes < maxRec) {
+            const room = maxRec - recordBytes;
+            if (room <= 0) return;
+            const take = Math.min(c.length, room);
+            recordBytes += take;
+            recordChunks.push(take === c.length ? c : c.subarray(0, take));
+          }
+        });
+        upstreamRes.on("end", () => {
+          sendHead();
+          clientRes.end();
+          const body = Buffer.concat(recordChunks).toString("utf8");
+          enqueueCompletionWrite(() => tryRecordCompletion(pathWithQuery, status, body, true));
         });
       }
 

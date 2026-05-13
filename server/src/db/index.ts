@@ -49,12 +49,18 @@ export function insertCompletion(
     conversation_id?: string | null;
     /** LM-assigned id from response: native `response_id` (resp_…) when present, else OpenAI-compat root `id` (chatcmpl-…). */
     lm_studio_session_id?: string | null;
+    /** Wall time from first upstream byte to stream end (SSE paths). */
+    stream_elapsed_ms?: number | null;
+    /** Wall time from stream start to first streamed output token chunk (SSE paths when detectable). */
+    time_to_first_token_ms?: number | null;
+    /** OpenAI-style `usage.prompt_tokens_details.cached_tokens` when LM Studio sends it. */
+    prompt_cached_tokens?: number | null;
   }
 ): void {
   db.prepare(
     `INSERT INTO completion_observations
-     (ts, model, prompt_tokens, completion_tokens, total_tokens, tps, via_proxy, status_code, path, conversation_id, lm_studio_session_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     (ts, model, prompt_tokens, completion_tokens, total_tokens, tps, via_proxy, status_code, path, conversation_id, lm_studio_session_id, stream_elapsed_ms, time_to_first_token_ms, prompt_cached_tokens)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     Date.now(),
     row.model ?? null,
@@ -66,7 +72,66 @@ export function insertCompletion(
     row.status_code ?? null,
     row.path ?? null,
     row.conversation_id ?? null,
-    row.lm_studio_session_id ?? null
+    row.lm_studio_session_id ?? null,
+    row.stream_elapsed_ms ?? null,
+    row.time_to_first_token_ms ?? null,
+    row.prompt_cached_tokens ?? null
+  );
+}
+
+export function insertChatTurnSnapshot(
+  db: Database.Database,
+  row: {
+    ts: number;
+    conversation_id: string;
+    model: string;
+    messages_json: string;
+    assistant_text: string;
+    prompt_tokens?: number | null;
+    completion_tokens?: number | null;
+    tps?: number | null;
+  }
+): void {
+  db.prepare(
+    `INSERT INTO chat_turn_snapshots
+     (ts, conversation_id, model, messages_json, assistant_text, prompt_tokens, completion_tokens, tps)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    row.ts,
+    row.conversation_id.trim(),
+    (row.model ?? "").trim() || null,
+    row.messages_json,
+    row.assistant_text,
+    row.prompt_tokens ?? null,
+    row.completion_tokens ?? null,
+    row.tps ?? null
+  );
+}
+
+export function insertCacheLogEvent(
+  db: Database.Database,
+  row: {
+    source?: string;
+    model?: string | null;
+    used_tokens: number;
+    budget_tokens: number;
+    lms_timestamp_ms?: number | null;
+    raw_content?: string | null;
+  }
+): void {
+  db.prepare(
+    `INSERT INTO cache_log_events (ts, source, model, used_tokens, budget_tokens, lms_timestamp_ms, raw_content)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    Date.now(),
+    row.source?.trim() || "server",
+    row.model ?? null,
+    row.used_tokens,
+    row.budget_tokens,
+    row.lms_timestamp_ms != null && Number.isFinite(row.lms_timestamp_ms)
+      ? Math.round(row.lms_timestamp_ms)
+      : null,
+    row.raw_content ?? null
   );
 }
 
@@ -155,6 +220,7 @@ export function pruneOldSamples(db: Database.Database, retentionMs: number): voi
   db.prepare(`DELETE FROM metric_samples WHERE ts < ?`).run(cutoff);
   db.prepare(`DELETE FROM events WHERE ts < ?`).run(cutoff);
   db.prepare(`DELETE FROM completion_observations WHERE ts < ?`).run(cutoff);
+  db.prepare(`DELETE FROM cache_log_events WHERE ts < ?`).run(cutoff);
 }
 
 export function rollupDay(db: Database.Database, day: string): void {

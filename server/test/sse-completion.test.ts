@@ -6,6 +6,8 @@ import {
   parseUsageFromSseBuffer,
   pickLmStudioSessionId,
   withFallbackStreamTps,
+  consumeSseUtf8ForFirstStreamedToken,
+  type SseLineCarry,
 } from "../src/sseCompletion.js";
 
 describe("extractUsageFromSseChunk", () => {
@@ -108,6 +110,25 @@ describe("extractLmStudioSessionIdFromSseBuffer", () => {
       `data: ${JSON.stringify({ id: "chatcmpl-first", choices: [{ delta: { content: "a" } }] })}\n\n` +
       `data: ${JSON.stringify({ usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 } })}\n\n`;
     expect(extractLmStudioSessionIdFromSseBuffer(sse)).toBe("chatcmpl-first");
+  });
+});
+
+describe("consumeSseUtf8ForFirstStreamedToken", () => {
+  it("detects first streamed token across chunk boundaries", () => {
+    const carry: SseLineCarry = { buf: "" };
+    const part1 = `data: ${JSON.stringify({ choices: [{ delta: { role: "assistant" } }] })}\n\nda`;
+    expect(consumeSseUtf8ForFirstStreamedToken(carry, part1)).toBe(false);
+    const part2 = `ta: ${JSON.stringify({ choices: [{ delta: { content: "hi" } }] })}\n\n`;
+    expect(consumeSseUtf8ForFirstStreamedToken(carry, part2)).toBe(true);
+    expect(consumeSseUtf8ForFirstStreamedToken(carry, "ignored")).toBe(false);
+  });
+
+  it("treats reasoning_content as streamed output", () => {
+    const carry: SseLineCarry = { buf: "" };
+    const line = `data: ${JSON.stringify({
+      choices: [{ delta: { reasoning_content: "think" } }],
+    })}\n\n`;
+    expect(consumeSseUtf8ForFirstStreamedToken(carry, line)).toBe(true);
   });
 });
 

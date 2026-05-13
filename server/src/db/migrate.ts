@@ -53,10 +53,41 @@ export function migrate(db: Database.Database): void {
       http_errors INTEGER NOT NULL DEFAULT 0,
       lms_errors INTEGER NOT NULL DEFAULT 0
     );
+
+    CREATE TABLE IF NOT EXISTS cache_log_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ts INTEGER NOT NULL,
+      source TEXT NOT NULL DEFAULT 'server',
+      model TEXT,
+      used_tokens INTEGER NOT NULL,
+      budget_tokens INTEGER NOT NULL,
+      lms_timestamp_ms INTEGER,
+      raw_content TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_cache_log_events_ts ON cache_log_events(ts);
   `);
   ensureMetricSampleColumns(db);
   ensureCompletionObservationColumns(db);
   ensureCompletionIndexes(db);
+  ensureChatTurnSnapshots(db);
+}
+
+function ensureChatTurnSnapshots(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS chat_turn_snapshots (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ts INTEGER NOT NULL,
+      conversation_id TEXT NOT NULL,
+      model TEXT,
+      messages_json TEXT NOT NULL,
+      assistant_text TEXT NOT NULL DEFAULT '',
+      prompt_tokens INTEGER,
+      completion_tokens INTEGER,
+      tps REAL
+    );
+    CREATE INDEX IF NOT EXISTS idx_chat_turn_snapshots_conv_ts ON chat_turn_snapshots(conversation_id, ts);
+  `);
 }
 
 function columnNames(db: Database.Database): Set<string> {
@@ -124,6 +155,19 @@ function ensureCompletionObservationColumns(db: Database.Database): void {
   }
   if (!names.has("lm_studio_session_id")) {
     db.exec(`ALTER TABLE completion_observations ADD COLUMN lm_studio_session_id TEXT`);
+    names = completionColumnNames(db);
+  }
+  if (!names.has("stream_elapsed_ms")) {
+    db.exec(`ALTER TABLE completion_observations ADD COLUMN stream_elapsed_ms INTEGER`);
+    names = completionColumnNames(db);
+  }
+  if (!names.has("time_to_first_token_ms")) {
+    db.exec(`ALTER TABLE completion_observations ADD COLUMN time_to_first_token_ms INTEGER`);
+    names = completionColumnNames(db);
+  }
+  if (!names.has("prompt_cached_tokens")) {
+    db.exec(`ALTER TABLE completion_observations ADD COLUMN prompt_cached_tokens INTEGER`);
+    names = completionColumnNames(db);
   }
 }
 

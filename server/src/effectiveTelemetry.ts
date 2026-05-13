@@ -18,6 +18,7 @@ export type TelemetrySamplingConfig = {
   lmDashMacmonUrl: string | undefined;
   lmDashPowermetricsPath: string | undefined;
   lmDashMacmonPath: string | undefined;
+  cacheLogIngest: boolean;
 };
 
 function num(
@@ -116,6 +117,12 @@ export function effectiveLmDashMacmonUrl(): string | undefined {
   return env.LM_DASH_MACMON_URL?.trim() || undefined;
 }
 
+export function effectiveLmDashCacheLogIngest(): boolean {
+  const p = loadServerPrefs().telemetry?.cacheLogIngest;
+  if (typeof p === "boolean") return p;
+  return env.LM_DASH_CACHE_LOG_INGEST;
+}
+
 export function getTelemetrySamplingConfig(): TelemetrySamplingConfig {
   const sample = effectiveSampleIntervalMs();
   return {
@@ -134,6 +141,7 @@ export function getTelemetrySamplingConfig(): TelemetrySamplingConfig {
     lmDashMacmonUrl: effectiveLmDashMacmonUrl(),
     lmDashPowermetricsPath: env.LM_DASH_POWERMETRICS_PATH?.trim() || undefined,
     lmDashMacmonPath: env.LM_DASH_MACMON_PATH?.trim() || undefined,
+    cacheLogIngest: effectiveLmDashCacheLogIngest(),
   };
 }
 

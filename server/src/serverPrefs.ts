@@ -38,6 +38,8 @@ export type TelemetryPrefs = {
   lmDashMacmonSampleMs?: number;
   lmDashMacmonPipeSamples?: number;
   lmDashMacmonUrl?: string;
+  /** When true, spawn `lms log stream` to record prompt-cache lines into `cache_log_events`. */
+  cacheLogIngest?: boolean;
 };
 
 export type AppPrefs = {
@@ -175,6 +177,7 @@ function parseTelemetry(v: unknown): TelemetryPrefs | undefined {
       }
     }
   }
+  if (typeof o.cacheLogIngest === "boolean") out.cacheLogIngest = o.cacheLogIngest;
   return Object.keys(out).length ? out : undefined;
 }
 

@@ -1,3 +1,4 @@
+import { env } from "./env.js";
 import { getLivePreviewMode, type LivePreviewMode } from "./serverPrefs.js";
 import { isLmCompletionPath } from "./lmCompletionPath.js";
 
@@ -43,9 +44,16 @@ function redact(s: string): string {
   return `${s.slice(0, 8)}…${s.slice(-8)}`;
 }
 
-export function noteSseDataLine(path: string, line: string): void {
+/**
+ * @param ordinal 0-based index of completion `data:` lines for this stream (used with `LIVE_ACTIVITY_PARSE_STRIDE`).
+ */
+export function noteSseDataLine(path: string, line: string, ordinal?: number): void {
   if (!line.startsWith("data: ")) return;
   if (!isLmCompletionPath(path)) return;
+  const stride = env.LIVE_ACTIVITY_PARSE_STRIDE;
+  if (stride > 1 && ordinal != null && ordinal > 0 && ordinal % stride !== 0) {
+    return;
+  }
   const payload = line.slice(6).trim();
   if (!payload || payload === "[DONE]") return;
   try {

@@ -12,6 +12,7 @@ import { startSampler, stopSampler } from "./metricsSampler.js";
 import { closeLmProxy, startProxyIfEnabled } from "./proxyRuntime.js";
 import { getListenHost, setRuntimeListenHost } from "./serverPrefs.js";
 import { appendDashboardLogChunk } from "./dashboardLogBuffer.js";
+import { stopLmsCacheLogIngest, syncCacheLogIngestWithEffective } from "./lmsCacheLogIngest.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -81,9 +82,11 @@ async function main(): Promise<void> {
 
   const sampler = startSampler();
   startProxyIfEnabled();
+  syncCacheLogIngestWithEffective();
 
   const shutdown = async () => {
     stopSampler();
+    stopLmsCacheLogIngest();
     await closeLmProxy();
     await app.close();
     process.exit(0);

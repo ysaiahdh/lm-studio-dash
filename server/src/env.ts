@@ -85,6 +85,27 @@ const envSchema = z
     LM_DASH_MACMON_SAMPLE_MS: z.coerce.number().min(200).max(5000).default(1200),
     /** Lines read from `macmon pipe` per poll; 1 minimizes CLI/IOReport load (macmon still smooths internally per line). */
     LM_DASH_MACMON_PIPE_SAMPLES: z.coerce.number().min(1).max(12).default(1),
+    /**
+     * When true (default), spawns `lms log stream --source server --json` and records prompt-cache lines into `cache_log_events`.
+     * Set false if the subprocess causes issues or LM Studio CLI is unavailable.
+     */
+    LM_DASH_CACHE_LOG_INGEST: z
+      .enum(["true", "false"])
+      .default("true")
+      .transform((v) => v === "true"),
+    /**
+     * Live activity (`/api/live/activity`): only JSON-parse every Nth completion SSE `data:` line (full/redacted/metadata).
+     * 1 = every line (default). 2–8 reduces CPU when many concurrent streams hit the proxy.
+     */
+    LIVE_ACTIVITY_PARSE_STRIDE: z.coerce.number().int().min(1).max(32).default(1),
+    /**
+     * Non-SSE proxy: max bytes buffered server-side for completion JSON capture while streaming body to client.
+     */
+    PROXY_NON_SSE_RECORD_MAX_BYTES: z.coerce.number().int().min(4096).max(16_777_216).default(524_288),
+    /**
+     * Proxy SSE: max UTF-8 carry when a line has no newline (defensive cap against pathological streams).
+     */
+    PROXY_SSE_LINE_CARRY_MAX_CHARS: z.coerce.number().int().min(4096).max(2_097_152).default(262_144),
   })
   .superRefine((data, ctx) => {
     const lmPoll = data.LM_POLL_INTERVAL_MS;

@@ -43,6 +43,33 @@ describe("GET /api/analytics/summary", () => {
     const body = JSON.parse(res.body) as { n: number; completion_tokens: number };
     expect(body.n).toBeGreaterThanOrEqual(1);
     expect(body.completion_tokens).toBeGreaterThanOrEqual(9);
+    expect(body).toHaveProperty("lm_log_cache");
+    const lc = body.lm_log_cache as { n_events?: number };
+    expect(typeof lc?.n_events).toBe("number");
+  });
+
+  it("aggregates lm_log_cache rows in the time window", async () => {
+    const { getDb } = await import("../src/db/index.ts");
+    const db = getDb();
+    const t = Date.now();
+    db.prepare(
+      `INSERT INTO cache_log_events (ts, source, model, used_tokens, budget_tokens, lms_timestamp_ms, raw_content)
+       VALUES (?, 'server', NULL, 10, 20, ?, 'test')`
+    ).run(t, t);
+    const from = t - 1;
+    const to = t + 1;
+    const res = await app.inject({
+      method: "GET",
+      url: `/api/analytics/summary?from=${from}&to=${to}`,
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body) as {
+      lm_log_cache: { n_events: number; sum_used: number; sum_budget: number };
+    };
+    expect(body.lm_log_cache.n_events).toBeGreaterThanOrEqual(1);
+    expect(body.lm_log_cache.sum_used).toBeGreaterThanOrEqual(10);
+    expect(body.lm_log_cache.sum_budget).toBeGreaterThanOrEqual(20);
+    db.prepare(`DELETE FROM cache_log_events WHERE raw_content = 'test'`).run();
   });
 
   it("counts distinct threads and avg completion tokens per thread", async () => {
@@ -259,6 +286,40 @@ describe("GET /api/analytics/timeseries throughputModel", () => {
     expect(sumN(oneRows.rows)).toBe(1);
     expect(oneRows.throughputModel).toBe("vitest-ts-m-a");
   });
+
+  it("returns avg_ttft_ms per bucket when TTFT rows exist", async () => {
+    const { getDb } = await import("../src/db/index.ts");
+    const db = getDb();
+    const ts = Date.now() + 120_000;
+    db.prepare(`DELETE FROM completion_observations WHERE model = 'vitest-ts-ttft'`).run();
+    const ins = db.prepare(
+      `INSERT INTO completion_observations
+       (ts, model, prompt_tokens, completion_tokens, total_tokens, tps, via_proxy, status_code, path, time_to_first_token_ms)
+       VALUES (?, 'vitest-ts-ttft', 1, 1, 2, 5, 1, 200, '/v1', ?)`
+    );
+    ins.run(ts, 100);
+    ins.run(ts + 1, 300);
+    const from = ts - 1;
+    const to = ts + 600;
+    const res = await app.inject({
+      method: "GET",
+      url: `/api/analytics/timeseries?from=${from}&to=${to}&maxPoints=50&models=vitest-ts-ttft`,
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body) as {
+      rows: { avg_ttft_ms: number | null; ttft_samples: number }[];
+    };
+    let ttftRows = 0;
+    let weighted = 0;
+    for (const r of body.rows) {
+      const s = Number(r.ttft_samples) || 0;
+      if (s <= 0 || r.avg_ttft_ms == null) continue;
+      ttftRows += s;
+      weighted += Number(r.avg_ttft_ms) * s;
+    }
+    expect(ttftRows).toBe(2);
+    expect(weighted / ttftRows).toBeCloseTo(200, 3);
+  });
 });
 
 describe("GET /api/analytics/leaderboards extended", () => {
@@ -291,6 +352,201 @@ describe("GET /api/analytics/leaderboards extended", () => {
     expect(pa?.prompt_tokens).toBe(100);
     expect(tb?.total_tokens).toBe(201);
     expect(body.topByCompletionTokens[0]?.model).toBe("vitest-lb-b");
+  });
+
+  it("returns topByAvgTtft ranked by lowest average TTFT", async () => {
+    const { getDb } = await import("../src/db/index.ts");
+    const db = getDb();
+    db.prepare(`DELETE FROM completion_observations WHERE model LIKE 'vitest-ttft-lb-%'`).run();
+    const ts = Date.now() + 900;
+    const ins = db.prepare(
+      `INSERT INTO completion_observations
+       (ts, model, prompt_tokens, completion_tokens, total_tokens, tps, via_proxy, status_code, path, time_to_first_token_ms)
+       VALUES (?, ?, 1, 1, 2, 1, 1, 200, '/v1', ?)`
+    );
+    for (let i = 0; i < 3; i++) ins.run(ts + i, "vitest-ttft-lb-fast", 100 + i * 5);
+    for (let i = 0; i < 3; i++) ins.run(ts + 20 + i, "vitest-ttft-lb-slow", 500 + i * 5);
+    const from = ts - 1;
+    const to = ts + 30;
+    const res = await app.inject({
+      method: "GET",
+      url: `/api/analytics/leaderboards?from=${from}&to=${to}`,
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body) as {
+      topByAvgTtft: { model: string; avg_ttft_ms: number }[];
+    };
+    expect(body.topByAvgTtft.length).toBeGreaterThanOrEqual(2);
+    expect(body.topByAvgTtft[0]?.model).toBe("vitest-ttft-lb-fast");
+    expect(body.topByAvgTtft[1]?.model).toBe("vitest-ttft-lb-slow");
+  });
+});
+
+describe("GET /api/analytics/sessions", () => {
+  it("aggregates completion rows by lm_studio_session_id", async () => {
+    const { getDb } = await import("../src/db/index.ts");
+    const db = getDb();
+    db.prepare(`DELETE FROM completion_observations WHERE model = 'vitest-sess-m'`).run();
+    const ts = Date.now() + 500;
+    const ins = db.prepare(
+      `INSERT INTO completion_observations
+       (ts, model, prompt_tokens, completion_tokens, total_tokens, tps, via_proxy, status_code, path, conversation_id, lm_studio_session_id, stream_elapsed_ms, time_to_first_token_ms)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    ins.run(
+      ts,
+      "vitest-sess-m",
+      4,
+      8,
+      12,
+      15,
+      1,
+      200,
+      "/v1/x",
+      null,
+      "vitest-shared-sid",
+      2000,
+      100
+    );
+    ins.run(
+      ts + 100,
+      "vitest-sess-m",
+      1,
+      2,
+      3,
+      20,
+      1,
+      200,
+      "/v1/x",
+      null,
+      "vitest-shared-sid",
+      3000,
+      200
+    );
+    const from = ts - 1;
+    const to = ts + 200;
+    const res = await app.inject({
+      method: "GET",
+      url: `/api/analytics/sessions?from=${from}&to=${to}&models=vitest-sess-m`,
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body) as {
+      rows: {
+        lm_studio_session_id: string;
+        n: number;
+        prompt_tokens: number;
+        completion_tokens: number;
+        avg_tps: number;
+        wall_span_ms: number;
+        avg_ttft_ms: number;
+        avg_stream_ms: number;
+      }[];
+    };
+    expect(body.rows).toHaveLength(1);
+    const r = body.rows[0]!;
+    expect(r.lm_studio_session_id).toBe("vitest-shared-sid");
+    expect(r.n).toBe(2);
+    expect(r.prompt_tokens).toBe(5);
+    expect(r.completion_tokens).toBe(10);
+    expect(r.avg_tps).toBeCloseTo(17.5, 5);
+    expect(r.wall_span_ms).toBe(100);
+    expect(r.avg_ttft_ms).toBeCloseTo(150, 5);
+    expect(r.avg_stream_ms).toBeCloseTo(2500, 5);
+  });
+});
+
+describe("GET /api/analytics/models TTFT fields", () => {
+  it("returns avg_ttft_ms and ttft_samples", async () => {
+    const { getDb } = await import("../src/db/index.ts");
+    const db = getDb();
+    db.prepare(`DELETE FROM completion_observations WHERE model = 'vitest-models-ttft'`).run();
+    const ts = Date.now() + 950;
+    const ins = db.prepare(
+      `INSERT INTO completion_observations
+       (ts, model, prompt_tokens, completion_tokens, total_tokens, tps, via_proxy, status_code, path, time_to_first_token_ms)
+       VALUES (?, 'vitest-models-ttft', 1, 1, 2, 1, 1, 200, '/v1', ?)`
+    );
+    ins.run(ts, 100);
+    ins.run(ts + 1, 200);
+    const from = ts - 1;
+    const to = ts + 2;
+    const res = await app.inject({
+      method: "GET",
+      url: `/api/analytics/models?from=${from}&to=${to}`,
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body) as {
+      rows: { model: string; avg_ttft_ms: number; ttft_samples: number }[];
+    };
+    const row = body.rows.find((r) => r.model === "vitest-models-ttft");
+    expect(row?.ttft_samples).toBe(2);
+    expect(row?.avg_ttft_ms).toBeCloseTo(150, 3);
+  });
+});
+
+describe("GET /api/analytics/timeseries-by-model", () => {
+  it("returns bucketed rows per model and respects explicit models filter", async () => {
+    const { getDb } = await import("../src/db/index.ts");
+    const db = getDb();
+    db.prepare(`DELETE FROM completion_observations WHERE model LIKE 'vitest-ts-by-%'`).run();
+    const from = Date.now() - 3_600_000;
+    const to = Date.now() + 60_000;
+    const ts = from + 120_000;
+    const ins = db.prepare(
+      `INSERT INTO completion_observations
+       (ts, model, prompt_tokens, completion_tokens, total_tokens, tps, via_proxy, status_code, path)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    ins.run(ts, "vitest-ts-by-a", 1, 10, 11, 5, 1, 200, "/v1/chat/completions");
+    ins.run(ts + 5_000, "vitest-ts-by-b", 2, 20, 22, 8, 1, 200, "/v1/chat/completions");
+    const res = await app.inject({
+      method: "GET",
+      url: `/api/analytics/timeseries-by-model?from=${from}&to=${to}&models=vitest-ts-by-a,vitest-ts-by-b&maxPoints=200`,
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body) as {
+      bucketMs: number;
+      models: string[];
+      rows: { bucket_ts: number; model: string; completion_tokens: number; observation_n: number }[];
+    };
+    expect(body.models.sort()).toEqual(["vitest-ts-by-a", "vitest-ts-by-b"].sort());
+    expect(body.rows.length).toBeGreaterThanOrEqual(1);
+    const forA = body.rows.filter((r) => r.model === "vitest-ts-by-a");
+    expect(forA.length).toBeGreaterThanOrEqual(1);
+    expect(forA[0]!.completion_tokens).toBe(10);
+    expect(forA[0]!.observation_n).toBe(1);
+    db.prepare(`DELETE FROM completion_observations WHERE model LIKE 'vitest-ts-by-%'`).run();
+  });
+});
+
+describe("GET /api/analytics/timeseries-sessions", () => {
+  it("counts distinct lm_studio_session_id per bucket", async () => {
+    const { getDb } = await import("../src/db/index.ts");
+    const db = getDb();
+    db.prepare(`DELETE FROM completion_observations WHERE model = 'vitest-ts-sess'`).run();
+    const from = Date.now() - 3_600_000;
+    const to = Date.now() + 60_000;
+    const ts = from + 90_000;
+    const ins = db.prepare(
+      `INSERT INTO completion_observations
+       (ts, model, prompt_tokens, completion_tokens, total_tokens, tps, via_proxy, status_code, path, lm_studio_session_id)
+       VALUES (?, 'vitest-ts-sess', ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    ins.run(ts, 1, 1, 2, 3, 1, 200, "/v1/chat/completions", "vitest-sid-x");
+    ins.run(ts + 2_000, 1, 1, 2, 4, 1, 200, "/v1/chat/completions", "vitest-sid-x");
+    ins.run(ts + 4_000, 1, 1, 2, 5, 1, 200, "/v1/chat/completions", "vitest-sid-y");
+    const res = await app.inject({
+      method: "GET",
+      url: `/api/analytics/timeseries-sessions?from=${from}&to=${to}&maxPoints=200`,
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body) as {
+      rows: { observation_n: number; unique_lm_sessions: number }[];
+    };
+    const hit = body.rows.find((r) => r.observation_n === 3);
+    expect(hit).toBeDefined();
+    expect(hit!.unique_lm_sessions).toBe(2);
+    db.prepare(`DELETE FROM completion_observations WHERE model = 'vitest-ts-sess'`).run();
   });
 });
 

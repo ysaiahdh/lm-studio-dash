@@ -652,7 +652,7 @@ paths:
   /api/lm/chat-stream:
     post:
       tags: [LMStudio, Streams]
-      summary: Streaming chat proxy to LM Studio (records completion on end)
+      summary: Dashboard streaming bridge to LM Studio (records completion on stream end)
       requestBody:
         required: true
         content:
@@ -741,9 +741,9 @@ paths:
           in: query
           description: Comma-separated model list
           schema: { type: string }
-        - name: viaProxy
+        - name: ingestChannel
           in: query
-          schema: { type: string, enum: ["true", "false", "any"], default: any }
+          schema: { type: string, enum: ["any", "lms_log"], default: any }
         - name: pathPrefix
           in: query
           schema: { type: string }
@@ -781,9 +781,9 @@ paths:
         - name: models
           in: query
           schema: { type: string }
-        - name: viaProxy
+        - name: ingestChannel
           in: query
-          schema: { type: string, enum: ["true", "false", "any"], default: any }
+          schema: { type: string, enum: ["any", "lms_log"], default: any }
         - name: pathPrefix
           in: query
           schema: { type: string }
@@ -819,9 +819,9 @@ paths:
         - name: models
           in: query
           schema: { type: string }
-        - name: viaProxy
+        - name: ingestChannel
           in: query
-          schema: { type: string, enum: ["true", "false", "any"], default: any }
+          schema: { type: string, enum: ["any", "lms_log"], default: any }
         - name: pathPrefix
           in: query
           schema: { type: string }
@@ -856,9 +856,9 @@ paths:
         - name: models
           in: query
           schema: { type: string }
-        - name: viaProxy
+        - name: ingestChannel
           in: query
-          schema: { type: string, enum: ["true", "false", "any"], default: any }
+          schema: { type: string, enum: ["any", "lms_log"], default: any }
         - name: pathPrefix
           in: query
           schema: { type: string }
@@ -890,9 +890,9 @@ paths:
         - name: models
           in: query
           schema: { type: string }
-        - name: viaProxy
+        - name: ingestChannel
           in: query
-          schema: { type: string, enum: ["true", "false", "any"], default: any }
+          schema: { type: string, enum: ["any", "lms_log"], default: any }
         - name: pathPrefix
           in: query
           schema: { type: string }
@@ -927,9 +927,9 @@ paths:
         - name: models
           in: query
           schema: { type: string }
-        - name: viaProxy
+        - name: ingestChannel
           in: query
-          schema: { type: string, enum: ["true", "false", "any"], default: any }
+          schema: { type: string, enum: ["any", "lms_log"], default: any }
         - name: pathPrefix
           in: query
           schema: { type: string }
@@ -964,9 +964,9 @@ paths:
         - name: models
           in: query
           schema: { type: string }
-        - name: viaProxy
+        - name: ingestChannel
           in: query
-          schema: { type: string, enum: ["true", "false", "any"], default: any }
+          schema: { type: string, enum: ["any", "lms_log"], default: any }
         - name: pathPrefix
           in: query
           schema: { type: string }

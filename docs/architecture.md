@@ -8,7 +8,7 @@ LM Studio Dash is a **Node.js** service (**Fastify**) that:
 2. Exposes **REST + SSE** under **`/api/*`**.
 3. Persists time-series and completion telemetry in **SQLite** (`better-sqlite3`).
 4. Samples host and LM Studio state on a timer; optionally merges **Apple Silicon** metrics via subprocesses or HTTP (`macmon`, `powermetrics`).
-5. Optionally runs an **HTTP proxy** in-process so clients can send OpenAI-compatible traffic through this host for analytics.
+5. Optionally runs an **HTTP proxy** in-process so clients can send OpenAI-compatible traffic through this host (forwarding + optional request rewrite). Completion analytics are ingested from **`lms log stream`** and dashboard chat paths, not from the proxy.
 
 The LM Studio application (GUI + local HTTP API) is **external**; the dashboard calls **`LM_BASE_URL`** (default **`http://127.0.0.1:1234`**) and shells out to **`lms`**.
 

@@ -28,7 +28,7 @@ flowchart TB
 | UC-4 | Analyst | Inspect completion throughput with filters | `/activity`, `GET /api/analytics/*` | Aggregates from **`completion_observations`**. |
 | UC-5 | Analyst | Correlate hardware load with model activity | `/hardware`, `GET /api/metrics/hardware`, `GET /api/analytics/models` | Bucketed **`metric_samples`** joined in UI (optional **`modelKey`**). |
 | UC-6 | Operator | Stream LM Studio logs | `/logs`, `GET /api/lms/logs/stream` | SSE **`stdout`** / **`stderr`** events. |
-| UC-7 | Integrator | Record client completions for analytics | Optional proxy; clients use proxy base URL | Rows in **`completion_observations`**; sampler unchanged. |
+| UC-7 | Integrator | Forward OpenAI-compatible clients through an optional HTTP proxy | Optional proxy; clients use proxy base URL | Traffic reaches **`LM_BASE_URL`**; completion analytics come from **`lms log stream`** ingest and dashboard chat, not from the proxy path. |
 | UC-8 | Operator | Require credentials on untrusted networks | `.env` **`API_KEY`**, **`REQUIRE_API_KEY_FOR_READS=true`**, Settings in UI | **`X-API-Key`** or **`Authorization: Bearer`** on guarded routes. |
 | UC-9 | Operator | Tune sampling without editing **`.env`** | Settings → Telemetry, `POST /api/settings/telemetry` | Updates **`server-prefs.json`**; sampler reads effective config. |
 
@@ -39,4 +39,4 @@ flowchart TB
 
 ## UC-7 detail
 
-Traffic must reach the in-process proxy listener (**`PROXY_ENABLED`**, **`PROXY_PORT`**). The proxy forwards to **`LM_BASE_URL`** and records completions. Clients that call LM Studio directly bypass this dashboard unless they target the proxy URL.
+When **`PROXY_ENABLED`** is on, the in-process listener (**`PROXY_PORT`**) forwards HTTP to **`LM_BASE_URL`** (with optional request rewrite for streaming usage). It does **not** persist completions. For analytics with LM Link or direct LM use, enable telemetry **`lms log stream`** ingest (see [configuration.md](configuration.md)); Activity filter **LM diagnostics log** isolates those rows.

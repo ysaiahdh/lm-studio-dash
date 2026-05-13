@@ -45,10 +45,15 @@ Loaded with **`dotenv`** from **`.env`** at the repo root. Schema and defaults l
 
 | Variable | Role |
 |----------|------|
-| `PROXY_ENABLED` / `PROXY_PORT` | In-process HTTP proxy for capturing completions toward analytics. |
-| `PROXY_NON_SSE_RECORD_MAX_BYTES` | Non-SSE responses: max bytes buffered server-side to parse completion JSON while streaming the body to the client (default **512 KiB**). |
-| `PROXY_SSE_LINE_CARRY_MAX_CHARS` | SSE: max UTF-8 carry when a `data:` line has not yet ended with `\n` (pathological stream guard; default **256 KiB**). |
-| `LIVE_ACTIVITY_PARSE_STRIDE` | Live activity: only **`JSON.parse`** every Nth completion SSE `data:` line (**`1`** = every line). Reduces CPU when many concurrent streams hit the proxy. |
+| `PROXY_ENABLED` / `PROXY_PORT` | In-process **HTTP forward proxy** to **`LM_BASE_URL`** (optional body rewrite for streaming usage). Does **not** buffer responses or write **`completion_observations`**. |
+
+### Dashboard chat SSE + live activity
+
+| Variable | Role |
+|----------|------|
+| `CHAT_STREAM_SSE_LINE_CARRY_MAX_CHARS` | Max UTF-8 characters retained while splitting upstream SSE for **`POST /api/lm/chat-stream`** before a newline arrives (defensive cap). |
+| `PROXY_SSE_LINE_CARRY_MAX_CHARS` | **Deprecated alias** for `CHAT_STREAM_SSE_LINE_CARRY_MAX_CHARS` (read once at process start if the new name is unset). |
+| `LIVE_ACTIVITY_PARSE_STRIDE` | When a feed calls `noteSseDataLineFromChunk`, only **`JSON.parse`** every Nth completion SSE `data:` line (**`1`** = every line). The pass-through HTTP proxy does not feed live activity. |
 
 ### Apple Silicon collectors
 
@@ -74,7 +79,8 @@ Hardware values come from subprocess stdout or HTTP JSON as implemented in **`se
 
 - **Sampler:** Raising **`SAMPLE_INTERVAL_MS`**, turning **`LM_DASH_POWERMETRICS`** / **`LM_DASH_POWERMETRICS_FAN`** / **`LM_DASH_ISMC`** **off**, or using a longer **`LM_DASH_MACMON_INTERVAL_MS`** reduces subprocess and syscall churn on the inference machine.
 - **LM polling:** **`LM_POLL_INTERVAL_MS`** spaces **`lms ps`**; when unset, at least **`max(SAMPLE_INTERVAL_MS, 30s)`** for that subprocess. Sampler **`GET /api/v0/models`** (stored catalog JSON) runs at most about once per **5 minutes** when the last LM HTTP check succeeded (Models page still talks to LM Studio on demand).
-- **Cache log ingest:** **`LM_DASH_CACHE_LOG_INGEST=false`** stops the long-lived **`lms log stream`** subprocess if you do not need prompt-cache rows in SQLite.
+- **Cache log ingest:** **`LM_DASH_CACHE_LOG_INGEST=false`** stops both long-lived **`lms log stream`** subprocesses (server prompt-cache + model diagnostics). When enabled, the model stream uses **`--source model --json --stats`** (LM defaults to both **`llm.prediction.input`** and **`llm.prediction.output`** when **`--filter`** is omitted); completions are recorded from output lines and session/thread keys can be filled from the nearest matching input line. Without **`--stats`**, many builds omit numeric stats and Activity stays empty for direct LM Studio usage.
+- **Synthetic diagnostics sessions:** **`LM_DASH_SYNTHETIC_DIAGNOSTICS_IDS`** (default **true**) — when **`llm.prediction.output`** has no **`response_id`** / **`conversation_id`**, the server assigns shared **`lms_ses_<sha256-prefix>`** keys per loaded model for completions whose LM timestamps fall within **`LM_DASH_DIAGNOSTICS_CONV_GAP_MS`** (default **180000** ms), so multi-turn chats aggregate in Activity. Set **`false`** to leave those columns null. **`LM_DASH_DIAGNOSTICS_CONV_GAP_MS`** alone is ignored when synthetic ids are off.
 - **Overview + shell strip:** The web UI shares one **`DashboardOverviewProvider`** poll (**12 s**, tab visible) for **`/api/overview/dashboard`** and **`/api/live/activity`**, avoiding duplicate dashboard requests when both the strip and Overview are open. Polling pauses when the strip is **hidden** and the route is not home **`/`**, to avoid background SQLite reads.
 
 ## `server-prefs.json`

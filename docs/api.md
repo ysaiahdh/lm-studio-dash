@@ -65,7 +65,7 @@ These endpoints return **`text/event-stream`**:
 |--------|------|-------------------------|
 | `GET` | `/api/downloads/stream` | `start`, `stdout`, `stderr`, `done`, `error` |
 | `GET` | `/api/lms/logs/stream` | `stdout`, `stderr` with `{ "line": "…" }` |
-| `POST` | `/api/lm/chat-stream` | Proxied LM Studio stream (client parses `data:` lines) |
+| `POST` | `/api/lm/chat-stream` | Stream from LM Studio (dashboard forwards bytes; transcript snapshots when `conversation_id` is set) |
 
 Download and log streams use **`event:`** + **`data:`** frames. The chat stream follows the upstream LM Studio / OpenAI-style chunked JSON convention.
 

@@ -1,6 +1,6 @@
 /**
  * Manual QA (not automated): verify power_platform_watts / power_cpu_watts / power_gpu_watts and
- * gpu_fan_speed + gpu_fan_unit on Apple Silicon (macmon + optional powermetrics with sudo).
+ * gpu_fan_speed + gpu_fan_unit on Apple Silicon (macmon + optional iSMC / powermetrics with privileges).
  * Also verify /api/health lastLmPollTs when LM_POLL_INTERVAL_MS > SAMPLE_INTERVAL_MS,
  * and truncated models_json/ps_json rows when responses exceed METRICS_JSON_MAX_CHARS.
  */

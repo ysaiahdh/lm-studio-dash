@@ -50,6 +50,7 @@ import {
   effectiveLiveActivityParseStride,
   effectiveProxyNonSseRecordMaxBytes,
   effectiveProxySseLineCarryMaxChars,
+  effectiveProxySseDataJsonMaxBytes,
 } from "../effectiveAdvanced.js";
 import {
   lmsLsJson,
@@ -73,6 +74,7 @@ import { getDashboardLogsSnapshot } from "../dashboardLogBuffer.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { enumerateModelRemoveCandidates } from "../modelRemovePath.js";
 import { fileURLToPath } from "node:url";
 
 const loadBody = z.object({
@@ -158,6 +160,8 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       lmDashPowermetrics: telem.lmDashPowermetrics,
       lmDashPowermetricsIntervalMs: telem.lmDashPowermetricsIntervalMs,
       lmDashPowermetricsFan: telem.lmDashPowermetricsFan,
+      lmDashIsmc: telem.lmDashIsmc,
+      lmDashIsmcIntervalMs: telem.lmDashIsmcIntervalMs,
       lmDashMacmon: telem.lmDashMacmon,
       lmDashMacmonIntervalMs: telem.lmDashMacmonIntervalMs,
       lmDashMacmonUrl: telem.lmDashMacmonUrl ?? null,
@@ -176,6 +180,9 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
         lmDashPowermetrics: env.LM_DASH_POWERMETRICS,
         lmDashPowermetricsIntervalMs: env.LM_DASH_POWERMETRICS_INTERVAL_MS,
         lmDashPowermetricsFan: env.LM_DASH_POWERMETRICS_FAN,
+        lmDashIsmc: env.LM_DASH_ISMC,
+        lmDashIsmcIntervalMs: env.LM_DASH_ISMC_INTERVAL_MS,
+        lmDashIsmcPath: env.LM_DASH_ISMC_PATH ?? null,
         lmDashMacmon: env.LM_DASH_MACMON,
         lmDashMacmonIntervalMs: env.LM_DASH_MACMON_INTERVAL_MS,
         lmDashMacmonUrl: env.LM_DASH_MACMON_URL ?? null,
@@ -190,6 +197,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       diskCheckPath: env.DISK_CHECK_PATH ?? null,
       powermetricsPath: telem.lmDashPowermetricsPath ?? null,
       macmonPath: telem.lmDashMacmonPath ?? null,
+      ismcPath: telem.lmDashIsmcPath ?? null,
       lmsPath: env.LMS_PATH ?? null,
       dashboardLocalUrl: formatDashboardLocalUrl(bindHost, env.PORT),
       dashboardLanIpv4: lanIpv4,
@@ -222,10 +230,13 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       liveActivityParseStride: effectiveLiveActivityParseStride(),
       proxyNonSseRecordMaxBytes: effectiveProxyNonSseRecordMaxBytes(),
       proxySseLineCarryMaxChars: effectiveProxySseLineCarryMaxChars(),
+      proxySseDataJsonMaxBytes: effectiveProxySseDataJsonMaxBytes(),
       advancedEnvDefaults: {
         liveActivityParseStride: env.LIVE_ACTIVITY_PARSE_STRIDE,
         proxyNonSseRecordMaxBytes: env.PROXY_NON_SSE_RECORD_MAX_BYTES,
         proxySseLineCarryMaxChars: env.PROXY_SSE_LINE_CARRY_MAX_CHARS,
+        proxySseDataJsonMaxBytes:
+          env.PROXY_SSE_DATA_JSON_MAX_BYTES > 0 ? env.PROXY_SSE_DATA_JSON_MAX_BYTES : 524_288,
       },
       advancedPrefKeys: advancedPrefOverrideKeys(),
       logLevel: env.LOG_LEVEL,
@@ -448,6 +459,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     "liveActivityParseStride",
     "proxyNonSseRecordMaxBytes",
     "proxySseLineCarryMaxChars",
+    "proxySseDataJsonMaxBytes",
   ]);
   const advancedSettingsBody = z.object({
     resetToEnvironment: z.boolean().optional(),
@@ -455,6 +467,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     liveActivityParseStride: z.coerce.number().int().min(1).max(32).optional(),
     proxyNonSseRecordMaxBytes: z.coerce.number().int().min(4096).max(16_777_216).optional(),
     proxySseLineCarryMaxChars: z.coerce.number().int().min(4096).max(2_097_152).optional(),
+    proxySseDataJsonMaxBytes: z.coerce.number().int().min(256).max(16_777_216).optional(),
   });
 
   app.post("/api/settings/advanced", async (req, reply) => {
@@ -473,6 +486,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
         liveActivityParseStride: effectiveLiveActivityParseStride(),
         proxyNonSseRecordMaxBytes: effectiveProxyNonSseRecordMaxBytes(),
         proxySseLineCarryMaxChars: effectiveProxySseLineCarryMaxChars(),
+        proxySseDataJsonMaxBytes: effectiveProxySseDataJsonMaxBytes(),
         advancedPrefKeys: advancedPrefOverrideKeys(),
       };
     }
@@ -483,6 +497,9 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     }
     if (d.proxySseLineCarryMaxChars !== undefined) {
       patch.proxySseLineCarryMaxChars = d.proxySseLineCarryMaxChars;
+    }
+    if (d.proxySseDataJsonMaxBytes !== undefined) {
+      patch.proxySseDataJsonMaxBytes = d.proxySseDataJsonMaxBytes;
     }
     if (d.clearAdvancedKeys?.length) {
       for (const k of d.clearAdvancedKeys) {
@@ -500,6 +517,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       liveActivityParseStride: effectiveLiveActivityParseStride(),
       proxyNonSseRecordMaxBytes: effectiveProxyNonSseRecordMaxBytes(),
       proxySseLineCarryMaxChars: effectiveProxySseLineCarryMaxChars(),
+      proxySseDataJsonMaxBytes: effectiveProxySseDataJsonMaxBytes(),
       advancedPrefKeys: advancedPrefOverrideKeys(),
     };
   });
@@ -525,7 +543,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
   });
 
   const livePreviewBody = z.object({
-    livePreviewMode: z.enum(["metadata", "redacted", "full"]),
+    livePreviewMode: z.enum(["off", "metadata", "redacted", "full"]),
   });
 
   app.post("/api/settings/live-preview", async (req, reply) => {
@@ -584,18 +602,37 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
         ? path.resolve(env.LMSTUDIO_MODELS_ROOT.replace(/^~\//, `${os.homedir()}/`))
         : path.join(os.homedir(), ".lmstudio", "models");
     let realRoot: string;
-    let realTarget: string;
     try {
       realRoot = fs.realpathSync.native(root);
-      realTarget = fs.realpathSync.native(path.resolve(parsed.data.absolutePath));
     } catch {
-      reply.code(400);
-      return { error: "Path not found or inaccessible" };
+      reply.code(500);
+      return { error: "Models directory root not found — check LMSTUDIO_MODELS_ROOT" };
     }
+    const candidates = enumerateModelRemoveCandidates(realRoot, parsed.data.absolutePath);
     const prefix = realRoot.endsWith(path.sep) ? realRoot : `${realRoot}${path.sep}`;
-    if (realTarget !== realRoot && !realTarget.startsWith(prefix)) {
-      reply.code(403);
-      return { error: "Path is outside the configured models directory" };
+    let realTarget: string | undefined;
+    let sawResolvedOutsideRoot = false;
+    for (const candidate of candidates) {
+      let resolved: string;
+      try {
+        resolved = fs.realpathSync.native(candidate);
+      } catch {
+        continue;
+      }
+      if (resolved !== realRoot && !resolved.startsWith(prefix)) {
+        sawResolvedOutsideRoot = true;
+        continue;
+      }
+      realTarget = resolved;
+      break;
+    }
+    if (realTarget == null) {
+      reply.code(sawResolvedOutsideRoot ? 403 : 400);
+      return {
+        error: sawResolvedOutsideRoot
+          ? "Path is outside the configured models directory"
+          : "Path not found or inaccessible",
+      };
     }
     try {
       const st = fs.statSync(realTarget);
@@ -773,6 +810,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
                 disk_total_bytes, disk_path, net_rx_bps, net_tx_bps, gpu_util, gpu_fan_speed, gpu_fan_unit,
                 power_platform_watts, power_cpu_watts, power_gpu_watts,
                 hw_cpu_temp_c, hw_gpu_temp_c,
+                gpu_mem_used_bytes, gpu_mem_total_bytes,
                 batt_power_in_w, batt_power_out_w,
                 primary_loaded_model, loaded_model_count, active_models_json, lm_api_ok
          FROM metric_samples ORDER BY ts DESC LIMIT 1`
@@ -802,6 +840,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
                 disk_total_bytes, disk_path, net_rx_bps, net_tx_bps, gpu_util, gpu_fan_speed, gpu_fan_unit,
                 power_platform_watts, power_cpu_watts, power_gpu_watts,
                 hw_cpu_temp_c, hw_gpu_temp_c,
+                gpu_mem_used_bytes, gpu_mem_total_bytes,
                 batt_power_in_w, batt_power_out_w,
                 primary_loaded_model, loaded_model_count, active_models_json, lm_api_ok
          FROM metric_samples WHERE ts >= ? AND ts <= ? ORDER BY ts ASC LIMIT ?`
@@ -852,6 +891,8 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
            AVG(power_gpu_watts) AS power_gpu_watts,
            AVG(hw_cpu_temp_c) AS hw_cpu_temp_c,
            AVG(hw_gpu_temp_c) AS hw_gpu_temp_c,
+           AVG(gpu_mem_used_bytes) AS gpu_mem_used_bytes,
+           AVG(gpu_mem_total_bytes) AS gpu_mem_total_bytes,
            AVG(batt_power_in_w) AS batt_power_in_w,
            AVG(batt_power_out_w) AS batt_power_out_w,
            MIN(lm_api_ok) AS lm_api_ok

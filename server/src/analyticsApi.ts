@@ -647,6 +647,8 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
            AVG(power_gpu_watts) AS power_gpu_watts,
            AVG(hw_cpu_temp_c) AS hw_cpu_temp_c,
            AVG(hw_gpu_temp_c) AS hw_gpu_temp_c,
+           AVG(gpu_mem_used_bytes) AS gpu_mem_used_bytes,
+           AVG(gpu_mem_total_bytes) AS gpu_mem_total_bytes,
            AVG(batt_power_in_w) AS batt_power_in_w,
            AVG(batt_power_out_w) AS batt_power_out_w,
            MIN(lm_api_ok) AS lm_api_ok
@@ -671,6 +673,7 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
                 disk_free_bytes, disk_total_bytes, net_rx_bps, net_tx_bps, gpu_util, gpu_fan_speed, gpu_fan_unit,
                 power_platform_watts, power_cpu_watts, power_gpu_watts,
                 hw_cpu_temp_c, hw_gpu_temp_c,
+                gpu_mem_used_bytes, gpu_mem_total_bytes,
                 batt_power_in_w, batt_power_out_w,
                 primary_loaded_model, loaded_model_count, active_models_json, lm_api_ok
          FROM metric_samples ORDER BY ts DESC LIMIT 1`

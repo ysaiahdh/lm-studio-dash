@@ -9,14 +9,19 @@ import {
   effectiveLmPollIntervalMs,
   effectiveMetricsJsonMaxChars,
   getTelemetrySamplingConfig,
+  LM_MODELS_CATALOG_POLL_FLOOR_MS,
 } from "./effectiveTelemetry.js";
 import { getDb, insertMetricSample, insertEvent, pruneOldSamples, rollupDay } from "./db/index.js";
-import { lmsPsJson } from "./lmsRunner.js";
+import { lmsLsJson, lmsPsJson } from "./lmsRunner.js";
+import { dedupeLoadedModelKeys } from "./lmsCatalogLoadedKeys.js";
 import { isAppleSiliconHost, sampleAppleSiliconPowermetrics } from "./appleSiliconMetrics.js";
 import { sampleMacmonMetrics, emptyMacmonHardware } from "./macmonMetrics.js";
 import { sampleDarwinBatteryFlowFromIoreg } from "./darwinBatteryPower.js";
+import { sampleDarwinIsmcFanRpmMax } from "./ismcFan.js";
 import { sampleDarwinPowermetricsFanRpmMax } from "./powermetricsFan.js";
 import { dedupePsLoadedKeys } from "./psLoadedDedupe.js";
+import { readGpuVramBytesFromController, sampleDarwinAgxGpuMemoryFromIoreg } from "./gpuMemoryProbe.js";
+import { pickHostMemUsedBytes } from "./hostMemUsedBytes.js";
 
 let lastNet: { ts: number; rx: number; tx: number } | null = null;
 let lastRollupDay: string | null = null;
@@ -29,6 +34,8 @@ export function setSamplerLogger(log: FastifyBaseLogger): void {
 
 type LmSamplerCache = {
   ts: number;
+  /** Last successful or attempted `GET /api/v0/models` (for catalog spacing + `lm_api_ok`). */
+  lastModelsPollTs: number;
   psJson: string;
   modelsJson: string;
   lmApiOk: boolean;
@@ -158,8 +165,11 @@ function splitPeCpuLoad(
   return { perf: null, eff: null };
 }
 
-/** Best-effort parse of `lms ps --json` into loaded model identifiers. */
-export function extractLoadedModelsFromPs(ps: unknown): {
+/** Best-effort parse of `lms ps --json` into loaded model identifiers. When `ls` is `lms ls --json`, matches client Models tab dedupe. */
+export function extractLoadedModelsFromPs(
+  ps: unknown,
+  ls?: unknown | null,
+): {
   active_models_json: string;
   primary_loaded_model: string | null;
   loaded_model_count: number;
@@ -193,12 +203,13 @@ export function extractLoadedModelsFromPs(ps: unknown): {
   };
 
   walk(ps);
-  const deduped = dedupePsLoadedKeys(keys);
-  const uniq = deduped.slice(0, 64);
+  const unique = [...new Set(keys.map((s) => s.trim()).filter(Boolean))].slice(0, 64);
+  const merged =
+    ls != null && ls !== undefined ? dedupeLoadedModelKeys(unique, ls) : dedupePsLoadedKeys(unique);
   return {
-    active_models_json: JSON.stringify(uniq),
-    primary_loaded_model: uniq[0] ?? null,
-    loaded_model_count: uniq.length,
+    active_models_json: JSON.stringify(merged),
+    primary_loaded_model: merged[0] ?? null,
+    loaded_model_count: merged.length,
   };
 }
 
@@ -217,6 +228,9 @@ function controllerTelemetryScore(c: Record<string, unknown>): number {
   const fan = c.fanSpeed;
   if (typeof fan === "number" && !Number.isNaN(fan)) s += 2;
   if (readGpuPowerW(c) != null) s += 2;
+  const vr = readGpuVramBytesFromController(c);
+  if (vr.usedBytes != null) s += 2;
+  if (vr.totalBytes != null) s += 1;
   const vendor = String(c.vendor ?? "").toLowerCase();
   if (vendor.includes("apple")) s += 1;
   return s;
@@ -323,6 +337,8 @@ export async function collectSample(): Promise<void> {
   let gpuFanUnit: string | null = null;
   let powerGpuW: number | null = null;
   let gpuControllersJson: string | null = null;
+  let gpuMemUsedBytes: number | null = null;
+  let gpuMemTotalBytes: number | null = null;
 
   if (graphics?.controllers?.length) {
     const controllers = graphics.controllers;
@@ -335,12 +351,20 @@ export async function collectSample(): Promise<void> {
       const util = typeof u === "number" && !Number.isNaN(u) ? u : null;
       const fanVal = typeof fan === "number" && !Number.isNaN(fan) ? fan : null;
       const pw = readGpuPowerW(c);
+      const memU = c.memoryUsed;
+      const memT = c.memoryTotal;
+      const memF = c.memoryFree;
+      const vramMb = c.vram;
       summaries.push({
         vendor: c.vendor,
         model: c.model,
         utilizationGpu: util,
         fanSpeed: fanVal,
         powerWatts: pw,
+        memoryUsedMiB: typeof memU === "number" && !Number.isNaN(memU) ? memU : null,
+        memoryTotalMiB: typeof memT === "number" && !Number.isNaN(memT) ? memT : null,
+        memoryFreeMiB: typeof memF === "number" && !Number.isNaN(memF) ? memF : null,
+        vramMb: typeof vramMb === "number" && !Number.isNaN(vramMb) ? vramMb : null,
       });
     }
     gpuControllersJson = JSON.stringify(summaries);
@@ -354,6 +378,17 @@ export async function collectSample(): Promise<void> {
       gpuFanUnit = inferFanUnit(fan);
     }
     powerGpuW = readGpuPowerW(c0);
+    const vram = readGpuVramBytesFromController(c0);
+    gpuMemUsedBytes = vram.usedBytes;
+    gpuMemTotalBytes = vram.totalBytes;
+  }
+
+  if (process.platform === "darwin" && isAppleSiliconHost()) {
+    const agx = await sampleDarwinAgxGpuMemoryFromIoreg();
+    if (agx.totalBytes != null && agx.totalBytes > 0) {
+      gpuMemTotalBytes = agx.totalBytes;
+      if (agx.usedBytes != null) gpuMemUsedBytes = agx.usedBytes;
+    }
   }
 
   if (asPm.gpu_util != null) gpuUtil = asPm.gpu_util;
@@ -389,13 +424,23 @@ export async function collectSample(): Promise<void> {
     }
   }
 
-  if (process.platform === "darwin" && gpuFanSpeed == null && telem.lmDashPowermetricsFan !== "off") {
+  if (process.platform === "darwin" && isAppleSiliconHost() && gpuFanSpeed == null) {
     let rpm: number | null = null;
-    try {
-      const raw = await sampleDarwinPowermetricsFanRpmMax(telem);
-      if (typeof raw === "number" && Number.isFinite(raw)) rpm = raw;
-    } catch {
-      /* ignore */
+    if (telem.lmDashIsmc !== "off") {
+      try {
+        const raw = await sampleDarwinIsmcFanRpmMax(telem);
+        if (typeof raw === "number" && Number.isFinite(raw)) rpm = raw;
+      } catch {
+        /* ignore */
+      }
+    }
+    if (rpm == null && telem.lmDashPowermetricsFan !== "off") {
+      try {
+        const raw = await sampleDarwinPowermetricsFanRpmMax(telem);
+        if (typeof raw === "number" && Number.isFinite(raw)) rpm = raw;
+      } catch {
+        /* ignore */
+      }
     }
     if (rpm != null) {
       gpuFanSpeed = rpm;
@@ -408,6 +453,11 @@ export async function collectSample(): Promise<void> {
   const shouldPollLm =
     lmSamplerCache == null || now - lmSamplerCache.ts >= pollEvery || recoverLm;
 
+  const shouldFetchModels =
+    lmSamplerCache == null ||
+    recoverLm ||
+    now - lmSamplerCache.lastModelsPollTs >= LM_MODELS_CATALOG_POLL_FLOOR_MS;
+
   let psJson: string;
   let psParsed: unknown | null;
   let modelsJson: string;
@@ -415,15 +465,28 @@ export async function collectSample(): Promise<void> {
   let loaded: ReturnType<typeof extractLoadedModelsFromPs>;
 
   if (shouldPollLm) {
-    const [psResult, lm] = await Promise.all([
-      lmsPsJson({ bypassCache: true })
-        .then((ps) => ({ ok: true as const, ps }))
-        .catch((e: unknown) => ({
-          ok: false as const,
-          err: toErrMessage(e),
-        })),
-      fetchLmModelsJson(),
-    ]);
+    const psResultPromise = lmsPsJson({ bypassCache: true })
+      .then((ps) => ({ ok: true as const, ps }))
+      .catch((e: unknown) => ({
+        ok: false as const,
+        err: toErrMessage(e),
+      }));
+
+    const lsResultPromise = lmsLsJson()
+      .then((ls) => ({ ok: true as const, ls }))
+      .catch((e: unknown) => ({
+        ok: false as const,
+        err: toErrMessage(e),
+      }));
+
+    const lmPromise = shouldFetchModels
+      ? fetchLmModelsJson()
+      : Promise.resolve({
+          ok: lmSamplerCache!.lmApiOk,
+          text: lmSamplerCache!.modelsJson,
+        });
+
+    const [psResult, lsResult, lm] = await Promise.all([psResultPromise, lsResultPromise, lmPromise]);
 
     if (psResult.ok) {
       psParsed = psResult.ps;
@@ -434,19 +497,32 @@ export async function collectSample(): Promise<void> {
       psJson = JSON.stringify({ error: psResult.err });
     }
 
-    lmOk = lm.ok;
-    modelsJson = lm.ok ? lm.text : JSON.stringify({ error: lm.text });
-    if (!lm.ok) {
-      insertEvent(db, "http_error", {
-        url: `${env.LM_BASE_URL}/api/v0/models`,
-        body: lm.text.slice(0, 2000),
-      });
+    if (shouldFetchModels) {
+      lmOk = lm.ok;
+      modelsJson = lm.ok ? lm.text : JSON.stringify({ error: lm.text });
+      if (!lm.ok) {
+        insertEvent(db, "http_error", {
+          url: `${env.LM_BASE_URL}/api/v0/models`,
+          body: lm.text.slice(0, 2000),
+        });
+      }
+    } else {
+      lmOk = lmSamplerCache!.lmApiOk;
+      modelsJson = lmSamplerCache!.modelsJson;
     }
 
-    loaded = psParsed != null ? extractLoadedModelsFromPs(psParsed) : emptyLoaded();
+    const lsParsed = lsResult.ok ? lsResult.ls : null;
+    if (!lsResult.ok) {
+      insertEvent(db, "lms_error", { step: "ls", message: lsResult.err });
+    }
 
+    loaded =
+      psParsed != null ? extractLoadedModelsFromPs(psParsed, lsParsed) : emptyLoaded();
+
+    const ts = Date.now();
     lmSamplerCache = {
-      ts: Date.now(),
+      ts,
+      lastModelsPollTs: shouldFetchModels ? ts : lmSamplerCache!.lastModelsPollTs,
       psJson: truncateStoredJson(psJson),
       modelsJson: truncateStoredJson(modelsJson),
       lmApiOk: lmOk,
@@ -467,7 +543,7 @@ export async function collectSample(): Promise<void> {
     cpu_percent: cpuPercent,
     cpu_perf_percent: pe.perf,
     cpu_eff_percent: pe.eff,
-    mem_used_bytes: mem.active ?? mem.used ?? null,
+    mem_used_bytes: pickHostMemUsedBytes(mem),
     mem_total_bytes: mem.total ?? null,
     disk_free_bytes: diskFree,
     disk_total_bytes: diskTotal,
@@ -486,6 +562,8 @@ export async function collectSample(): Promise<void> {
     gpu_controllers_json: gpuControllersJson,
     hw_cpu_temp_c: hwCpuTempC,
     hw_gpu_temp_c: hwGpuTempC,
+    gpu_mem_used_bytes: gpuMemUsedBytes,
+    gpu_mem_total_bytes: gpuMemTotalBytes,
     batt_power_in_w: battPowerInW,
     batt_power_out_w: battPowerOutW,
     ps_json: psJson,
@@ -495,18 +573,26 @@ export async function collectSample(): Promise<void> {
 
   const retentionMs = telem.metricsRetentionDays * 86_400_000;
   if (Math.random() < 0.05) {
-    pruneOldSamples(db, retentionMs);
+    setImmediate(() => {
+      try {
+        pruneOldSamples(getDb(), retentionMs);
+      } catch {
+        /* best-effort maintenance */
+      }
+    });
   }
 
   const today = new Date().toISOString().slice(0, 10);
   if (lastRollupDay !== today) {
     const y = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
-    try {
-      rollupDay(db, y);
-    } catch {
-      /* ignore */
-    }
     lastRollupDay = today;
+    setImmediate(() => {
+      try {
+        rollupDay(getDb(), y);
+      } catch {
+        /* ignore */
+      }
+    });
   }
 }
 

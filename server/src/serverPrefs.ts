@@ -4,7 +4,7 @@ import { env } from "./env.js";
 
 export type ThemeMode = "system" | "light" | "dark";
 
-export type LivePreviewMode = "metadata" | "redacted" | "full";
+export type LivePreviewMode = "off" | "metadata" | "redacted" | "full";
 
 export type DefaultLoadOptions = {
   gpu?: string;
@@ -28,6 +28,8 @@ export type AdvancedPrefs = {
   liveActivityParseStride?: number;
   proxyNonSseRecordMaxBytes?: number;
   proxySseLineCarryMaxChars?: number;
+  /** Max UTF-8 bytes per SSE `data:` JSON line before parse (proxy completion path). */
+  proxySseDataJsonMaxBytes?: number;
 };
 
 /** Optional overrides for sampler / hardware telemetry (merged over process env). */
@@ -90,7 +92,7 @@ function parseTheme(v: unknown): ThemeMode {
 }
 
 function parseLivePreview(v: unknown): LivePreviewMode {
-  if (v === "metadata" || v === "redacted" || v === "full") return v;
+  if (v === "off" || v === "metadata" || v === "redacted" || v === "full") return v;
   return "metadata";
 }
 
@@ -142,6 +144,10 @@ function parseAdvanced(v: unknown): AdvancedPrefs | undefined {
   if (typeof o.proxySseLineCarryMaxChars === "number" && Number.isFinite(o.proxySseLineCarryMaxChars)) {
     const n = Math.floor(o.proxySseLineCarryMaxChars);
     if (n >= 4096 && n <= 2_097_152) out.proxySseLineCarryMaxChars = n;
+  }
+  if (typeof o.proxySseDataJsonMaxBytes === "number" && Number.isFinite(o.proxySseDataJsonMaxBytes)) {
+    const n = Math.floor(o.proxySseDataJsonMaxBytes);
+    if (n >= 256 && n <= 16_777_216) out.proxySseDataJsonMaxBytes = n;
   }
   return Object.keys(out).length ? out : undefined;
 }

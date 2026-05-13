@@ -3,6 +3,7 @@ import {
   extractLmStudioSessionIdFromSseBuffer,
   extractTpsFromOpenAiStyleChunk,
   extractUsageFromSseChunk,
+  openAiStyleSseChunkHasStreamedToken,
   parseUsageFromSseBuffer,
   pickLmStudioSessionId,
   withFallbackStreamTps,
@@ -48,6 +49,41 @@ describe("extractUsageFromSseChunk", () => {
       prompt_tokens: 1,
       completion_tokens: 4,
       total_tokens: 5,
+    });
+  });
+
+  it("reads Responses API usage from nested response on response.completed", () => {
+    expect(
+      extractUsageFromSseChunk({
+        type: "response.completed",
+        response: {
+          id: "resp_abc",
+          model: "gpt-5.4",
+          usage: { input_tokens: 37, output_tokens: 11, total_tokens: 48 },
+        },
+      })
+    ).toEqual({
+      model: "gpt-5.4",
+      prompt_tokens: 37,
+      completion_tokens: 11,
+      total_tokens: 48,
+      tps: undefined,
+      prompt_cached_tokens: undefined,
+    });
+  });
+
+  it("reads Responses API usage from root usage object", () => {
+    expect(
+      extractUsageFromSseChunk({
+        id: "resp_xyz",
+        model: "m",
+        usage: { input_tokens: 3, output_tokens: 4, total_tokens: 7 },
+      })
+    ).toMatchObject({
+      model: "m",
+      prompt_tokens: 3,
+      completion_tokens: 4,
+      total_tokens: 7,
     });
   });
 });
@@ -102,6 +138,15 @@ describe("pickLmStudioSessionId", () => {
   it("falls back to id", () => {
     expect(pickLmStudioSessionId({ id: "chatcmpl-zzz" })).toBe("chatcmpl-zzz");
   });
+
+  it("reads response.id from nested response (LM server response.completed shape)", () => {
+    expect(
+      pickLmStudioSessionId({
+        type: "response.completed",
+        response: { id: "resp_f03ffb2a8aa6bb4be87545fbc71ea52933b4b00f8a0bd8e4" },
+      })
+    ).toBe("resp_f03ffb2a8aa6bb4be87545fbc71ea52933b4b00f8a0bd8e4");
+  });
 });
 
 describe("extractLmStudioSessionIdFromSseBuffer", () => {
@@ -110,6 +155,31 @@ describe("extractLmStudioSessionIdFromSseBuffer", () => {
       `data: ${JSON.stringify({ id: "chatcmpl-first", choices: [{ delta: { content: "a" } }] })}\n\n` +
       `data: ${JSON.stringify({ usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 } })}\n\n`;
     expect(extractLmStudioSessionIdFromSseBuffer(sse)).toBe("chatcmpl-first");
+  });
+
+  it("reads resp_ id from nested response when root id is absent", () => {
+    const rid = "resp_f03ffb2a8aa6bb4be87545fbc71ea52933b4b00f8a0bd8e4";
+    const sse =
+      `data: ${JSON.stringify({ usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 } })}\n\n` +
+      `data: ${JSON.stringify({ type: "response.completed", response: { id: rid } })}\n\n`;
+    expect(extractLmStudioSessionIdFromSseBuffer(sse)).toBe(rid);
+  });
+});
+
+describe("openAiStyleSseChunkHasStreamedToken", () => {
+  it("detects Responses API output_text.delta", () => {
+    expect(
+      openAiStyleSseChunkHasStreamedToken({
+        type: "response.output_text.delta",
+        delta: "Hi",
+      })
+    ).toBe(true);
+    expect(
+      openAiStyleSseChunkHasStreamedToken({
+        type: "response.output_text.delta",
+        delta: "",
+      })
+    ).toBe(false);
   });
 });
 
@@ -127,6 +197,16 @@ describe("consumeSseUtf8ForFirstStreamedToken", () => {
     const carry: SseLineCarry = { buf: "" };
     const line = `data: ${JSON.stringify({
       choices: [{ delta: { reasoning_content: "think" } }],
+    })}\n\n`;
+    expect(consumeSseUtf8ForFirstStreamedToken(carry, line)).toBe(true);
+  });
+
+  it("detects Responses API output_text.delta", () => {
+    const carry: SseLineCarry = { buf: "" };
+    const line = `data: ${JSON.stringify({
+      type: "response.output_text.delta",
+      item_id: "msg_1",
+      delta: "Hi",
     })}\n\n`;
     expect(consumeSseUtf8ForFirstStreamedToken(carry, line)).toBe(true);
   });
@@ -149,6 +229,28 @@ describe("parseUsageFromSseBuffer", () => {
       prompt_tokens: 1,
       completion_tokens: 2,
       tps: 9,
+    });
+  });
+
+  it("rolls up usage from Responses API response.completed line", () => {
+    const delta = { type: "response.output_text.delta", item_id: "msg_1", delta: "x" };
+    const completed = {
+      type: "response.completed",
+      response: {
+        id: "resp_1",
+        model: "gpt-5.4",
+        usage: { input_tokens: 2, output_tokens: 3, total_tokens: 5 },
+      },
+    };
+    const sse =
+      `data: ${JSON.stringify(delta)}\n\n` +
+      `data: ${JSON.stringify(completed)}\n\n` +
+      `data: [DONE]\n\n`;
+    expect(parseUsageFromSseBuffer(sse)).toMatchObject({
+      prompt_tokens: 2,
+      completion_tokens: 3,
+      total_tokens: 5,
+      model: "gpt-5.4",
     });
   });
 

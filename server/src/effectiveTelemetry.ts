@@ -11,6 +11,8 @@ export type TelemetrySamplingConfig = {
   lmDashPowermetrics: "off" | "on" | "auto";
   lmDashPowermetricsIntervalMs: number;
   lmDashPowermetricsFan: "off" | "on" | "auto";
+  lmDashIsmc: "off" | "on" | "auto";
+  lmDashIsmcIntervalMs: number;
   lmDashMacmon: "off" | "on" | "auto";
   lmDashMacmonIntervalMs: number;
   lmDashMacmonSampleMs: number;
@@ -18,6 +20,7 @@ export type TelemetrySamplingConfig = {
   lmDashMacmonUrl: string | undefined;
   lmDashPowermetricsPath: string | undefined;
   lmDashMacmonPath: string | undefined;
+  lmDashIsmcPath: string | undefined;
   cacheLogIngest: boolean;
 };
 
@@ -44,7 +47,13 @@ export function effectiveSampleIntervalMs(): number {
   return num(loadServerPrefs().telemetry?.sampleIntervalMs, 500, 60_000, env.SAMPLE_INTERVAL_MS);
 }
 
-/** When `LM_POLL_INTERVAL_MS` is unset, poll LM Studio (`lms ps` + `/api/v0/models`) at most this often (not every hardware sample). */
+/** Min spacing for sampler `GET {LM_BASE_URL}/api/v0/models` (catalog blob in `models_json`). `lms ps` can run on the shorter `LM_POLL_DEFAULT_FLOOR_MS` cadence. */
+export const LM_MODELS_CATALOG_POLL_FLOOR_MS = 300_000;
+
+/**
+ * When `LM_POLL_INTERVAL_MS` is unset, run `lms ps` in the sampler at most this often (not every hardware tick).
+ * HTTP catalog uses {@link LM_MODELS_CATALOG_POLL_FLOOR_MS} separately.
+ */
 export const LM_POLL_DEFAULT_FLOOR_MS = 30_000;
 
 export function effectiveLmPollIntervalMs(): number {
@@ -88,6 +97,14 @@ export function effectiveLmDashPowermetricsIntervalMs(): number {
 
 export function effectiveLmDashPowermetricsFan(): "off" | "on" | "auto" {
   return tri(loadServerPrefs().telemetry?.lmDashPowermetricsFan, env.LM_DASH_POWERMETRICS_FAN);
+}
+
+export function effectiveLmDashIsmc(): "off" | "on" | "auto" {
+  return tri(undefined, env.LM_DASH_ISMC);
+}
+
+export function effectiveLmDashIsmcIntervalMs(): number {
+  return num(env.LM_DASH_ISMC_INTERVAL_MS, 5000, 300_000, 25_000);
 }
 
 export function effectiveLmDashMacmon(): "off" | "on" | "auto" {
@@ -134,6 +151,8 @@ export function getTelemetrySamplingConfig(): TelemetrySamplingConfig {
     lmDashPowermetrics: effectiveLmDashPowermetrics(),
     lmDashPowermetricsIntervalMs: effectiveLmDashPowermetricsIntervalMs(),
     lmDashPowermetricsFan: effectiveLmDashPowermetricsFan(),
+    lmDashIsmc: effectiveLmDashIsmc(),
+    lmDashIsmcIntervalMs: effectiveLmDashIsmcIntervalMs(),
     lmDashMacmon: effectiveLmDashMacmon(),
     lmDashMacmonIntervalMs: effectiveLmDashMacmonIntervalMs(),
     lmDashMacmonSampleMs: effectiveLmDashMacmonSampleMs(),
@@ -141,6 +160,7 @@ export function getTelemetrySamplingConfig(): TelemetrySamplingConfig {
     lmDashMacmonUrl: effectiveLmDashMacmonUrl(),
     lmDashPowermetricsPath: env.LM_DASH_POWERMETRICS_PATH?.trim() || undefined,
     lmDashMacmonPath: env.LM_DASH_MACMON_PATH?.trim() || undefined,
+    lmDashIsmcPath: env.LM_DASH_ISMC_PATH?.trim() || undefined,
     cacheLogIngest: effectiveLmDashCacheLogIngest(),
   };
 }

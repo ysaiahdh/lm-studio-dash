@@ -12,6 +12,7 @@ export function getDb(): Database.Database {
   fs.mkdirSync(path.dirname(resolved), { recursive: true });
   const db = new Database(resolved);
   db.pragma("journal_mode = WAL");
+  db.pragma(`busy_timeout = ${Math.max(0, env.SQLITE_BUSY_TIMEOUT_MS)}`);
   migrate(db);
   dbSingleton = db;
   return dbSingleton;
@@ -208,6 +209,10 @@ export type MetricSampleRow = {
   hw_cpu_temp_c?: number | null;
   /** GPU die temp (°C) from macmon-style telemetry when available. */
   hw_gpu_temp_c?: number | null;
+  /** VRAM or framebuffer usage from `si.graphics()` primary controller when exposed (often null on Apple Silicon). */
+  gpu_mem_used_bytes?: number | null;
+  /** VRAM capacity from the same controller (`memoryTotal` / `vram` in MiB/MB from systeminformation). */
+  gpu_mem_total_bytes?: number | null;
   /** Estimated power flowing into the battery pack (W), when current telemetry is valid. */
   batt_power_in_w?: number | null;
   /** Estimated power drawn from the battery pack (W), when current telemetry is valid. */
@@ -225,9 +230,10 @@ export function insertMetricSample(db: Database.Database, row: MetricSampleRow):
       power_platform_watts, power_cpu_watts, power_gpu_watts,
       active_models_json, primary_loaded_model, loaded_model_count, gpu_controllers_json,
       hw_cpu_temp_c, hw_gpu_temp_c,
+      gpu_mem_used_bytes, gpu_mem_total_bytes,
       batt_power_in_w, batt_power_out_w,
       ps_json, models_json, lm_api_ok)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     Date.now(),
     row.cpu_percent,
@@ -252,6 +258,8 @@ export function insertMetricSample(db: Database.Database, row: MetricSampleRow):
     row.gpu_controllers_json ?? null,
     row.hw_cpu_temp_c ?? null,
     row.hw_gpu_temp_c ?? null,
+    row.gpu_mem_used_bytes ?? null,
+    row.gpu_mem_total_bytes ?? null,
     row.batt_power_in_w ?? null,
     row.batt_power_out_w ?? null,
     row.ps_json,

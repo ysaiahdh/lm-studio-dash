@@ -137,6 +137,8 @@ function ensureMetricSampleColumns(db: Database.Database): void {
   add("batt_power_in_w", "REAL");
   add("batt_power_out_w", "REAL");
   add("disk_total_bytes", "INTEGER");
+  add("gpu_mem_used_bytes", "INTEGER");
+  add("gpu_mem_total_bytes", "INTEGER");
 }
 
 function completionColumnNames(db: Database.Database): Set<string> {

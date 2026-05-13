@@ -39,4 +39,28 @@ describe("extractLoadedModelsFromPs", () => {
     expect(r.loaded_model_count).toBe(1);
     expect(r.primary_loaded_model).toBe("quantized-gemma-2b");
   });
+
+  it("merges HF-style modelKey with unrelated disk leaf when lms ls ties them (matches Models page)", () => {
+    const ps = {
+      loaded: [
+        {
+          modelKey: "mlx-community/quantized-gemma-2b",
+          path: "/disk/custom-name.gguf",
+        },
+      ],
+    };
+    const ls = [
+      {
+        path: "/disk/custom-name.gguf",
+        modelKey: "quantized-gemma-2b",
+        publisher: "mlx-community",
+      },
+    ];
+    const withoutLs = extractLoadedModelsFromPs(ps, null);
+    expect(withoutLs.loaded_model_count).toBe(2);
+
+    const withLs = extractLoadedModelsFromPs(ps, ls);
+    expect(withLs.loaded_model_count).toBe(1);
+    expect(withLs.primary_loaded_model).toBe("/disk/custom-name.gguf");
+  });
 });

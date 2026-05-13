@@ -24,7 +24,6 @@ export async function sampleDarwinPowermetricsFanRpmMax(
   cfg: TelemetrySamplingConfig
 ): Promise<number | null> {
   if (!isAppleSiliconHost()) return null;
-  if (cfg.lmDashPowermetrics === "off") return null;
   if (cfg.lmDashPowermetricsFan === "off") return null;
 
   const now = Date.now();
@@ -62,7 +61,7 @@ export async function sampleDarwinPowermetricsFanRpmMax(
       if (!loggedFanHint) {
         loggedFanHint = true;
         console.warn(
-          "[lm-dash] Fan RPM via powermetrics SMC needs root (same as package power). Set LM_DASH_POWERMETRICS_FAN=off to silence, or run the server with sudo / grant powermetrics."
+          "[lm-dash] Fan RPM via powermetrics SMC needs root. On recent macOS, `-s smc` may be unavailable; prefer `brew install ismc` and LM_DASH_ISMC=auto. Set LM_DASH_POWERMETRICS_FAN=off to silence powermetrics fan passes."
         );
       }
     }

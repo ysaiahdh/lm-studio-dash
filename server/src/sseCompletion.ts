@@ -1,4 +1,5 @@
 import { getDb, insertCompletion, lookupPromptCacheUsedFromLogEvents } from "./db/index.js";
+import { effectiveProxyConversationIdForInsert } from "./proxyCompletionBody.js";
 import { enqueueCompletionWrite } from "./completionWriteQueue.js";
 
 function readNum(v: unknown): number | null {
@@ -92,16 +93,28 @@ export function extractTpsFromOpenAiStyleChunk(chunk: Record<string, unknown>): 
   return null;
 }
 
-/** Pull token usage from one OpenAI-style streaming chunk (LM Studio adds `stats`). */
-export function extractUsageFromSseChunk(chunk: Record<string, unknown>): ParsedSseUsage | null {
-  const usageRaw = chunk.usage as Record<string, unknown> | undefined;
+/**
+ * One `usage` object from Chat Completions (`prompt_tokens` / …) or Responses API
+ * (`input_tokens` / `output_tokens` / …).
+ */
+function usageObjectToParsed(
+  usageRaw: unknown,
+  chunk: Record<string, unknown>,
+  modelFromNestedResponse?: string
+): ParsedSseUsage | null {
   if (!usageRaw || typeof usageRaw !== "object") return null;
+  const u = usageRaw as Record<string, unknown>;
+  const pick = (snake: string, camel: string) => readNum(u[snake]) ?? readNum(u[camel]);
 
-  const pick = (snake: string, camel: string) =>
-    readNum(usageRaw[snake]) ?? readNum(usageRaw[camel]);
-
-  const pt = pick("prompt_tokens", "promptTokens") ?? 0;
-  let ct = pick("completion_tokens", "completionTokens");
+  const pt =
+    pick("prompt_tokens", "promptTokens") ??
+    readNum(u.input_tokens) ??
+    readNum(u.inputTokens) ??
+    0;
+  let ct =
+    pick("completion_tokens", "completionTokens") ??
+    readNum(u.output_tokens) ??
+    readNum(u.outputTokens);
   const total = pick("total_tokens", "totalTokens");
   if (ct == null && total != null) {
     ct = Math.max(0, total - pt);
@@ -109,12 +122,13 @@ export function extractUsageFromSseChunk(chunk: Record<string, unknown>): Parsed
   if (ct == null) return null;
 
   const tps = extractTpsFromOpenAiStyleChunk(chunk) ?? undefined;
-
-  const model = typeof chunk.model === "string" ? chunk.model : undefined;
+  const model =
+    modelFromNestedResponse ??
+    (typeof chunk.model === "string" ? chunk.model : undefined);
   const totalOut = total != null ? total : pt + ct;
 
   const prompt_cached_tokens =
-    extractPromptCachedTokensFromUsage(usageRaw) ??
+    extractPromptCachedTokensFromUsage(u) ??
     extractPromptCachedTokensFromStats(chunk.stats) ??
     undefined;
 
@@ -128,12 +142,34 @@ export function extractUsageFromSseChunk(chunk: Record<string, unknown>): Parsed
   };
 }
 
+/** Pull token usage from one streaming `data:` JSON (Chat Completions or Responses API). */
+export function extractUsageFromSseChunk(chunk: Record<string, unknown>): ParsedSseUsage | null {
+  const fromRoot = usageObjectToParsed(chunk.usage, chunk);
+  if (fromRoot) return fromRoot;
+  const resp = chunk.response;
+  if (resp && typeof resp === "object") {
+    const r = resp as Record<string, unknown>;
+    const nestedModel = typeof r.model === "string" ? r.model : undefined;
+    const fromNested = usageObjectToParsed(r.usage, chunk, nestedModel);
+    if (fromNested) return fromNested;
+  }
+  return null;
+}
+
 /** LM Studio / OpenAI-style completion identity: prefer native `response_id`, else root `id`. */
 export function pickLmStudioSessionId(chunk: Record<string, unknown>): string | null {
   const rid = chunk.response_id;
   if (typeof rid === "string" && rid.trim()) return rid.trim();
   const id = chunk.id;
   if (typeof id === "string" && id.trim()) return id.trim();
+  const resp = chunk.response;
+  if (resp && typeof resp === "object") {
+    const r = resp as Record<string, unknown>;
+    const nestedRid = r.response_id;
+    if (typeof nestedRid === "string" && nestedRid.trim()) return nestedRid.trim();
+    const nestedId = r.id;
+    if (typeof nestedId === "string" && nestedId.trim()) return nestedId.trim();
+  }
   return null;
 }
 
@@ -158,6 +194,9 @@ function deltaHasStreamedText(delta: Record<string, unknown>): boolean {
 
 /** True when an OpenAI-style SSE JSON line carries streamed model output (not only role / tool scaffolding). */
 export function openAiStyleSseChunkHasStreamedToken(chunk: Record<string, unknown>): boolean {
+  if (chunk.type === "response.output_text.delta") {
+    return typeof chunk.delta === "string" && chunk.delta.length > 0;
+  }
   const choices = chunk.choices;
   if (!Array.isArray(choices) || !choices[0] || typeof choices[0] !== "object") return false;
   const delta = (choices[0] as Record<string, unknown>).delta as Record<string, unknown> | undefined;
@@ -190,7 +229,7 @@ export function consumeSseUtf8ForFirstStreamedToken(
   return false;
 }
 
-/** Incremental SSE parse state: one `JSON.parse` per `data:` line (proxy / chat-stream). */
+/** Incremental SSE parse state: one `JSON.parse` per `data:` line when using line-based ingest; proxy pairs live preview + rollup with a single parse per line. */
 export type SseRollupState = {
   best: ParsedSseUsage | null;
   lastTps: number | null;
@@ -214,6 +253,23 @@ export function mergeParsedSseUsage(prev: ParsedSseUsage, next: ParsedSseUsage):
   };
 }
 
+/** Merge one already-parsed OpenAI-style SSE JSON object into rollup (avoids second `JSON.parse` on proxy hot path). */
+export function ingestSseChunkIntoRollup(
+  chunk: Record<string, unknown>,
+  state: SseRollupState,
+  opts?: { collectAssistant?: boolean }
+): void {
+  const sid = pickLmStudioSessionId(chunk);
+  if (sid && !state.lmStudioSessionId) {
+    state.lmStudioSessionId = sid;
+  }
+  const t = extractTpsFromOpenAiStyleChunk(chunk);
+  if (t != null) state.lastTps = t;
+  const row = extractUsageFromSseChunk(chunk);
+  if (row) state.best = state.best ? mergeParsedSseUsage(state.best, row) : row;
+  if (opts?.collectAssistant) appendAssistantDeltaFromChunk(chunk, state.assistantParts);
+}
+
 /** Merge one complete SSE text line into rollup (`data: …` OpenAI-style JSON). */
 export function ingestSseDataLineIntoRollup(
   line: string,
@@ -229,15 +285,7 @@ export function ingestSseDataLineIntoRollup(
   } catch {
     return;
   }
-  const sid = pickLmStudioSessionId(chunk);
-  if (sid && !state.lmStudioSessionId) {
-    state.lmStudioSessionId = sid;
-  }
-  const t = extractTpsFromOpenAiStyleChunk(chunk);
-  if (t != null) state.lastTps = t;
-  const row = extractUsageFromSseChunk(chunk);
-  if (row) state.best = state.best ? mergeParsedSseUsage(state.best, row) : row;
-  if (opts?.collectAssistant) appendAssistantDeltaFromChunk(chunk, state.assistantParts);
+  ingestSseChunkIntoRollup(chunk, state, opts);
 }
 
 /** Full-buffer fold (single line scan, one parse per `data:` line). */
@@ -262,6 +310,10 @@ export function parsedUsageFromRollup(state: SseRollupState): ParsedSseUsage | n
 }
 
 function appendAssistantDeltaFromChunk(chunk: Record<string, unknown>, parts: string[]): void {
+  if (chunk.type === "response.output_text.delta" && typeof chunk.delta === "string" && chunk.delta.length) {
+    parts.push(chunk.delta);
+    return;
+  }
   const choices = chunk.choices as unknown[] | undefined;
   if (!Array.isArray(choices) || !choices[0] || typeof choices[0] !== "object") return;
   const delta = (choices[0] as Record<string, unknown>).delta as Record<string, unknown> | undefined;
@@ -355,7 +407,11 @@ export function recordCompletionFromSseRollup(
       via_proxy: viaProxy,
       status_code: statusCode,
       path,
-      conversation_id: conversationId ?? undefined,
+      conversation_id: effectiveProxyConversationIdForInsert(
+        viaProxy,
+        conversationId,
+        lmStudioSessionId ?? null
+      ),
       lm_studio_session_id: lmStudioSessionId,
       stream_elapsed_ms:
         streamElapsedMs != null && Number.isFinite(streamElapsedMs) ? streamElapsedMs : null,

@@ -28,6 +28,17 @@ export function effectiveProxySseLineCarryMaxChars(): number {
   return env.PROXY_SSE_LINE_CARRY_MAX_CHARS;
 }
 
+/** Max UTF-8 bytes of one SSE `data:` JSON payload before parse on proxy completion path. */
+export function effectiveProxySseDataJsonMaxBytes(): number {
+  const p = loadServerPrefs().advanced?.proxySseDataJsonMaxBytes;
+  if (typeof p === "number" && Number.isFinite(p)) {
+    const n = Math.floor(p);
+    return Math.min(16_777_216, Math.max(256, n));
+  }
+  const e = env.PROXY_SSE_DATA_JSON_MAX_BYTES;
+  return e > 0 ? e : 524_288;
+}
+
 export function advancedPrefOverrideKeys(): (keyof AdvancedPrefs)[] {
   const a = loadServerPrefs().advanced;
   if (!a) return [];

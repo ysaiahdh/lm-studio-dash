@@ -33,9 +33,10 @@ const envSchema = z
     /** Hardware + SQLite sample cadence. Default 10s limits subprocess / IO churn on laptops under load. */
     SAMPLE_INTERVAL_MS: z.coerce.number().min(500).max(60000).default(10_000),
     /**
-     * Min time between `lms ps` + LM HTTP `/api/v0/models` in the sampler.
-     * When unset, the server uses max(SAMPLE_INTERVAL_MS, 30s) so LM Studio is not hit on every hardware tick.
-     * Hardware rows still insert every SAMPLE_INTERVAL_MS; between LM polls last LM payloads are reused.
+     * Min time between `lms ps --json` runs in the sampler (loaded instances + `active_models_json`).
+     * HTTP `GET /api/v0/models` (catalog blob) is spaced separately (5 min floor in code when healthy).
+     * When unset, uses max(SAMPLE_INTERVAL_MS, 30s) for `lms ps` so LM is not hit every hardware tick.
+     * Hardware rows still insert every SAMPLE_INTERVAL_MS; between polls last payloads are reused.
      */
     LM_POLL_INTERVAL_MS: z.coerce.number().min(500).max(600_000).optional(),
     /**
@@ -65,11 +66,20 @@ const envSchema = z
     /** Override path to powermetrics binary (default /usr/bin/powermetrics). */
     LM_DASH_POWERMETRICS_PATH: z.string().optional(),
     /**
-     * Apple Silicon: optional second `powermetrics -s smc` pass to read fan RPM from SMC text output (root).
-     * off = never; auto|on = try when LM_DASH_POWERMETRICS is not off.
+     * Apple Silicon: optional `powermetrics -s smc` text pass for fan RPM (root; often unavailable on current macOS).
+     * off = never; auto|on = try when LM_DASH_POWERMETRICS_FAN is not off.
      */
-    /** Default `off`: extra SMC fan pass is another root `powermetrics` spawn when main powermetrics is on. */
+    /** Default `off`: optional root `powermetrics` SMC text pass; many macOS versions no longer ship `-s smc`. */
     LM_DASH_POWERMETRICS_FAN: z.enum(["off", "on", "auto"]).default("off"),
+    /**
+     * Apple Silicon: read SMC fan RPM via [iSMC](https://github.com/dkorunic/iSMC) `fans -o json` (`brew install ismc`).
+     * off = never; auto = try when the binary exists; on = always attempt (logs on failure).
+     */
+    LM_DASH_ISMC: z.enum(["off", "on", "auto"]).default("auto"),
+    /** Min milliseconds between `ismc` fan subprocess runs. */
+    LM_DASH_ISMC_INTERVAL_MS: z.coerce.number().min(5000).max(300_000).default(25_000),
+    /** Override path to `ismc` (default: resolve `ismc` on PATH). */
+    LM_DASH_ISMC_PATH: z.string().optional(),
     /**
      * Apple Silicon: merge metrics from `macmon` (brew install macmon) — same sudo-less IOReport/SMC path
      * used by tools like https://mac-stats.com/ (Stats app). `pipe` subprocess or optional HTTP `serve` URL.
@@ -106,6 +116,15 @@ const envSchema = z
      * Proxy SSE: max UTF-8 carry when a line has no newline (defensive cap against pathological streams).
      */
     PROXY_SSE_LINE_CARRY_MAX_CHARS: z.coerce.number().int().min(4096).max(2_097_152).default(262_144),
+    /**
+     * Max UTF-8 bytes of a single SSE `data:` JSON payload before `JSON.parse` on the proxy completion path.
+     * Oversized lines are skipped for rollup/live preview (ordinal still advances). 0 = use default.
+     */
+    PROXY_SSE_DATA_JSON_MAX_BYTES: z.coerce.number().int().min(0).max(16_777_216).default(524_288),
+    /**
+     * SQLite busy handler wait in ms (WAL writer vs readers). Applied on every open; use 0 for no wait (SQLite default).
+     */
+    SQLITE_BUSY_TIMEOUT_MS: z.coerce.number().int().min(0).max(120_000).default(8000),
     /** Pino level: trace|debug|info|warn|error|fatal. Higher verbosity → more request/detail logs. */
     LOG_LEVEL: z
       .enum(["trace", "debug", "info", "warn", "error", "fatal"])

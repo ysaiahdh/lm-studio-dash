@@ -32,6 +32,8 @@
     "test:coverage": "npm run test:coverage -w server"
   },
   "devDependencies": {
-    "concurrently": "^9.1.2"
+    "@vitest/coverage-v8": "^4.1.6",
+    "concurrently": "^9.1.2",
+    "vitest": "^4.1.6"
   }
 }

@@ -1,9 +1,23 @@
-const REPO_PAIR = /^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*$/i;
+const REPO_PAIR = /^[a-zA-Z0-9][a-zA-Z0-9._-]*\/[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
+
+/** One path segment after splitting a `models--…--…` Hub cache folder name on `--`. */
+const HF_CACHE_SEG = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 
 const ORG_BLOCK = new Set(
-  ["models", "hub", "cache", "users", "weights", "downloads", "gguf", ".lmstudio", ".cache"].map((s) =>
-    s.toLowerCase()
-  )
+  [
+    "models",
+    "hub",
+    "cache",
+    "users",
+    "weights",
+    "downloads",
+    "gguf",
+    ".lmstudio",
+    ".cache",
+    "snapshots",
+    "blobs",
+    "refs",
+  ].map((s) => s.toLowerCase()),
 );
 
 function isBlockedOrg(org: string): boolean {
@@ -14,12 +28,32 @@ function hasModelFileName(seg: string): boolean {
   return /\.(gguf|safetensors|bin|json)$/i.test(seg);
 }
 
-/** Strip common GGUF / quant suffixes from a filename stem. */
+/** Strip common GGUF / quant suffixes from a filename stem (not product names like …-MLX-4bit). */
 function stripQuantSuffix(stem: string): string {
   return stem
     .replace(/\.(gguf|safetensors|bin|json)$/i, "")
-    .replace(/[-_](Q\d+[A-Z_]*|IQ\d+[A-Z_]*|fp16|fp32|bf16|8bit|4bit)$/i, "")
+    .replace(/[-_](Q\d+[A-Z_]*|IQ\d+[A-Z_]*|fp16|fp32|bf16)$/i, "")
     .replace(/@[^/]+$/i, "");
+}
+
+/**
+ * `models--org--repo` on disk encodes repo id `org/repo` (slashes in id become extra `--`).
+ * See https://huggingface.co/docs/huggingface_hub/guides/manage-cache
+ */
+function repoIdFromHubModelsCacheFolderSegment(seg: string): string | null {
+  const m = /^models--/i.exec(seg);
+  if (!m) return null;
+  const rest = seg.slice(m[0].length);
+  const parts = rest.split("--").filter(Boolean);
+  if (parts.length < 2) return null;
+  if (!parts.every((p) => HF_CACHE_SEG.test(p))) return null;
+  if (isBlockedOrg(parts[0]!)) return null;
+  return parts.join("/");
+}
+
+/** `https://huggingface.co/org/model` with safe encoding (spaces etc.). */
+export function hfHubModelUrl(repoId: string): string {
+  return `https://huggingface.co/${encodeURI(repoId.trim())}`;
 }
 
 /**
@@ -39,6 +73,11 @@ export function guessHfRepoIdFromPath(input: string): string | null {
   }
 
   const segs = norm.split("/").filter(Boolean);
+  for (const seg of segs) {
+    const fromHub = repoIdFromHubModelsCacheFolderSegment(seg);
+    if (fromHub) return fromHub;
+  }
+
   if (segs.length >= 3 && hasModelFileName(segs[segs.length - 1]!)) {
     const a = stripQuantSuffix(segs[segs.length - 3]!);
     const b = stripQuantSuffix(segs[segs.length - 2]!);
@@ -65,6 +104,7 @@ export function guessHfRepoIdFromModelKey(mk: string): string | null {
   if (!t) return null;
   const fromPath = guessHfRepoIdFromPath(t);
   if (fromPath) return fromPath;
-  if (REPO_PAIR.test(t) && !isBlockedOrg(t.split("/")[0] ?? "")) return t;
+  const bare = t.replace(/@[a-zA-Z0-9._+-]+$/, "");
+  if (REPO_PAIR.test(bare) && !isBlockedOrg(bare.split("/")[0] ?? "")) return bare;
   return null;
 }

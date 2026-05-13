@@ -112,6 +112,15 @@ export function useRuntimeStatus(): RuntimeStatus {
     const portFromWindow = typeof window !== "undefined" ? window.location.port : "";
     const portStr = bindPortNum != null ? String(bindPortNum) : portFromWindow || "—";
     const apiLock = Boolean(config?.mutationsRequireApiKey || config?.requireApiKeyForReads);
+    const readsLocked = Boolean(config?.requireApiKeyForReads);
+    const writesLocked = Boolean(config?.mutationsRequireApiKey);
+    let apiLockLabel = "API: open";
+    if (apiLock) {
+      if (readsLocked && writesLocked) apiLockLabel = "API: key for reads & writes";
+      else if (readsLocked) apiLockLabel = "API: key for reads";
+      else if (writesLocked) apiLockLabel = "API: key for writes";
+      else apiLockLabel = "API: key required";
+    }
     return {
       sampleAgeLabel: formatSampleAgeMs(health?.lastSampleTs),
       bindHost: host,
@@ -121,7 +130,7 @@ export function useRuntimeStatus(): RuntimeStatus {
       lmApiOk: health?.lmApiOk ?? null,
       proxySummary: config?.proxyEnabled ? `on :${config.proxyPort ?? "—"}` : "off",
       samplerLabel: config ? `${config.sampleIntervalMs / 1000}s` : "—",
-      apiLockLabel: apiLock ? "API key enforced" : "Open reads",
+      apiLockLabel,
       apiLock,
     };
   }, [health, config]);

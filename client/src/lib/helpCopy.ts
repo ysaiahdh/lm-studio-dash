@@ -15,22 +15,22 @@ export const help: Record<string, PanelHelpContent> = {
   },
   overviewThroughput: {
     purpose:
-      "Prompt and completion token volume and average throughput for recent windows.",
-    dataSource: "SQLite `completion_observations` via dashboard API.",
+      "Hourly completion-token sparkline for the last 24 hours (same window as the pulse strip).",
+    dataSource: "SQLite `completion_observations` via `GET /api/overview/dashboard`.",
     underTheHood: [
       "Recorded when traffic uses the dashboard HTTP proxy or built-in chat test.",
-      "`GET /api/overview/dashboard` aggregates 1h and 24h.",
+      "Buckets are one hour wide; values are summed completion tokens per hour.",
     ],
   },
   overviewPulse: {
     purpose:
-      "Single-glance counters for traffic, speed, errors, and live proxy buffer depth.",
+      "Tight KPI strip: recent runs, 24h volume and speed, how many models and LM session ids touched completions, plus a 24h telemetry error total.",
     dataSource:
-      "`GET /api/overview/dashboard` plus `GET /api/live/activity` for stream rows.",
+      "`GET /api/overview/dashboard` (completion aggregates + `events` count).",
     underTheHood: [
-      "TPS averages are arithmetic mean over observations in the window (not weighted by tokens).",
-      "Live rows = current proxy SSE ring buffer depth (server-capped).",
-      "Error count = rows returned for the digest (up to 12), not a full 24h total.",
+      "TPS is SQLite `AVG(tps)` over rows in the window (null TPS skipped).",
+      "Distinct models / threads / LM session ids use the same definitions as Activity analytics (`model`, `conversation_id`, `lm_studio_session_id`).",
+      "`errorEvents24h` counts all `http_error` and `lms_error` rows in the last 24h wall window (not filtered by model or path).",
     ],
   },
   overviewPower: {
@@ -151,7 +151,7 @@ export const help: Record<string, PanelHelpContent> = {
   },
   hardwareDieTemp: {
     purpose:
-      "Average CPU and GPU die temperature when Apple Silicon exposes them.",
+      "Average CPU and GPU temperature when Apple Silicon exposes them (macmon SMC/HID averages).",
     dataSource: "AVG(`hw_cpu_temp_c`, `hw_gpu_temp_c`) from `metric_samples`.",
     underTheHood: [
       "Populated from [`macmon`](https://github.com/vladkens/macmon) JSON (`temp.cpu_temp_avg`, `temp.gpu_temp_avg`) — same sudo-less SMC/HID path Stats-style apps use.",
@@ -179,7 +179,32 @@ export const help: Record<string, PanelHelpContent> = {
     underTheHood: [
       "Bucket size scales with span and `maxPoints`.",
       "When `throughputModel` is set, SQL adds `AND model = ?` and ignores the multi-value `models` CSV filter for that request so the series is unambiguous.",
+      "Each bucket includes `avg_ttft_ms` and `ttft_samples` from rows with non-null `time_to_first_token_ms` (SSE TTFT capture).",
     ],
+  },
+  activityTrendsModels: {
+    purpose:
+      "Compare how each model’s workload or average speed moves across the same wall-clock buckets as the throughput chart.",
+    dataSource:
+      "`GET /api/analytics/timeseries-by-model` with `maxPoints` and optional `topModels` (1–12, default 6).",
+    underTheHood: [
+      "Without a `models` filter, the server picks the top N models by total completion tokens in the window, then returns `GROUP BY bucket_ts, TRIM(model)` aggregates.",
+      "With `models` set (Activity scope), every listed model (up to 12) is included; `topModels` is ignored.",
+      "Metrics are computed inside each bucket only (SQLite `AVG` / `SUM` / `COUNT` per bucket and model).",
+    ],
+    caveats:
+      "TTFT averages need streamed rows with `time_to_first_token_ms`; sparse buckets show as gaps.",
+  },
+  activityTrendsSessions: {
+    purpose:
+      "See whether traffic is spread across more LM-assigned completion ids over time, alongside mean decode speed per bucket.",
+    dataSource: "`GET /api/analytics/timeseries-sessions` with the same range and filters as other Activity analytics.",
+    underTheHood: [
+      "`unique_lm_sessions` = `COUNT(DISTINCT TRIM(lm_studio_session_id))` per bucket (empty ids excluded).",
+      "`avg_tps` uses the same conditional average as elsewhere (non-null, non-negative `tps` only).",
+    ],
+    caveats:
+      "Session counts depend on LM Studio returning stable ids in responses; retries can share one id.",
   },
   activityDaily: {
     purpose:
@@ -203,11 +228,28 @@ export const help: Record<string, PanelHelpContent> = {
     caveats:
       "Profile is not normalized by number of distinct weekdays; use it as a coarse clock-hour shape.",
   },
+  activitySessions: {
+    purpose:
+      "Per **LM Studio session id** (`lm_studio_session_id`): summed prompt/output tokens, mean TPS, observation span, and streaming timing when the proxy or dashboard chat path recorded it.",
+    dataSource:
+      "`GET /api/analytics/sessions` (same `from` / `to` / `models` / `viaProxy` / `pathPrefix` as other Activity analytics; optional `limit`, default 150).",
+    underTheHood: [
+      "Sessions are `GROUP BY TRIM(lm_studio_session_id)` over `completion_observations` in the window.",
+      "`avg_ttft_ms` = mean of `time_to_first_token_ms` (first streamed output chunk vs stream start) on SSE completions where detection ran.",
+      "`avg_stream_ms` = mean of `stream_elapsed_ms` (wall time for the full SSE response).",
+      "`wall_span_ms` = `MAX(ts) - MIN(ts)` across rows in the group (telemetry write times, not model runtime).",
+    ],
+    caveats:
+      "Non-streaming JSON completions and older rows have null TTFT / stream columns. Multiple observations sharing one id (retries) are averaged and summed together.",
+  },
   activityModelsTable: {
     purpose:
-      "Per-model workload in the window (observation rows, tokens, average TPS).",
+      "Per-model workload in the window (observation rows, tokens, average TPS, average TTFT when SSE timing was captured).",
     dataSource: "`GET /api/analytics/models`.",
-    underTheHood: ["Grouped SQL on `completion_observations`; `n` counts rows."],
+    underTheHood: [
+      "Grouped SQL on `completion_observations`; `n` counts rows.",
+      "`avg_ttft_ms` averages `time_to_first_token_ms` over rows where it is non-null; `ttft_samples` counts those rows.",
+    ],
   },
   activityCalendar: {
     purpose:
@@ -252,11 +294,12 @@ export const help: Record<string, PanelHelpContent> = {
   },
   activityLeaderboards: {
     purpose:
-      "Top models by total tokens, prompt tokens, completion tokens, or average TPS (min sample threshold).",
+      "Top models by total tokens, prompt tokens, completion tokens, average TPS, or lowest average TTFT (min sample threshold for TPS and TTFT boards).",
     dataSource: "`GET /api/analytics/leaderboards`.",
     underTheHood: [
-      "Four ranked queries over `completion_observations` with the same filter clauses as other Activity analytics.",
+      "Five ranked queries over `completion_observations` with the same filter clauses as other Activity analytics.",
       "Total tokens = sum of `prompt_tokens` + `completion_tokens` per model.",
+      "`topByAvgTtft` ranks models with `AVG(time_to_first_token_ms)` ascending (faster first), requiring at least three rows with non-null TTFT in the window.",
     ],
   },
   infoAbout: {
@@ -311,9 +354,12 @@ export const help: Record<string, PanelHelpContent> = {
   },
   modelsLoad: {
     purpose:
-      "Load a model into LM Studio with optional GPU, context, parallel, TTL, identifier.",
+      "Load a model into LM Studio with optional GPU, context window (compile), parallel, TTL, identifier.",
     dataSource: "Mutations require `X-API-Key` when configured.",
-    underTheHood: ["`lms load …` (flags built server-side from JSON body)."],
+    underTheHood: [
+      "`lms load …` (flags built server-side from JSON body).",
+      "Sampling controls (temperature, seed, max tokens, top‑p, etc.) are not `lms load` flags — configure them in LM Studio after load (Inference tab / chat).",
+    ],
   },
   modelsRemove: {
     purpose:
@@ -345,7 +391,8 @@ export const help: Record<string, PanelHelpContent> = {
     underTheHood: ["Process must be restarted when bind address changes."],
   },
   settingsApiKey: {
-    purpose: "Browser-stored key sent as X-API-Key on each API request.",
+    purpose:
+      "Store the shared secret in this browser so each request can send X-API-Key (or Bearer) to the dashboard server.",
     dataSource:
       "localStorage in this origin; server validates against `API_KEY`.",
     underTheHood: [
@@ -432,6 +479,17 @@ export const help: Record<string, PanelHelpContent> = {
       "A short TTL reduces subprocess churn when the sampler runs often.",
       "Set to `0` to always fetch a fresh `lms ps` (heavier on CPU).",
     ],
+  },
+  telemetryFieldCacheLogIngest: {
+    purpose:
+      "Record MLX / LM Studio prompt-cache reuse lines from `lms log stream` into `cache_log_events` for Activity when HTTP usage omits `cached_tokens`.",
+    dataSource:
+      "`LM_DASH_CACHE_LOG_INGEST` in `.env` (default on); optional `cacheLogIngest` in `server-prefs.json` overrides.",
+    underTheHood: [
+      "Parses NDJSON `server.log` lines for `Prompt cache: using X/Y tokens from cache`.",
+      "Disabling kills the long-running `lms` subprocess immediately.",
+    ],
+    caveats: "Log-derived cache totals are approximate and not filtered by model/path like completion rows.",
   },
   telemetryFieldMetricsJsonMax: {
     purpose:
@@ -547,7 +605,7 @@ export const help: Record<string, PanelHelpContent> = {
   },
   bottomBar: {
     purpose:
-      "Left: tok/s, latest host sample (CPU/GPU/RAM link), loaded models link; on small screens also sample age, bind, LM URL, reachability. Right: proxy, sampler interval, API read-lock. **LMS** (process) lives in the top bar.",
+      "Left: tokens/s, latest host sample (CPU/GPU/RAM link), loaded models link; on small screens also sample age, bind, LM URL, reachability. Right: proxy, sampler interval, API key posture. **LMS** process status is in the header.",
     dataSource:
       "`GET /api/overview/dashboard`; `GET /api/health` and `GET /api/config` for bind, LM URL, proxy, sampler, API lock.",
     underTheHood: [

@@ -15,10 +15,12 @@ import {
 import { apiFetch } from "../lib/api";
 import { isAbortError, toErrMessage } from "../lib/errors";
 import { formatChartAxisTime } from "../lib/format";
+import { ActivityTrendsPanel } from "../components/ActivityTrendsPanel";
 import { PanelHelp } from "../components/PanelHelp";
 import type { PanelHelpContent } from "../components/PanelHelp";
 import { help } from "../lib/helpCopy";
 import { useReportError } from "../context/ErrorToastContext";
+import { Button } from "@/components/ui/button";
 import {
   appendFilterPreset,
   readUiPrefs,
@@ -32,7 +34,14 @@ const PATH_PREFIX_QUICK = [
   "/v1/embeddings",
 ];
 
-type Tab = "summary" | "throughput" | "models" | "leaderboards" | "patterns";
+type Tab =
+  | "summary"
+  | "throughput"
+  | "trends"
+  | "models"
+  | "leaderboards"
+  | "patterns"
+  | "sessions";
 
 type SummaryRow = {
   n: number;
@@ -50,6 +59,15 @@ type SummaryRow = {
   unique_lm_studio_sessions?: number;
   n_with_lm_studio_session_id?: number;
   avg_completion_tokens_per_lm_session?: number | null;
+  n_with_api_cached?: number;
+  sum_api_cached_tokens?: number;
+  sum_prompt_tokens_api_cached?: number;
+  lm_log_cache?: {
+    n_events: number;
+    sum_used: number;
+    sum_budget: number;
+    note?: string;
+  };
 };
 
 type TsRow = {
@@ -59,6 +77,10 @@ type TsRow = {
   avg_tps: number;
   max_tps: number;
   observation_n: number;
+  avg_ttft_ms?: number | null;
+  ttft_samples?: number | null;
+  api_cached_tokens?: number;
+  api_cached_rows?: number;
 };
 
 type ModelRow = {
@@ -67,6 +89,10 @@ type ModelRow = {
   prompt_tokens: number;
   completion_tokens: number;
   avg_tps: number;
+  avg_ttft_ms: number | null;
+  ttft_samples: number;
+  n_with_api_cached?: number;
+  sum_api_cached_tokens?: number;
 };
 
 type CalRow = {
@@ -97,6 +123,7 @@ type Boards = {
   topByPromptTokens: { model: string; prompt_tokens: number; n: number }[];
   topByTotalTokens: { model: string; total_tokens: number; n: number }[];
   topByAvgTps: { model: string; avg_tps: number; n: number }[];
+  topByAvgTtft: { model: string; avg_ttft_ms: number; n: number }[];
 };
 
 type DailyRow = {
@@ -105,6 +132,28 @@ type DailyRow = {
   prompt_tokens: number;
   completion_tokens: number;
 };
+
+type LmSessionAggRow = {
+  lm_studio_session_id: string;
+  n: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  avg_tps: number | null;
+  first_ts: number;
+  last_ts: number;
+  wall_span_ms: number;
+  avg_ttft_ms: number | null;
+  avg_stream_ms: number | null;
+  n_with_api_cached?: number;
+  sum_api_cached_tokens?: number;
+};
+
+function formatMsDur(ms: number | null | undefined): string {
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return "—";
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
+  return `${(ms / 60_000).toFixed(1)} min`;
+}
 
 const CAL_METRIC_OPTIONS: {
   key: CalMetricKey;
@@ -350,7 +399,7 @@ function ActivityCalendarHeatmap({
   );
 }
 
-type LbTab = "total" | "prompt" | "completion" | "tps";
+type LbTab = "total" | "prompt" | "completion" | "tps" | "ttft";
 
 function ActivityLeaderboardList({
   boards,
@@ -449,6 +498,51 @@ function ActivityLeaderboardList({
       </ul>
     );
   }
+  if (tab === "ttft") {
+    const rows = boards.topByAvgTtft;
+    if (rows.length === 0) {
+      return (
+        <p className="muted empty-hint" style={{ marginTop: "0.65rem" }}>
+          No models with at least three TTFT samples in this window. TTFT is
+          recorded on SSE completions when the first output delta is detected.
+        </p>
+      );
+    }
+    const vals = rows.map((r) => Number(r.avg_ttft_ms));
+    const minV = Math.min(...vals);
+    const maxV = Math.max(...vals);
+    const span = Math.max(1e-9, maxV - minV);
+    return (
+      <ul className="activity-leader-list">
+        {rows.map((r, i) => {
+          const ms = Number(r.avg_ttft_ms);
+          const barW = span < 1e-6 ? 100 : (100 * (maxV - ms)) / span;
+          return (
+            <li key={r.model} className="activity-leader-row">
+              <span className="activity-leader-rank">{i + 1}</span>
+              <span className="activity-leader-name" title={r.model}>
+                {r.model}
+              </span>
+              <div className="activity-leader-bar-wrap" aria-hidden>
+                <div
+                  className="activity-leader-bar"
+                  style={{ width: `${barW}%` }}
+                />
+              </div>
+              <div className="activity-leader-stat">
+                <span className="activity-leader-stat-val">
+                  {formatMsDur(ms)}
+                </span>
+                <span className="activity-leader-stat-sub">
+                  {r.n.toLocaleString()} TTFT samples
+                </span>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
   const barMax = Math.max(1, boards.topByAvgTps[0]?.avg_tps ?? 0);
   return (
     <ul className="activity-leader-list">
@@ -479,14 +573,28 @@ function ActivityLeaderboardList({
 }
 
 function rowsToChartData(rows: TsRow[]) {
-  return rows.map((r) => ({
-    label: formatChartAxisTime(r.bucket_ts),
-    prompt: r.prompt_tokens,
-    completion: r.completion_tokens,
-    avgTps: Number(r.avg_tps) || 0,
-    maxTps: Number(r.max_tps) || 0,
-    runs: r.observation_n,
-  }));
+  return rows.map((r) => {
+    const ttftRaw = r.avg_ttft_ms;
+    const ttftN = Number(r.ttft_samples) || 0;
+    const avgTtftMs =
+      ttftRaw != null &&
+      Number.isFinite(Number(ttftRaw)) &&
+      ttftN > 0 &&
+      Number(ttftRaw) >= 0
+        ? Number(ttftRaw)
+        : null;
+    return {
+      label: formatChartAxisTime(r.bucket_ts),
+      prompt: r.prompt_tokens,
+      completion: r.completion_tokens,
+      avgTps: Number(r.avg_tps) || 0,
+      maxTps: Number(r.max_tps) || 0,
+      runs: r.observation_n,
+      avgTtftMs,
+      ttftSamples: ttftN,
+      apiCached: Number(r.api_cached_tokens) || 0,
+    };
+  });
 }
 
 export default function Activity() {
@@ -514,6 +622,7 @@ export default function Activity() {
   const [cal, setCal] = useState<CalRow[]>([]);
 
   const [dailyRows, setDailyRows] = useState<DailyRow[]>([]);
+  const [sessionRows, setSessionRows] = useState<LmSessionAggRow[]>([]);
   const [calMetric, setCalMetric] = useState<CalMetricKey>("completion_tokens");
   const [patternsView, setPatternsView] = useState<"heatmap" | "profile">(
     "heatmap",
@@ -528,6 +637,18 @@ export default function Activity() {
     const from = to - hours * 3600000;
     return { from, to };
   }, [hours]);
+
+  const chartBucketHint = useMemo(() => {
+    const span = Math.max(1, range.to - range.from);
+    const ms = Math.max(60_000, Math.floor(span / 220));
+    if (ms >= 3_600_000) {
+      const h = ms / 3_600_000;
+      const rounded = Math.abs(h - Math.round(h)) < 0.05 ? Math.round(h) : Number(h.toFixed(1));
+      return `~${rounded}h chart buckets`;
+    }
+    if (ms >= 60_000) return `~${Math.round(ms / 60_000)} min chart buckets`;
+    return `~${Math.round(ms / 1000)}s chart buckets`;
+  }, [range.from, range.to]);
 
   const baseQs = useMemo(() => {
     const q = new URLSearchParams({
@@ -546,7 +667,7 @@ export default function Activity() {
       try {
         const tsQ = new URLSearchParams(baseQs);
         tsQ.set("maxPoints", "220");
-        const [s, t, m, b, c, d] = await Promise.all([
+        const [s, t, m, b, c, d, sess] = await Promise.all([
           apiFetch<SummaryRow>(`/api/analytics/summary?${baseQs}`, { signal }),
           apiFetch<{ bucketMs: number; rows: TsRow[] }>(
             `/api/analytics/timeseries?${tsQ}`,
@@ -562,6 +683,10 @@ export default function Activity() {
           apiFetch<{ rows: DailyRow[] }>(`/api/analytics/daily?${baseQs}`, {
             signal,
           }),
+          apiFetch<{ rows: LmSessionAggRow[] }>(
+            `/api/analytics/sessions?${baseQs}`,
+            { signal },
+          ),
         ]);
         setSummary(s);
         setTs(t.rows);
@@ -569,6 +694,7 @@ export default function Activity() {
         setBoards(b);
         setCal(c.rows);
         setDailyRows(d.rows);
+        setSessionRows(sess.rows);
       } catch (e) {
         if (isAbortError(e)) return;
         reportError(toErrMessage(e), { title: "Activity" });
@@ -578,6 +704,7 @@ export default function Activity() {
         setBoards(null);
         setCal([]);
         setDailyRows([]);
+        setSessionRows([]);
       } finally {
         setLoadPending(false);
       }
@@ -697,6 +824,34 @@ export default function Activity() {
     const lmSessionSharePct = n > 0 ? (100 * nWithLmSessionId) / n : 0;
     const promptShare = tt > 0 ? (100 * pt) / tt : 0;
     const completionShare = tt > 0 ? (100 * ct) / tt : 0;
+
+    const nWithApiCached =
+      summary.n_with_api_cached != null &&
+      Number.isFinite(Number(summary.n_with_api_cached))
+        ? Number(summary.n_with_api_cached)
+        : 0;
+    const sumApiCached =
+      summary.sum_api_cached_tokens != null &&
+      Number.isFinite(Number(summary.sum_api_cached_tokens))
+        ? Number(summary.sum_api_cached_tokens)
+        : 0;
+    const sumPtApiCached =
+      summary.sum_prompt_tokens_api_cached != null &&
+      Number.isFinite(Number(summary.sum_prompt_tokens_api_cached))
+        ? Number(summary.sum_prompt_tokens_api_cached)
+        : 0;
+    const apiCacheHitPct =
+      sumPtApiCached > 0 ? (100 * sumApiCached) / sumPtApiCached : null;
+
+    const lc = summary.lm_log_cache;
+    const logEvents =
+      lc && Number.isFinite(Number(lc.n_events)) ? Number(lc.n_events) : 0;
+    const logUsed =
+      lc && Number.isFinite(Number(lc.sum_used)) ? Number(lc.sum_used) : 0;
+    const logBudget =
+      lc && Number.isFinite(Number(lc.sum_budget)) ? Number(lc.sum_budget) : 0;
+    const logCacheHitPct = logBudget > 0 ? (100 * logUsed) / logBudget : null;
+
     return {
       n,
       pt,
@@ -723,6 +878,14 @@ export default function Activity() {
       nWithLmSessionId,
       avgCompTokPerLmSession,
       lmSessionSharePct,
+      nWithApiCached,
+      sumApiCached,
+      sumPtApiCached,
+      apiCacheHitPct,
+      logEvents,
+      logUsed,
+      logBudget,
+      logCacheHitPct,
     };
   }, [summary, ts, heat, hours]);
 
@@ -814,9 +977,9 @@ export default function Activity() {
           <p className="activity-hero-sub">
             Token traffic and model mix from completion rows this dashboard records
             (HTTP 2xx with parsed usage).{" "}
-            <strong>At a glance</strong> and <strong>Scope for charts</strong>{" "}
-            use the same window; set scope below, then open tabs for summary,
-            throughput, models, leaderboards, and patterns.
+            <strong>At a glance</strong> and the filters below share one time window.
+            Set scope there, then open tabs for summary, throughput, trends, models,
+            leaderboards, patterns, and per-session stats.
           </p>
           <span className="activity-hero-window">
             {formatActivityWindow(range.from, range.to)}
@@ -833,7 +996,7 @@ export default function Activity() {
           </div>
           <p className="activity-glance-lede">
             Same roll-up as <strong>Window summary</strong> and every chart tab.
-            Change scope below to reslice history.
+            Tune the filters above to reslice history.
           </p>
         </header>
         {loadPending && !activityDerived ? (
@@ -851,9 +1014,9 @@ export default function Activity() {
         ) : activityDerived ? (
           <div className="activity-glance-row">
             <ActivityKpi
-              label="Recorded rows"
+              label="Completion rows"
               value={activityDerived.n.toLocaleString()}
-              hint={`${activityDerived.runsPerHour.toFixed(1)} / hour · completion_observations`}
+              hint={`${activityDerived.runsPerHour.toFixed(1)} / hour · stored completions`}
             />
             <ActivityKpi
               label="Total tokens"
@@ -863,7 +1026,7 @@ export default function Activity() {
             <ActivityKpi
               label="Output share"
               value={`${activityDerived.completionShare.toFixed(0)}%`}
-              hint={`${activityDerived.ct.toLocaleString()} completion tok`}
+              hint={`${activityDerived.ct.toLocaleString()} completion tokens`}
             />
             <ActivityKpi
               label="Peak / avg TPS"
@@ -879,7 +1042,7 @@ export default function Activity() {
             <ActivityKpi
               label="HTTP error events"
               value={String(activityDerived.httpErr)}
-              hint="events table · same wall window · ignores model/path filters"
+              hint="HTTP errors from server log · same time window · ignores model/path filters"
             />
             <ActivityKpi
               label="Calendar peak"
@@ -890,7 +1053,7 @@ export default function Activity() {
               }
               hint={
                 activityDerived.heatPeakTok > 0
-                  ? `${activityDerived.heatPeakLabel} · completion tok`
+                  ? `${activityDerived.heatPeakLabel} · completion tokens`
                   : "No density in window"
               }
             />
@@ -902,156 +1065,184 @@ export default function Activity() {
         )}
       </section>
 
-      <div className="activity-filter-panel">
-        <header className="activity-filter-head">
-          <div>
-            <h3 className="activity-filter-main-title">Scope for charts</h3>
-            <p className="activity-filter-cue">
-              Time, proxy, path, and models apply to summary and all tabs below.
-            </p>
-          </div>
+      <section
+        className="activity-scope-toolbar"
+        aria-label="Chart scope and filters"
+      >
+        <div className="activity-scope-kicker-row">
+          <p className="activity-scope-kicker">Window & attribution</p>
           <PanelHelp
             content={help.activityFilters}
             label="About analytics filters"
           />
-        </header>
-        <div className="activity-filter-fields">
-          <div className="activity-field">
-            <label htmlFor="activity-window">Window</label>
-            <select
-              id="activity-window"
-              value={hours}
-              onChange={(e) => setHours(Number(e.target.value))}
-            >
-              {[1, 6, 12, 24, 72, 168].map((h) => (
-                <option key={h} value={h}>
-                  Last {h}h
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="activity-field">
-            <label htmlFor="activity-via">Via proxy</label>
-            <select
-              id="activity-via"
-              value={viaProxy}
-              onChange={(e) => setViaProxy(e.target.value as typeof viaProxy)}
-            >
-              <option value="any">Any</option>
-              <option value="true">Proxy only</option>
-              <option value="false">Direct only</option>
-            </select>
-          </div>
-          <div className="activity-field">
-            <label htmlFor="activity-path">Path prefix</label>
-            <input
-              id="activity-path"
-              value={pathPrefix}
-              onChange={(e) => setPathPrefix(e.target.value)}
-              placeholder="/v1/chat/completions"
-            />
-            <div
-              className="path-prefix-chips"
-              role="group"
-              aria-label="Quick path prefixes"
-            >
-              {PATH_PREFIX_QUICK.map((pfx) => (
-                <button
-                  key={pfx}
-                  type="button"
-                  className={
-                    "segment" + (pathPrefix === pfx ? " segment-active" : "")
-                  }
-                  onClick={() => setPathPrefix(pathPrefix === pfx ? "" : pfx)}
+        </div>
+        <div className="activity-scope-rows">
+          <div className="activity-scope-row activity-scope-row--primary">
+            <div className="activity-field activity-field--scope activity-field--time">
+              <label htmlFor="activity-window">Time window</label>
+              <select
+                id="activity-window"
+                value={hours}
+                onChange={(e) => setHours(Number(e.target.value))}
+              >
+                {[1, 6, 12, 24, 72, 168].map((h) => (
+                  <option key={h} value={h}>
+                    Last {h}h
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="activity-field activity-field--scope activity-field--via">
+              <label htmlFor="activity-via">Traffic path</label>
+              <select
+                id="activity-via"
+                value={viaProxy}
+                onChange={(e) =>
+                  setViaProxy(e.target.value as typeof viaProxy)
+                }
+              >
+                <option value="any">Any</option>
+                <option value="true">Proxy only</option>
+                <option value="false">Direct only</option>
+              </select>
+            </div>
+            <div className="activity-field activity-field--scope activity-field--path">
+              <label htmlFor="activity-path">API path prefix</label>
+              <div className="activity-scope-path-wrap">
+                <input
+                  id="activity-path"
+                  value={pathPrefix}
+                  onChange={(e) => setPathPrefix(e.target.value)}
+                  placeholder="/v1/chat/completions"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-describedby="activity-path-hint"
+                />
+                <div
+                  className="activity-path-quick activity-path-quick--inline"
+                  role="group"
+                  aria-label="Common API path prefixes"
                 >
-                  {pfx}
-                </button>
+                  {PATH_PREFIX_QUICK.map((pfx) => (
+                    <button
+                      key={pfx}
+                      type="button"
+                      className={
+                        "activity-path-pill" +
+                        (pathPrefix === pfx ? " activity-path-pill--on" : "")
+                      }
+                      onClick={() =>
+                        setPathPrefix(pathPrefix === pfx ? "" : pfx)
+                      }
+                    >
+                      {pfx}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <p className="activity-path-hint muted" id="activity-path-hint">
+                Quick picks toggle the prefix filter.
+              </p>
+            </div>
+            <details className="activity-model-pick activity-model-pick--toolbar">
+              <summary>
+                <span className="activity-model-pick-title">
+                  Filter to models
+                </span>
+                <span className="activity-model-pick-meta">
+                  {selectedModelSet.size
+                    ? `${selectedModelSet.size} selected`
+                    : "All models"}
+                  <span className="activity-model-pick-dot" aria-hidden>
+                    ·
+                  </span>
+                  {modelOptions.length} in catalog
+                </span>
+              </summary>
+              <div className="activity-model-pick-body">
+                <label className="activity-model-csv">
+                  <span className="activity-model-csv-label">
+                    Comma-separated list
+                  </span>
+                  <input
+                    value={modelsCsv}
+                    onChange={(e) => setModelsCsv(e.target.value)}
+                    placeholder="Leave empty for all models"
+                  />
+                </label>
+                <div className="activity-model-grid">
+                  {modelOptions.map((m) => (
+                    <label key={m}>
+                      <input
+                        type="checkbox"
+                        checked={selectedModelSet.has(m)}
+                        onChange={() => toggleModel(m)}
+                      />
+                      <span className="activity-model-name" title={m}>
+                        {m}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                <div className="activity-model-actions">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setModelsCsv("")}
+                  >
+                    Clear selection
+                  </Button>
+                </div>
+              </div>
+            </details>
+            <p className="activity-scope-bucket-hint muted" title="Matches throughput / trends bucket sizing (maxPoints 220).">
+              {chartBucketHint}
+            </p>
+          </div>
+          <div className="activity-scope-row activity-scope-row--presets">
+            <div className="activity-preset-chips">
+              <span className="activity-preset-heading">Presets</span>
+              {filterPresets.map((p) => (
+                <span key={p.id} className="filter-preset-chip">
+                  <button type="button" onClick={() => applyPreset(p)}>
+                    {p.name}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Remove preset ${p.name}`}
+                    onClick={() => {
+                      removeFilterPreset(p.id);
+                      setFilterPresets(readUiPrefs().filterPresets);
+                    }}
+                  >
+                    ×
+                  </button>
+                </span>
               ))}
             </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                const name = window.prompt("Name for this filter set");
+                if (!name?.trim()) return;
+                appendFilterPreset({
+                  name: name.trim(),
+                  hours,
+                  viaProxy,
+                  modelsCsv,
+                  pathPrefix,
+                });
+                setFilterPresets(readUiPrefs().filterPresets);
+              }}
+            >
+              Save preset
+            </Button>
           </div>
         </div>
-        <details className="activity-model-pick">
-          <summary>
-            Models filter ·{" "}
-            {selectedModelSet.size
-              ? `${selectedModelSet.size} in CSV`
-              : "all models"}{" "}
-            · {modelOptions.length} known names
-          </summary>
-          <label style={{ display: "block", marginBottom: "0.45rem" }}>
-            <span className="muted" style={{ fontSize: "0.72rem" }}>
-              Comma-separated (advanced)
-            </span>
-            <input
-              value={modelsCsv}
-              onChange={(e) => setModelsCsv(e.target.value)}
-              placeholder="leave empty for all"
-              style={{ marginTop: "0.2rem" }}
-            />
-          </label>
-          <div className="activity-model-grid">
-            {modelOptions.map((m) => (
-              <label key={m}>
-                <input
-                  type="checkbox"
-                  checked={selectedModelSet.has(m)}
-                  onChange={() => toggleModel(m)}
-                  style={{ width: "auto", marginTop: "0.15rem" }}
-                />
-                <span style={{ wordBreak: "break-all" }} title={m}>
-                  {m}
-                </span>
-              </label>
-            ))}
-          </div>
-          <div className="row" style={{ marginTop: "0.45rem" }}>
-            <button type="button" onClick={() => setModelsCsv("")}>
-              Clear model filter
-            </button>
-          </div>
-        </details>
-        <div className="filter-preset-row">
-          <span className="muted" style={{ fontSize: "0.78rem" }}>
-            Presets
-          </span>
-          {filterPresets.map((p) => (
-            <span key={p.id} className="filter-preset-chip">
-              <button type="button" onClick={() => applyPreset(p)}>
-                {p.name}
-              </button>
-              <button
-                type="button"
-                aria-label={`Remove preset ${p.name}`}
-                onClick={() => {
-                  removeFilterPreset(p.id);
-                  setFilterPresets(readUiPrefs().filterPresets);
-                }}
-              >
-                ×
-              </button>
-            </span>
-          ))}
-          <button
-            type="button"
-            className="primary"
-            style={{ padding: "0.28rem 0.55rem", fontSize: "0.72rem" }}
-            onClick={() => {
-              const name = window.prompt("Name for this filter set");
-              if (!name?.trim()) return;
-              appendFilterPreset({
-                name: name.trim(),
-                hours,
-                viaProxy,
-                modelsCsv,
-                pathPrefix,
-              });
-              setFilterPresets(readUiPrefs().filterPresets);
-            }}
-          >
-            Save preset
-          </button>
-        </div>
-      </div>
+      </section>
 
       <section
         className="surface-quiet activity-summary-section"
@@ -1275,6 +1466,11 @@ export default function Activity() {
             onClick={setTabTo("throughput")}
           />
           <TabButton
+            active={tab === "trends"}
+            label="Trends"
+            onClick={setTabTo("trends")}
+          />
+          <TabButton
             active={tab === "models"}
             label="Models"
             onClick={setTabTo("models")}
@@ -1288,6 +1484,11 @@ export default function Activity() {
             active={tab === "patterns"}
             label="Patterns"
             onClick={setTabTo("patterns")}
+          />
+          <TabButton
+            active={tab === "sessions"}
+            label="Sessions"
+            onClick={setTabTo("sessions")}
           />
         </div>
       </div>
@@ -1361,6 +1562,77 @@ export default function Activity() {
               <p className="muted empty-hint">
                 No recorded rows in this window for the current filters.
               </p>
+            ) : null}
+          </div>
+
+          <div className="surface-quiet" style={{ marginTop: "1rem" }}>
+            <div className="chart-title-row">
+              <h3 className="activity-card-title">Prompt cache</h3>
+              <PanelHelp
+                content={{
+                  purpose:
+                    "Compare prompt-cache reuse from HTTP usage vs LM Studio log lines.",
+                  dataSource:
+                    "`completion_observations.prompt_cached_tokens` and SQLite `cache_log_events` (from `lms log stream --json`).",
+                  underTheHood: [
+                    "API hit rate uses sums on rows where `prompt_cached_tokens` IS NOT NULL.",
+                    "Log path uses regex on `server.log` JSON `data.content` lines only.",
+                  ],
+                  caveats:
+                    "Log aggregates ignore model/path/viaProxy filters. LM Studio often omits `cached_tokens` in JSON usage.",
+                }}
+                label="About prompt cache metrics"
+              />
+            </div>
+            {activityDerived ? (
+              <ul
+                style={{
+                  margin: "0.85rem 0 0",
+                  paddingLeft: "1.15rem",
+                  color: "var(--text-secondary)",
+                  fontSize: "0.88rem",
+                  lineHeight: 1.55,
+                }}
+              >
+                <li>
+                  <strong style={{ color: "var(--text)" }}>From API usage</strong>{" "}
+                  (filtered):{" "}
+                  {activityDerived.nWithApiCached > 0 ? (
+                    <>
+                      {activityDerived.sumApiCached.toLocaleString()} cached tok across{" "}
+                      {activityDerived.nWithApiCached.toLocaleString()} rows
+                      {activityDerived.apiCacheHitPct != null ? (
+                        <>
+                          {" "}
+                          (~{activityDerived.apiCacheHitPct.toFixed(1)}% of prompt
+                          tok on those rows).
+                        </>
+                      ) : (
+                        "."
+                      )}
+                    </>
+                  ) : (
+                    "no rows with `cached_tokens` in this window (LM Studio often omits the field)."
+                  )}
+                </li>
+                <li>
+                  <strong style={{ color: "var(--text)" }}>From LM Studio logs</strong>{" "}
+                  (same wall window, not scope-filtered):{" "}
+                  {activityDerived.logEvents > 0 ? (
+                    <>
+                      {activityDerived.logUsed.toLocaleString()} /{" "}
+                      {activityDerived.logBudget.toLocaleString()} cache tok (
+                      {activityDerived.logEvents.toLocaleString()} events
+                      {activityDerived.logCacheHitPct != null
+                        ? `, ~${activityDerived.logCacheHitPct.toFixed(1)}% reused`
+                        : ""}
+                      ).
+                    </>
+                  ) : (
+                    "no cache lines recorded yet (ingest runs with the dashboard server; ensure `lms` CLI works)."
+                  )}
+                </li>
+              </ul>
             ) : null}
           </div>
 
@@ -1446,11 +1718,15 @@ export default function Activity() {
         </>
       )}
 
+      {tab === "trends" && (
+        <ActivityTrendsPanel baseQs={baseQs} visible={tab === "trends"} />
+      )}
+
       {tab === "throughput" && (
         <div className="chart-surface chart-card">
           <div className="chart-head">
             <div>
-              <h3 className="activity-card-title">Tokens &amp; TPS</h3>
+              <h3 className="activity-card-title">Tokens, TPS &amp; TTFT</h3>
               <p
                 className="muted"
                 style={{ fontSize: "0.78rem", margin: "0.25rem 0 0" }}
@@ -1458,7 +1734,8 @@ export default function Activity() {
                 Aggregate uses the filter bar (including multi-model CSV).
                 Choosing one model issues a second request with{" "}
                 <code style={{ fontSize: "0.75rem" }}>throughputModel</code> so
-                the series is unambiguous.
+                the series is unambiguous. Avg TTFT (right axis, ms) appears when
+                buckets include streamed completions with timing.
               </p>
             </div>
             <PanelHelp
@@ -1504,7 +1781,7 @@ export default function Activity() {
             <ResponsiveContainer width="100%" height={340}>
               <ComposedChart
                 data={throughputChartData}
-                margin={{ top: 12, right: 18, left: 4, bottom: 4 }}
+                margin={{ top: 12, right: 56, left: 4, bottom: 4 }}
               >
                 <CartesianGrid strokeDasharray="3 3" vertical={false} />
                 <XAxis
@@ -1522,8 +1799,19 @@ export default function Activity() {
                   yAxisId="tps"
                   orientation="right"
                   tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
-                  width={44}
+                  width={40}
                   domain={[0, "auto"]}
+                />
+                <YAxis
+                  yAxisId="ttft"
+                  orientation="right"
+                  tick={{ fill: "var(--chart-axis)", fontSize: 10 }}
+                  width={36}
+                  domain={[0, "auto"]}
+                  offset={44}
+                  tickFormatter={(v) =>
+                    Number(v) >= 1000 ? `${(Number(v) / 1000).toFixed(1)}k` : `${Math.round(Number(v))}`
+                  }
                 />
                 <Tooltip
                   contentStyle={{
@@ -1533,6 +1821,41 @@ export default function Activity() {
                     boxShadow: "var(--shadow-md)",
                   }}
                   labelStyle={{ color: "var(--text)", fontWeight: 650 }}
+                  formatter={(value, name, _item, _i, items) => {
+                    const row = items?.[0]?.payload as
+                      | { ttftSamples?: number }
+                      | undefined;
+                    if (name === "Avg TTFT") {
+                      if (value == null) return ["—", name];
+                      const ms = typeof value === "number" ? value : Number(value);
+                      if (!Number.isFinite(ms)) return ["—", name];
+                      const n = Number(row?.ttftSamples) || 0;
+                      const s = formatMsDur(ms);
+                      return n > 0 ? [`${s} (${n} samples)`, name] : [s, name];
+                    }
+                    if (name === "Avg TPS" || name === "Peak TPS") {
+                      const n = typeof value === "number" ? value : Number(value);
+                      return [Number.isFinite(n) ? n.toFixed(2) : "—", name];
+                    }
+                    if (
+                      name === "Prompt tok" ||
+                      name === "Completion tok"
+                    ) {
+                      const n = typeof value === "number" ? value : Number(value);
+                      return [
+                        Number.isFinite(n) ? n.toLocaleString() : "—",
+                        name,
+                      ];
+                    }
+                    if (name === "API cached tok") {
+                      const n = typeof value === "number" ? value : Number(value);
+                      return [
+                        Number.isFinite(n) ? n.toLocaleString() : "—",
+                        name,
+                      ];
+                    }
+                    return [value as string | number, name];
+                  }}
                 />
                 <Legend wrapperStyle={{ fontSize: "0.78rem" }} />
                 <Area
@@ -1560,6 +1883,17 @@ export default function Activity() {
                   isAnimationActive={false}
                 />
                 <Line
+                  yAxisId="tok"
+                  type="monotone"
+                  dataKey="apiCached"
+                  name="API cached tok"
+                  stroke="#34d399"
+                  strokeWidth={2}
+                  dot={false}
+                  connectNulls
+                  isAnimationActive={false}
+                />
+                <Line
                   yAxisId="tps"
                   type="monotone"
                   dataKey="avgTps"
@@ -1578,6 +1912,17 @@ export default function Activity() {
                   strokeWidth={1.5}
                   strokeDasharray="5 4"
                   dot={false}
+                  isAnimationActive={false}
+                />
+                <Line
+                  yAxisId="ttft"
+                  type="monotone"
+                  dataKey="avgTtftMs"
+                  name="Avg TTFT"
+                  stroke="#22d3ee"
+                  strokeWidth={2}
+                  dot={false}
+                  connectNulls
                   isAnimationActive={false}
                 />
               </ComposedChart>
@@ -1607,7 +1952,9 @@ export default function Activity() {
                     <th>Prompt tok</th>
                     <th>Output tok</th>
                     <th>Share</th>
+                    <th>API cache</th>
                     <th>Avg TPS</th>
+                    <th>Avg TTFT</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1619,6 +1966,19 @@ export default function Activity() {
                             modelsOutTokTotal
                           ).toFixed(1)
                         : "—";
+                    const ttftN = Number(r.ttft_samples) || 0;
+                    const ttftMs =
+                      r.avg_ttft_ms != null &&
+                      Number.isFinite(Number(r.avg_ttft_ms)) &&
+                      ttftN > 0
+                        ? Number(r.avg_ttft_ms)
+                        : null;
+                    const nCached = Number(r.n_with_api_cached) || 0;
+                    const sumCached = Number(r.sum_api_cached_tokens) || 0;
+                    const cacheCell =
+                      nCached > 0
+                        ? `${sumCached.toLocaleString()} tok (${nCached} rows, ${((100 * sumCached) / Math.max(1, r.prompt_tokens)).toFixed(1)}% of prompt)`
+                        : "—";
                     return (
                       <tr key={r.model}>
                         <td title={r.model}>{r.model}</td>
@@ -1626,7 +1986,11 @@ export default function Activity() {
                         <td>{r.prompt_tokens.toLocaleString()}</td>
                         <td>{r.completion_tokens.toLocaleString()}</td>
                         <td>{share === "—" ? "—" : `${share}%`}</td>
+                        <td title="Rows where usage included cached_tokens">{cacheCell}</td>
                         <td>{Number(r.avg_tps).toFixed(1)}</td>
+                        <td title={ttftN > 0 ? `${ttftN} rows with TTFT` : undefined}>
+                          {formatMsDur(ttftMs)}
+                        </td>
                       </tr>
                     );
                   })}
@@ -1674,6 +2038,11 @@ export default function Activity() {
                   active={lbTab === "tps"}
                   label="Avg TPS"
                   onClick={() => setLbTab("tps")}
+                />
+                <TabButton
+                  active={lbTab === "ttft"}
+                  label="Avg TTFT"
+                  onClick={() => setLbTab("ttft")}
                 />
               </div>
               <ActivityLeaderboardList boards={boards} tab={lbTab} />
@@ -1791,6 +2160,102 @@ export default function Activity() {
             </div>
           )}
         </div>
+      )}
+
+      {tab === "sessions" && (
+        <section
+          className="surface-quiet activity-sessions-section"
+          aria-label="LM session statistics"
+        >
+          <div className="chart-title-row">
+            <h3 className="activity-card-title">Per-session activity</h3>
+            <PanelHelp
+              content={help.activitySessions}
+              label="About session stats"
+            />
+          </div>
+          <p
+            className="muted"
+            style={{ fontSize: "0.78rem", margin: "0 0 0.75rem" }}
+          >
+            Rows grouped by LM <code>response_id</code> / root <code>id</code>{" "}
+            stored as <code>lm_studio_session_id</code>. Respects the same scope
+            filters as other charts. TTFT and stream time come from SSE paths
+            when captured; otherwise shown as —.
+          </p>
+          {!summary && loadPending ? (
+            <p className="muted">Loading…</p>
+          ) : sessionRows.length === 0 ? (
+            <p className="muted empty-hint">
+              No session ids in this window (or filters exclude every row). Use
+              the dashboard proxy or Chat with streaming so completions carry an
+              LM session id.
+            </p>
+          ) : (
+            <div style={{ overflowX: "auto" }}>
+              <table className="data-table dense activity-session-table">
+                <thead>
+                  <tr>
+                    <th>Session id</th>
+                    <th>Rows</th>
+                    <th>Prompt tok</th>
+                    <th>Output tok</th>
+                    <th>Avg TPS</th>
+                    <th>Last activity</th>
+                    <th>Wall span</th>
+                    <th>Avg TTFT</th>
+                    <th>Avg stream</th>
+                    <th>API cached</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sessionRows.map((r) => {
+                    const sid = r.lm_studio_session_id;
+                    const sidShort =
+                      sid.length > 40
+                        ? `${sid.slice(0, 22)}…${sid.slice(-12)}`
+                        : sid;
+                    const avgTps = r.avg_tps;
+                    const nCached = Number(r.n_with_api_cached) || 0;
+                    const sumCached = Number(r.sum_api_cached_tokens) || 0;
+                    const cacheCell =
+                      nCached > 0
+                        ? `${sumCached.toLocaleString()} / ${Number(r.prompt_tokens).toLocaleString()} prompt (${nCached} rows)`
+                        : "—";
+                    return (
+                      <tr key={sid}>
+                        <td>
+                          <code
+                            className="activity-session-id"
+                            title={sid}
+                            style={{ fontSize: "0.72rem" }}
+                          >
+                            {sidShort}
+                          </code>
+                        </td>
+                        <td>{Number(r.n).toLocaleString()}</td>
+                        <td>{Number(r.prompt_tokens).toLocaleString()}</td>
+                        <td>{Number(r.completion_tokens).toLocaleString()}</td>
+                        <td>
+                          {avgTps != null && Number.isFinite(Number(avgTps))
+                            ? Number(avgTps).toFixed(2)
+                            : "—"}
+                        </td>
+                        <td>{formatChartAxisTime(Number(r.last_ts))}</td>
+                        <td>{formatMsDur(Number(r.wall_span_ms))}</td>
+                        <td>{formatMsDur(r.avg_ttft_ms)}</td>
+                        <td>{formatMsDur(r.avg_stream_ms)}</td>
+                        <td title="Sum of cached prompt tokens where LM reported them">
+                          {cacheCell}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
       )}
     </div>
   );

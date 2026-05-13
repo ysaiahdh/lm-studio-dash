@@ -67,7 +67,7 @@ export default function StatusBar() {
             <Separator orientation="vertical" className="h-3" />
             <span
               className="shrink-0 whitespace-nowrap"
-              title="Dashboard listen address"
+              title="Listen address for this dashboard"
             >
               <span className="font-semibold text-muted-foreground/90">
                 Bind
@@ -84,7 +84,7 @@ export default function StatusBar() {
                 lmOk === false && "border-destructive/50 text-destructive",
               )}
             >
-              {lmOk === true ? "LM OK" : lmOk === false ? "LM fail" : "LM —"}
+              {lmOk === true ? "LM OK" : lmOk === false ? "LM down" : "LM —"}
             </Badge>
             <span
               className="min-w-0 max-w-[min(28vw,220px)] shrink truncate whitespace-nowrap font-mono text-[0.65rem]"
@@ -108,7 +108,7 @@ export default function StatusBar() {
                   </NavLink>
                 </TooltipTrigger>
                 <TooltipContent side="top" className="max-w-xs text-xs">
-                  Latest host sample. History and gauges on Hardware.
+                  Latest host snapshot. Open Hardware for history and charts.
                 </TooltipContent>
               </Tooltip>
               <Separator orientation="vertical" className="h-3" />
@@ -120,7 +120,7 @@ export default function StatusBar() {
                 <div className="flex shrink-0 cursor-default items-center gap-1 whitespace-nowrap font-mono text-[0.62rem]">
                   <Gauge className="h-3 w-3 text-primary" aria-hidden />
                   <span className="font-semibold text-muted-foreground/90">
-                    Avg tok/s
+                    Avg tokens/s
                   </span>{" "}
                   <span className="tabular-nums text-foreground/90">
                     1h {fmtTps(m?.avgTps1h ?? null)}
@@ -138,15 +138,16 @@ export default function StatusBar() {
               <TooltipContent side="top" className="max-w-xs text-xs">
                 {stripCompact ? (
                   <>
-                    Mean tok/s over the <strong>last hour</strong> only. In
-                    Look &amp; feel, set status bar to <strong>Full</strong> for
-                    24h as well.
+                    Mean completion <strong>tokens per second</strong> for the
+                    last hour only. In Look &amp; feel, set the status bar to{" "}
+                    <strong>Full</strong> to also show the 24-hour value.
                   </>
                 ) : (
                   <>
-                    Mean tok/s from proxy-recorded completions:{" "}
-                    <strong>1h</strong> and <strong>24h</strong> rolling windows.
-                    Same value ≈ similar average load in both.
+                    Mean completion tokens per second from proxy-recorded runs,
+                    over <strong>1h</strong> and <strong>24h</strong> rolling
+                    windows. When both numbers are close, recent load matches the
+                    longer-window average.
                   </>
                 )}
               </TooltipContent>
@@ -170,8 +171,8 @@ export default function StatusBar() {
                 </TooltipTrigger>
                 <TooltipContent side="top" className="max-w-sm text-xs">
                   {m?.loadedCount === 1
-                    ? "One model in the latest snapshot. Full list on Models."
-                    : `${m?.loadedCount ?? 0} loaded; text after the dot is the primary from the snapshot. Details on Models.`}
+                    ? "One model in the latest snapshot. See Models for the full list."
+                    : `${m?.loadedCount ?? 0} loaded; text after the dot is the primary model from the snapshot. Open Models for details.`}
                 </TooltipContent>
               </Tooltip>
             </>

@@ -13,6 +13,7 @@ import {
 import {
   guessHfRepoIdFromPath,
   guessHfRepoIdFromModelKey,
+  hfHubModelUrl,
 } from "../lib/guessHfRepoId";
 import { parseLoadEstimateText } from "../lib/parseLoadEstimate";
 import { copyToClipboard } from "../lib/clipboard";
@@ -27,8 +28,18 @@ import { useReportError, useReportSuccess } from "../context/ErrorToastContext";
 import { toErrMessage } from "../lib/errors";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ClipboardCopy, ClipboardList, Files } from "lucide-react";
 
 const invHelp = help.modelsInventory;
+
+/** Inline CLI name; nowrap avoids awkward line breaks inside <code> in narrow cards */
+function LmsPsCmd() {
+  return (
+    <code className="models-hub-cmd rounded-md bg-muted/55 px-1.5 py-0.5 text-[0.7rem] font-medium text-foreground/90">
+      lms ps
+    </code>
+  );
+}
 const PULL_HASH = "models-pull-dock";
 
 type Tab = "loaded" | "library" | "advanced" | "pull";
@@ -127,6 +138,24 @@ function mergeEstimateIntoForm(
     const cn = curTrim ? Number(curTrim.replace(/,/g, "")) : NaN;
     if (Number.isFinite(pn) && (!curTrim || !Number.isFinite(cn) || pn >= cn)) {
       next.contextLength = String(pn);
+    }
+    // Quantized / local GGUF often compiles to n_ctx below Hub config.json max.
+    if (hfClamp && hfClamp.max > 0 && Number.isFinite(pn) && pn < hfClamp.max) {
+      const floor = hfClamp.min > 0 ? hfClamp.min : 1;
+      const compiledMax = Math.max(floor, Math.round(pn));
+      const prevMaxStr = prev.contextMax.trim();
+      const prevMaxNum = prevMaxStr
+        ? Math.floor(Number(prevMaxStr.replace(/,/g, "")))
+        : NaN;
+      const looksLikeDefaultHfMax =
+        !prevMaxStr ||
+        !Number.isFinite(prevMaxNum) ||
+        prevMaxNum === hfClamp.max;
+      const prevHigherThanCompiled =
+        Number.isFinite(prevMaxNum) && prevMaxNum > compiledMax;
+      if (looksLikeDefaultHfMax || prevHigherThanCompiled) {
+        next.contextMax = String(compiledMax);
+      }
     }
   }
   if (!next.gpu.trim() && parsed.contextLength) {
@@ -392,16 +421,22 @@ export default function Models() {
           hfAppliedBoundsForRepo.current = fetchRepo;
           const b = res.bounds;
           setLoadForm((f) => {
+            const lo = b.min > 0 ? b.min : 1;
+            const t = f.contextLength.trim();
+            const tn = t ? Math.floor(Number(t.replace(/,/g, ""))) : NaN;
+            const effectiveMax =
+              Number.isFinite(tn) && tn > 0 && tn < b.max
+                ? Math.max(lo, tn)
+                : b.max;
             const next = {
               ...f,
               contextMin: String(b.min),
-              contextMax: String(b.max),
+              contextMax: String(effectiveMax),
             };
-            const t = next.contextLength.trim();
             if (t) {
               const n = Math.floor(Number(t.replace(/,/g, "")));
               if (Number.isFinite(n)) {
-                const c = Math.min(b.max, Math.max(b.min, n));
+                const c = Math.min(effectiveMax, Math.max(lo, n));
                 next.contextLength = String(c);
               }
             }
@@ -729,7 +764,7 @@ export default function Models() {
             Models
           </h2>
           <p className="mt-1 w-full text-pretty text-sm leading-relaxed text-muted-foreground">
-            Loaded state, disk inventory, pulls, and load helpers from{" "}
+            Loaded models, disk inventory, Hugging Face pulls, and load helpers via{" "}
             <code className="rounded bg-muted px-1 py-0.5 text-[0.75rem]">
               lms ps
             </code>
@@ -737,7 +772,7 @@ export default function Models() {
             <code className="rounded bg-muted px-1 py-0.5 text-[0.75rem]">
               lms ls
             </code>
-            , and server-side scans.
+            , plus server-side directory scans.
           </p>
         </div>
         <Button
@@ -801,22 +836,21 @@ export default function Models() {
                     </p>
                   ) : null}
                   {loadedKeys.length > 0 ? (
-                    <p className="muted m-0 text-[0.78rem]">
-                      Use <strong>Copy id</strong> for Codex <code>/model</code>
-                      . Context length is taken from <code>lms ps</code> when
-                      the JSON includes it; otherwise context copy actions stay
-                      disabled. HF repo id is guessed from the model key and
-                      on-disk path; running configuration is the matching{" "}
-                      <code>lms ps</code> object when found.
+            <p className="muted m-0 text-[0.78rem]">
+                      Use <strong>Model id</strong> for tools like Codex{" "}
+                      <code>/model</code>. Context length comes from <LmsPsCmd /> when the JSON
+                      includes it; otherwise context copy actions stay disabled.
+                      The Hugging Face repo id is guessed from the model key and on-disk path.
+                      Running configuration is the matching <LmsPsCmd /> entry when found.
                     </p>
                   ) : null}
                   {loadedKeys.length === 0 ? (
                     <p className="muted text-sm">
-                      Nothing reported from <code>lms ps</code>. Load a model
-                      from On disk or Advanced.
+                      Nothing reported from <LmsPsCmd />. Load a model from{" "}
+                      <strong>On disk</strong> or <strong>Load &amp; tools</strong>.
                     </p>
                   ) : (
-                    <ul className="models-hub-list">
+                    <ul className="models-hub-list models-hub-list--loaded-models">
                       {loadedKeys.map((k) => {
                         const ctx = loadedContextByKey.get(k) ?? null;
                         const repo = hfRepoForLoadedKey(k);
@@ -832,8 +866,9 @@ export default function Models() {
                           }
                         }
                         return (
-                          <li key={k} className="models-hub-row">
-                            <div className="models-hub-row-stack">
+                          <li key={k} className="models-hub-row models-hub-row--loaded">
+                            <div className="models-hub-row-body">
+                              <div className="models-hub-row-stack">
                               <code
                                 className="models-hub-key min-w-0"
                                 title={k}
@@ -841,19 +876,17 @@ export default function Models() {
                                 {k}
                               </code>
                               {ctx != null ? (
-                                <p className="muted m-0 text-[0.72rem]">
-                                  Context (from <code>lms ps</code>):{" "}
+                                <p className="muted m-0 text-[0.72rem] leading-snug">
+                                  Context (from <LmsPsCmd />):{" "}
                                   {ctx.toLocaleString()} tokens
                                 </p>
                               ) : null}
                               {repo ? (
-                                <div className="muted flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.72rem]">
-                                  <span>
-                                    HF guess: <code>{repo}</code>
-                                  </span>
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.72rem]">
                                   <a
                                     className="models-hf-card-link shrink-0"
-                                    href={`https://huggingface.co/${repo}`}
+                                    href={hfHubModelUrl(repo)}
+                                    title={repo}
                                     target="_blank"
                                     rel="noreferrer"
                                   >
@@ -881,7 +914,7 @@ export default function Models() {
                                   </div>
                                   <a
                                     className="models-hf-card-link"
-                                    href={`https://huggingface.co/${hfSum.title}`}
+                                    href={hfHubModelUrl(repo ?? hfSum.title)}
                                     target="_blank"
                                     rel="noreferrer"
                                   >
@@ -889,72 +922,93 @@ export default function Models() {
                                   </a>
                                 </div>
                               ) : null}
-                              <details className="mt-1 rounded-md border border-border/40 bg-muted/10 p-2 text-left">
-                                <summary className="cursor-pointer select-none text-[0.72rem] font-medium text-foreground">
-                                  Running configuration (<code>lms ps</code>)
+                              <details className="models-hub-details mt-1 rounded-lg border border-border/30 bg-muted/[0.05] p-2.5 text-left shadow-none">
+                                <summary className="cursor-pointer select-none text-[0.72rem] font-medium text-muted-foreground transition-colors hover:text-foreground">
+                                  Running configuration (<LmsPsCmd />)
                                 </summary>
                                 {running ? (
-                                  <pre className="mt-2 max-h-[min(50vh,420px)] overflow-auto whitespace-pre-wrap break-all rounded border border-border/40 bg-background/80 p-2 font-mono text-[0.68rem] leading-relaxed text-foreground">
+                                  <pre className="mt-2 max-h-[min(50vh,420px)] overflow-auto whitespace-pre-wrap break-all rounded-md border border-border/25 bg-background/70 p-2.5 font-mono text-[0.68rem] leading-relaxed text-foreground">
                                     {runningJson}
                                   </pre>
                                 ) : (
-                                  <p className="muted mt-2 m-0 text-[0.7rem]">
-                                    No matching object in <code>lms ps</code>{" "}
-                                    JSON for this model (shape varies by LM
-                                    Studio version).
+                                  <p className="muted mt-2 m-0 text-[0.7rem] leading-snug">
+                                    No matching object in <LmsPsCmd /> JSON for
+                                    this model (shape varies by LM Studio
+                                    version).
                                   </p>
                                 )}
                               </details>
                             </div>
-                            <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            </div>
+                            <div
+                              className="models-hub-actions"
+                              role="toolbar"
+                              aria-label={`Actions for ${k.length > 56 ? `${k.slice(0, 54)}…` : k}`}
+                            >
+                              <div className="models-hub-actions-copy">
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  className="h-8 gap-1.5 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+                                  onClick={() => void copyLoadedModelId(k)}
+                                >
+                                  <ClipboardCopy
+                                    className="size-3.5 shrink-0 opacity-70"
+                                    aria-hidden
+                                  />
+                                  Model id
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  className="h-8 gap-1.5 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+                                  disabled={ctx == null}
+                                  title={
+                                    ctx == null
+                                      ? "No context length in lms ps JSON for this model"
+                                      : "Copy context length (tokens) only"
+                                  }
+                                  onClick={() => void copyLoadedContext(k)}
+                                >
+                                  <ClipboardList
+                                    className="size-3.5 shrink-0 opacity-70"
+                                    aria-hidden
+                                  />
+                                  Context
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  className="h-8 gap-1.5 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+                                  disabled={ctx == null}
+                                  title={
+                                    ctx == null
+                                      ? "No context length in lms ps JSON for this model"
+                                      : "Two lines: model id, then context tokens"
+                                  }
+                                  onClick={() =>
+                                    void copyLoadedModelIdAndContext(k)
+                                  }
+                                >
+                                  <Files
+                                    className="size-3.5 shrink-0 opacity-70"
+                                    aria-hidden
+                                  />
+                                  Both
+                                </Button>
+                              </div>
                               <Button
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                className="h-8 shrink-0 text-xs"
-                                onClick={() => void copyLoadedModelId(k)}
-                              >
-                                Copy id
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                className="h-8 shrink-0 text-xs"
-                                disabled={ctx == null}
-                                title={
-                                  ctx == null
-                                    ? "No context length found in lms ps JSON for this model"
-                                    : "Copy token count only"
-                                }
-                                onClick={() => void copyLoadedContext(k)}
-                              >
-                                Copy ctx
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                className="h-8 shrink-0 text-xs"
-                                disabled={ctx == null}
-                                title={
-                                  ctx == null
-                                    ? "No context length found in lms ps JSON for this model"
-                                    : "Two lines: model id, then context tokens"
-                                }
-                                onClick={() =>
-                                  void copyLoadedModelIdAndContext(k)
-                                }
-                              >
-                                Copy both
-                              </Button>
-                              <button
-                                type="button"
-                                className="danger shrink-0"
+                                className="h-8 shrink-0 border-destructive/30 bg-destructive/[0.07] text-xs font-semibold text-destructive hover:bg-destructive/12 hover:text-destructive"
                                 onClick={() => void doUnloadOne(k)}
                               >
                                 Unload
-                              </button>
+                              </Button>
                             </div>
                           </li>
                         );
@@ -1016,13 +1070,11 @@ export default function Models() {
                               </code>
                             </div>
                             {repo && (
-                              <div className="muted flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.72rem]">
-                                <span>
-                                  HF guess: <code>{repo}</code>
-                                </span>
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.72rem]">
                                 <a
                                   className="models-hf-card-link shrink-0"
-                                  href={`https://huggingface.co/${repo}`}
+                                  href={hfHubModelUrl(repo)}
+                                  title={repo}
                                   target="_blank"
                                   rel="noreferrer"
                                 >
@@ -1050,7 +1102,7 @@ export default function Models() {
                                 </div>
                                 <a
                                   className="models-hf-card-link"
-                                  href={`https://huggingface.co/${hfSum.title}`}
+                                  href={hfHubModelUrl(repo ?? hfSum.title)}
                                   target="_blank"
                                   rel="noreferrer"
                                 >
@@ -1131,15 +1183,19 @@ export default function Models() {
                     <span className="muted text-[0.78rem] leading-relaxed">
                       After you enter a model key, an estimate runs automatically
                       (debounced) while you stay on this tab; GPU and{" "}
-                      <strong>target</strong> context length fill when{" "}
-                      <code>lms load --estimate-only</code> output matches common
-                      patterns (target is clamped to HF min/max when loaded).
-                      Parallel defaults to <strong>1</strong> and is not
-                      overwritten by the estimate. Use &quot;Fill from
-                      estimate&quot; for an immediate refresh. If your repo id has
-                      no <code>@quant</code> suffix but <code>lms ls</code> shows
-                      exactly one matching folder with <code>@…</code> on disk,
-                      load/estimate use that full path automatically.
+                      <strong>target</strong> context fill when{" "}
+                      <code>lms load --estimate-only</code> output matches known
+                      patterns. Hugging Face <strong>min/max</strong> come from
+                      upstream <code>config.json</code> and can exceed what a
+                      quantized GGUF compiles to — when the estimate reports a
+                      smaller <code>n_ctx</code> / load line, <strong>max</strong>{" "}
+                      is tightened to match LM Studio. Parallel defaults to{" "}
+                      <strong>1</strong> and is not overwritten by the estimate.
+                      Use &quot;Fill from estimate&quot; for an immediate refresh.
+                      If your repo id has no <code>@quant</code> suffix but{" "}
+                      <code>lms ls</code> shows exactly one matching folder with{" "}
+                      <code>@…</code> on disk, load/estimate use that full path
+                      automatically.
                     </span>
                   }
                 >
@@ -1172,14 +1228,16 @@ export default function Models() {
                         Context (tokens)
                       </p>
                       <p className="text-[0.78rem] leading-snug text-muted-foreground">
-                        <code>lms load</code> uses one{" "}
+                        <code>lms load</code> takes a single{" "}
                         <code>--context-length</code>. <strong>Target</strong>{" "}
                         defaults from <code>lms load --estimate-only</code>{" "}
-                        (debounced on this tab) and is clamped to min/max. When
-                        the model key maps to a Hugging Face repo,{" "}
-                        <strong>min</strong> and <strong>max</strong> are filled
-                        from that repo&apos;s <code>config.json</code> (max
-                        context); you can still edit any field afterward.
+                        (debounced on this tab). When the key maps to a Hugging
+                        Face repo, <strong>min</strong> and <strong>max</strong>{" "}
+                        start from that repo&apos;s <code>config.json</code>; if
+                        the estimate shows a smaller compiled context (typical
+                        for quantized weights), <strong>max</strong> is brought
+                        down so it matches LM Studio instead of the upstream
+                        brochure figure.
                       </p>
                       {resolvedLoadRepo && loadCtxBounds && (
                         <p className="text-[0.72rem] text-muted-foreground">
@@ -1187,9 +1245,10 @@ export default function Models() {
                           <code className="text-[0.7rem]">
                             {resolvedLoadRepo}
                           </code>
-                          : allow {loadCtxBounds.min.toLocaleString()}–
-                          {loadCtxBounds.max.toLocaleString()} tokens (from Hub
-                          config).
+                          : config allows {loadCtxBounds.min.toLocaleString()}–
+                          {loadCtxBounds.max.toLocaleString()} tokens; the form
+                          may show a lower <strong>max</strong> when the load
+                          estimate disagrees (GGUF / runtime cap).
                         </p>
                       )}
                       {resolvedLoadRepo && loadCtxBoundsErr && (
@@ -1241,6 +1300,22 @@ export default function Models() {
                           />
                         </label>
                       </div>
+                    </TonedPanel>
+                    <TonedPanel className="space-y-2 border border-dashed border-border/40 bg-muted/[0.04]">
+                      <p className="mb-0 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                        Sampling &amp; generation
+                      </p>
+                      <p className="m-0 text-[0.78rem] leading-snug text-muted-foreground">
+                        This form mirrors <code>lms load</code> only (GPU offload,
+                        context window compile size, parallel, TTL, identifier).
+                      </p>
+                      <p className="m-0 text-[0.78rem] leading-snug text-muted-foreground">
+                        <strong>Temperature, seed, max response tokens,</strong>{" "}
+                        top‑p, top‑k, penalties, etc. are{" "}
+                        <strong>not</strong> load flags — set them in LM Studio on
+                        the model&apos;s <strong>Inference</strong> tab and/or per
+                        chat after the model is loaded.
+                      </p>
                     </TonedPanel>
                     <label>
                       Parallel predictions

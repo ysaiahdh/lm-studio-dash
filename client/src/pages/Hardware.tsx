@@ -725,14 +725,11 @@ export default function Hardware() {
           <p className="hw-console-kicker">Live host telemetry</p>
           <h1 className="hw-console-title">Hardware console</h1>
           <p className="hw-console-sub">
-            Gauges use the latest sample; <strong>History</strong> charts plot
-            the same metrics in buckets. Use <strong>Window &amp; attribution</strong>{" "}
-            below the charts for span and optional model filter. On Apple Silicon,
-            GPU load and <strong>platform</strong> power (IOReport, not the same as
-            battery pack draw) usually come from <code>macmon</code>; pack in/out
-            uses <code>ioreg</code>. SMC fan RPM often needs root{" "}
-            <code>powermetrics</code>. Memory chart scales to installed RAM when
-            totals are known.
+            Gauges show the latest sample; <strong>History</strong> charts bucket the same metrics over time. Under History, use{" "}
+            <strong>Window &amp; attribution</strong> for the time span and optional model filter.
+            On Apple Silicon, GPU load and <strong>platform</strong> power (IOReport; not the same as battery drain) usually come from{" "}
+            <code>macmon</code>. Pack charge and discharge use <code>ioreg</code>. SMC fan RPM often needs root{" "}
+            <code>powermetrics</code>. The memory chart scales to installed RAM when totals are known.
           </p>
 
           <div className="hw-gauge-grid">
@@ -888,6 +885,83 @@ export default function Hardware() {
 
         <section className="hw-history-section" aria-label="History charts">
           <h2 className="hw-section-label">History</h2>
+          <div
+            className="hw-history-filters"
+            aria-label="Window and attribution"
+          >
+            <div className="hw-history-filters-head">
+              <h3 className="hw-history-filters-title">Window &amp; attribution</h3>
+              <PanelHelp
+                content={help.hardwareCharts}
+                label="Hardware data sources"
+              />
+            </div>
+            <div
+              className="hw-history-filters-controls row"
+              style={{
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: "0.75rem",
+              }}
+            >
+              <label style={{ maxWidth: 220 }}>
+                Time window
+                <select
+                  value={hours}
+                  onChange={(e) => setHours(Number(e.target.value))}
+                >
+                  {[1, 3, 6, 12, 24, 72].map((h) => (
+                    <option key={h} value={h}>
+                      Last {h} hours
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label style={{ minWidth: 200, flex: "1 1 200px" }}>
+                Filter to model (optional)
+                <select
+                  value={modelSelectValue}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (v === "") setModelKey("");
+                    else if (v === "__custom__") {
+                      if (modelPickList.includes(modelKey.trim()))
+                        setModelKey("");
+                    } else setModelKey(v);
+                  }}
+                >
+                  <option value="">All models</option>
+                  {modelPickList.map((m) => (
+                    <option key={m} value={m} title={m}>
+                      {m.length > 72 ? `${m.slice(0, 34)}…${m.slice(-28)}` : m}
+                    </option>
+                  ))}
+                  <option value="__custom__">Custom key…</option>
+                </select>
+                {(modelSelectValue === "__custom__" ||
+                  (modelKey.trim() !== "" &&
+                    !modelPickList.includes(modelKey.trim()))) && (
+                  <input
+                    style={{ marginTop: "0.35rem" }}
+                    value={modelKey}
+                    onChange={(e) => setModelKey(e.target.value)}
+                    placeholder="matches primary or active_models_json"
+                  />
+                )}
+              </label>
+              <span
+                className="muted"
+                style={{ alignSelf: "flex-end", fontSize: "0.85rem" }}
+              >
+                {bucketLabel}
+              </span>
+            </div>
+            {rows.length === 0 && (
+              <p className="muted empty-hint" style={{ marginTop: "0.35rem" }}>
+                No metric buckets in this window yet.
+              </p>
+            )}
+          </div>
           <div className="activity-tablist-wrap">
             <div
               className="segmented"
@@ -1188,10 +1262,10 @@ export default function Hardware() {
           {historyTab === "temp" && hasDieTemp && (
             <div className="chart-surface chart-card">
               <div className="chart-head">
-                <h3 style={{ margin: 0 }}>CPU / GPU die temperature</h3>
+                <h3 style={{ margin: 0 }}>CPU / GPU temperature</h3>
                 <PanelHelp
                   content={help.hardwareDieTemp}
-                  label="About die temperature"
+                  label="About CPU and GPU temperature"
                 />
               </div>
               <span className="chart-kicker">
@@ -1220,7 +1294,7 @@ export default function Hardware() {
                   <Line
                     type="monotone"
                     dataKey="hwCpuTemp"
-                    name="CPU die °C"
+                    name="CPU °C"
                     stroke="#f97316"
                     strokeWidth={2}
                     dot={false}
@@ -1230,7 +1304,7 @@ export default function Hardware() {
                   <Line
                     type="monotone"
                     dataKey="hwGpuTemp"
-                    name="GPU die °C"
+                    name="GPU °C"
                     stroke="#22d3ee"
                     strokeWidth={2}
                     dot={false}
@@ -1451,81 +1525,6 @@ export default function Hardware() {
             </div>
           )}
         </section>
-
-        <div className="card">
-          <div className="chart-title-row">
-            <h3 style={{ margin: 0 }}>Window &amp; attribution</h3>
-            <PanelHelp
-              content={help.hardwareCharts}
-              label="Hardware data sources"
-            />
-          </div>
-          <div
-            className="row"
-            style={{
-              justifyContent: "space-between",
-              flexWrap: "wrap",
-              gap: "0.75rem",
-            }}
-          >
-            <label style={{ maxWidth: 220 }}>
-              Time window
-              <select
-                value={hours}
-                onChange={(e) => setHours(Number(e.target.value))}
-              >
-                {[1, 3, 6, 12, 24, 72].map((h) => (
-                  <option key={h} value={h}>
-                    Last {h} hours
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label style={{ minWidth: 200, flex: "1 1 200px" }}>
-              Filter to model (optional)
-              <select
-                value={modelSelectValue}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (v === "") setModelKey("");
-                  else if (v === "__custom__") {
-                    if (modelPickList.includes(modelKey.trim()))
-                      setModelKey("");
-                  } else setModelKey(v);
-                }}
-              >
-                <option value="">All models</option>
-                {modelPickList.map((m) => (
-                  <option key={m} value={m} title={m}>
-                    {m.length > 72 ? `${m.slice(0, 34)}…${m.slice(-28)}` : m}
-                  </option>
-                ))}
-                <option value="__custom__">Custom key…</option>
-              </select>
-              {(modelSelectValue === "__custom__" ||
-                (modelKey.trim() !== "" &&
-                  !modelPickList.includes(modelKey.trim()))) && (
-                <input
-                  style={{ marginTop: "0.35rem" }}
-                  value={modelKey}
-                  onChange={(e) => setModelKey(e.target.value)}
-                  placeholder="matches primary or active_models_json"
-                />
-              )}
-            </label>
-            <span
-              className="muted"
-              style={{ alignSelf: "flex-end", fontSize: "0.85rem" }}
-            >
-              {bucketLabel}
-            </span>
-          </div>
-          {rows.length === 0 && (
-            <p className="muted empty-hint" style={{ marginTop: "0.75rem" }}>
-              No metric buckets in this window yet.
-            </p>
-          )}
-        </div>
       </div>
     </div>
   );

@@ -6,6 +6,7 @@ import { ThemeProvider } from "./context/ThemeContext";
 import { RuntimeProvider } from "./context/RuntimeContext";
 import { UiPrefsProvider } from "./context/UiPrefsContext";
 import { DashboardStripProvider } from "./context/DashboardStripContext";
+import { DashboardOverviewProvider } from "./context/DashboardOverviewContext";
 import { ErrorToastProvider } from "./context/ErrorToastContext";
 import { SettingsOverlayProvider } from "./context/SettingsOverlayContext";
 import { applyAllUiPrefsToDocument, readUiPrefs } from "./lib/uiPrefs";
@@ -22,17 +23,19 @@ createRoot(document.getElementById("root")!).render(
     <ThemeProvider>
       <RuntimeProvider>
         <UiPrefsProvider>
-          <DashboardStripProvider>
-            <TooltipProvider delayDuration={200}>
-              <ErrorToastProvider>
-                <BrowserRouter>
-                  <SettingsOverlayProvider>
-                    <App />
-                  </SettingsOverlayProvider>
-                </BrowserRouter>
-              </ErrorToastProvider>
-            </TooltipProvider>
-          </DashboardStripProvider>
+          <BrowserRouter>
+            <DashboardOverviewProvider>
+              <DashboardStripProvider>
+                <TooltipProvider delayDuration={200}>
+                  <ErrorToastProvider>
+                    <SettingsOverlayProvider>
+                      <App />
+                    </SettingsOverlayProvider>
+                  </ErrorToastProvider>
+                </TooltipProvider>
+              </DashboardStripProvider>
+            </DashboardOverviewProvider>
+          </BrowserRouter>
         </UiPrefsProvider>
       </RuntimeProvider>
     </ThemeProvider>

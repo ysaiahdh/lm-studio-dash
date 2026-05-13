@@ -58,7 +58,7 @@ export default function Layout() {
                 to="/"
                 end
                 className="flex items-center gap-2 rounded-lg p-1 pr-2 hover:bg-muted"
-                aria-label="LM Studio Control home"
+                aria-label="LM Studio Dash home"
               >
                 <span className="flex h-8 w-8 shrink-0" aria-hidden>
                   <svg
@@ -106,7 +106,7 @@ export default function Layout() {
                     LM Studio
                   </span>
                   <span className="font-display text-sm font-bold tracking-tight">
-                    Control
+                    Dash
                   </span>
                 </span>
               </NavLink>
@@ -232,7 +232,7 @@ export default function Layout() {
         >
           <SheetTitle className="sr-only">Settings</SheetTitle>
           <SheetDescription className="sr-only">
-            Application appearance, API access, server options, and tools.
+            Appearance, API access, server and network options, telemetry, and tools.
           </SheetDescription>
           <Suspense
             fallback={

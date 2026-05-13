@@ -9,15 +9,15 @@ import {
 import { Link } from "react-router-dom";
 import { apiFetch, authHeaders } from "../lib/api";
 import { toErrMessage } from "../lib/errors";
+import { formatChartAxisTime } from "../lib/format";
 import { fetchLmsCatalogAndPs, loadedKeysFromLsPs } from "../lib/lmsLsPs";
 import { canonicalLoadedKey } from "../lib/resolveLmsModelKey";
 import { PanelHelp } from "../components/PanelHelp";
 import { Button } from "@/components/ui/button";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 
-type ChatLine = { role: "user" | "assistant"; content: string };
+type ChatLine = { role: "user" | "assistant" | "system"; content: string };
 
 type TurnMetric = {
   prompt_tokens: number;
@@ -143,8 +143,88 @@ function StatRow({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
+type ChatSessionRow = {
+  kind: "thread" | "lm";
+  id: string;
+  last_ts: number;
+  turn_count: number;
+  model: string | null;
+};
+
+type ChatTurnSnapshot = {
+  id: number;
+  ts: number;
+  model: string | null;
+  messages_json: string;
+  assistant_text: string;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  tps: number | null;
+};
+
+type ChatCompletionRow = {
+  id: number;
+  ts: number;
+  model: string | null;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  tps: number | null;
+  path: string | null;
+  conversation_id?: string | null;
+  lm_studio_session_id?: string | null;
+  stream_elapsed_ms?: number | null;
+  time_to_first_token_ms?: number | null;
+};
+
+type ChatSessionDetail = {
+  kind: "thread" | "lm";
+  id: string;
+  turns: ChatTurnSnapshot[];
+  completions: ChatCompletionRow[];
+};
+
+/** Each snapshot stores the full `messages` array sent for that turn; use the latest row only to avoid duplicates. */
+function transcriptFromTurnSnapshots(turns: ChatTurnSnapshot[]): ChatLine[] {
+  if (!turns.length) return [];
+  const last = turns[turns.length - 1];
+  const out: ChatLine[] = [];
+  try {
+    const raw = JSON.parse(last.messages_json) as unknown;
+    if (Array.isArray(raw)) {
+      for (const item of raw) {
+        if (!item || typeof item !== "object") continue;
+        const o = item as { role?: unknown; content?: unknown };
+        const role = o.role;
+        const content = typeof o.content === "string" ? o.content : "";
+        if (role === "user" || role === "assistant" || role === "system") {
+          out.push({ role, content });
+        }
+      }
+    }
+  } catch {
+    /* skip malformed */
+  }
+  out.push({
+    role: "assistant",
+    content:
+      typeof last.assistant_text === "string" ? last.assistant_text : "",
+  });
+  return out;
+}
+
+function messageBubbleClass(role: ChatLine["role"]) {
+  return cn(
+    "max-w-[min(100%,42rem)] rounded-lg px-3 py-2 text-sm leading-relaxed",
+    role === "user"
+      ? "ml-auto bg-primary text-primary-foreground"
+      : role === "system"
+        ? "mx-auto max-w-[min(100%,36rem)] border border-dashed border-border/60 bg-muted/25 text-muted-foreground"
+        : "mr-auto border border-border bg-background",
+  );
+}
+
 export default function Chat() {
-  const conversationIdRef = useRef(newConversationId());
+  const [conversationId, setConversationId] = useState(() => newConversationId());
   const [model, setModel] = useState("");
   const [loadedKeys, setLoadedKeys] = useState<string[]>([]);
   const [lines, setLines] = useState<ChatLine[]>([]);
@@ -154,6 +234,15 @@ export default function Chat() {
   const [err, setErr] = useState<string | null>(null);
   const [maxTokens, setMaxTokens] = useState(512);
   const [turns, setTurns] = useState<TurnMetric[]>([]);
+  const [sessions, setSessions] = useState<ChatSessionRow[]>([]);
+  const [sessionsPending, setSessionsPending] = useState(false);
+  const [selectedSession, setSelectedSession] = useState<ChatSessionRow | null>(
+    null,
+  );
+  const [sessionDetail, setSessionDetail] = useState<ChatSessionDetail | null>(
+    null,
+  );
+  const [sessionDetailPending, setSessionDetailPending] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   /** Coalesce token deltas to at most one React commit per animation frame. */
@@ -210,6 +299,80 @@ export default function Chat() {
     };
   }, [turns]);
 
+  const loadSessions = useCallback(async () => {
+    setSessionsPending(true);
+    try {
+      const r = await apiFetch<{ sessions: ChatSessionRow[] }>(
+        "/api/chat/sessions?limit=100",
+      );
+      setSessions(r.sessions);
+    } catch (e) {
+      setErr(toErrMessage(e));
+    } finally {
+      setSessionsPending(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSessions();
+  }, [loadSessions]);
+
+  const loadSessionDetail = useCallback(async (row: ChatSessionRow) => {
+    setSessionDetailPending(true);
+    setSessionDetail(null);
+    try {
+      const q = new URLSearchParams({ kind: row.kind, id: row.id });
+      const d = await apiFetch<ChatSessionDetail>(`/api/chat/session?${q}`);
+      setSessionDetail(d);
+    } catch (e) {
+      setErr(toErrMessage(e));
+    } finally {
+      setSessionDetailPending(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!selectedSession) {
+      setSessionDetail(null);
+      return;
+    }
+    void loadSessionDetail(selectedSession);
+  }, [selectedSession, loadSessionDetail]);
+
+  const resumeThreadInComposer = useCallback(() => {
+    if (
+      !selectedSession ||
+      selectedSession.kind !== "thread" ||
+      !sessionDetail
+    )
+      return;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    if (streamFlushRaf.current != null) {
+      cancelAnimationFrame(streamFlushRaf.current);
+      streamFlushRaf.current = null;
+    }
+    streamPendingRef.current = "";
+    setConversationId(selectedSession.id);
+    setLines(transcriptFromTurnSnapshots(sessionDetail.turns));
+    setTurns(
+      sessionDetail.completions.map((c) => ({
+        prompt_tokens: c.prompt_tokens ?? 0,
+        completion_tokens: c.completion_tokens ?? 0,
+        tps: c.tps ?? null,
+      })),
+    );
+    const lastModel =
+      sessionDetail.turns[sessionDetail.turns.length - 1]?.model?.trim();
+    if (lastModel && loadedKeys.includes(lastModel)) setModel(lastModel);
+    setStreaming("");
+    setDraft("");
+    setErr(null);
+    setBusy(false);
+    setSelectedSession(null);
+    setSessionDetail(null);
+  }, [selectedSession, sessionDetail, loadedKeys]);
+
   const startFresh = () => {
     abortRef.current?.abort();
     abortRef.current = null;
@@ -218,13 +381,15 @@ export default function Chat() {
       streamFlushRaf.current = null;
     }
     streamPendingRef.current = "";
-    conversationIdRef.current = newConversationId();
+    setConversationId(newConversationId());
     setLines([]);
     setTurns([]);
     setStreaming("");
     setDraft("");
     setErr(null);
     setBusy(false);
+    setSelectedSession(null);
+    setSessionDetail(null);
   };
 
   const send = async () => {
@@ -256,7 +421,7 @@ export default function Chat() {
           model,
           messages: apiMessages,
           max_tokens: maxTokens,
-          conversation_id: conversationIdRef.current,
+          conversation_id: conversationId,
         }),
       });
       if (!res.ok) {
@@ -344,6 +509,7 @@ export default function Chat() {
         }
         setTurns((prev) => [...prev, merged]);
       }
+      void loadSessions();
     } catch (e) {
       if (streamFlushRaf.current != null) {
         cancelAnimationFrame(streamFlushRaf.current);
@@ -369,6 +535,16 @@ export default function Chat() {
       ? [...lines, { role: "assistant", content: streaming }]
       : lines;
 
+  const threadPreviewLines = useMemo(() => {
+    if (
+      !sessionDetail ||
+      selectedSession?.kind !== "thread" ||
+      !sessionDetail.turns.length
+    )
+      return [];
+    return transcriptFromTurnSnapshots(sessionDetail.turns);
+  }, [sessionDetail, selectedSession?.kind]);
+
   return (
     <div className="flex min-h-0 w-full flex-1 flex-col px-3 py-2 sm:px-4 sm:py-3">
       <section
@@ -382,12 +558,12 @@ export default function Chat() {
               Chat
             </h2>
             <p className="w-full text-pretty text-xs leading-relaxed text-muted-foreground sm:text-sm">
-              OpenAI-style chat via this app. Tokens and TPS below are for this
-              thread only (
+              OpenAI-compatible chat through this app. Token counts and speed below
+              apply to this thread only (
               <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.65rem]">
-                {conversationIdRef.current.slice(0, 8)}…
+                {conversationId.slice(0, 8)}…
               </code>
-              ), not Activity totals.
+              ), not the Activity page totals.
             </p>
           </div>
           <PanelHelp
@@ -400,12 +576,191 @@ export default function Chat() {
               underTheHood: [
                 "`POST /api/lm/chat-stream` forwards to LM with `stream_options.include_usage` when supported.",
                 "Rows use path `/dashboard/chat` and this thread’s `conversation_id`.",
+                "`GET /api/chat/sessions` lists dashboard transcript threads plus LM-only `lm_studio_session_id` groups from telemetry.",
+                "`GET /api/chat/session` returns transcript turns (dashboard) or completion rows (proxy / external clients).",
               ],
             }}
           />
         </header>
 
-        <div className="flex min-h-0 flex-1 flex-col md:flex-row md:items-stretch">
+        <div className="flex min-h-0 flex-1 flex-col lg:flex-row lg:items-stretch">
+          <aside className="flex min-h-0 w-full shrink-0 flex-col border-b border-border/35 bg-muted/5 lg:w-[17.5rem] lg:border-b-0 lg:border-r">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/30 px-3 py-2">
+              <p className="text-[0.65rem] font-semibold uppercase tracking-wider text-muted-foreground">
+                Sessions
+              </p>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-8 px-2 text-xs"
+                disabled={sessionsPending}
+                onClick={() => void loadSessions()}
+              >
+                {sessionsPending ? "…" : "Refresh"}
+              </Button>
+            </div>
+            <div className="min-h-0 max-h-[28vh] flex-1 overflow-y-auto p-2 lg:max-h-none lg:flex-[0.85]">
+              {sessions.length === 0 && !sessionsPending ? (
+                <p className="px-1 py-4 text-center text-xs text-muted-foreground">
+                  No recorded sessions yet.
+                </p>
+              ) : (
+                <div className="flex flex-col gap-1">
+                  {sessions.map((s) => {
+                    const sel =
+                      selectedSession?.kind === s.kind &&
+                      selectedSession?.id === s.id;
+                    return (
+                      <button
+                        key={`${s.kind}:${s.id}`}
+                        type="button"
+                        className={cn(
+                          "rounded-md border px-2 py-2 text-left text-xs transition-colors",
+                          sel
+                            ? "border-primary/45 bg-primary/10"
+                            : "border-transparent hover:bg-muted/45",
+                        )}
+                        onClick={() => setSelectedSession(s)}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={cn(
+                              "shrink-0 rounded px-1 py-0.5 font-mono text-[0.6rem] font-medium",
+                              s.kind === "thread"
+                                ? "bg-sky-500/15 text-sky-800 dark:text-sky-200"
+                                : "bg-amber-500/15 text-amber-900 dark:text-amber-100",
+                            )}
+                          >
+                            {s.kind === "thread" ? "App" : "LM"}
+                          </span>
+                          <span className="min-w-0 truncate text-foreground">
+                            {formatChartAxisTime(s.last_ts)}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 truncate text-[0.65rem] text-muted-foreground">
+                          {(s.model ?? "—").length > 42
+                            ? `${(s.model ?? "—").slice(0, 39)}…`
+                            : (s.model ?? "—")}{" "}
+                          · {s.turn_count}{" "}
+                          {s.kind === "thread" ? "turns" : "calls"}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+            <Separator className="shrink-0 opacity-50" />
+            <div className="flex min-h-0 flex-[1.1] flex-col px-2 py-2">
+              {!selectedSession ? (
+                <p className="py-6 text-center text-[0.7rem] leading-snug text-muted-foreground">
+                  Select a session to preview transcript or proxy traffic.
+                </p>
+              ) : sessionDetailPending ? (
+                <p className="py-8 text-center text-xs text-muted-foreground">
+                  Loading preview…
+                </p>
+              ) : sessionDetail ? (
+                <>
+                  <p className="mb-2 shrink-0 truncate font-mono text-[0.6rem] text-muted-foreground">
+                    {selectedSession.kind === "thread" ? "thread" : "lm"}:
+                    <span className="text-foreground">
+                      {" "}
+                      {selectedSession.id.length > 36
+                        ? `${selectedSession.id.slice(0, 33)}…`
+                        : selectedSession.id}
+                    </span>
+                  </p>
+                  <div className="min-h-0 flex-1 overflow-y-auto rounded-md border border-border/30 bg-background/60 p-2">
+                    {selectedSession.kind === "thread" ? (
+                      threadPreviewLines.length === 0 ? (
+                        <p className="py-4 text-center text-xs text-muted-foreground">
+                          No transcript snapshots for this thread.
+                        </p>
+                      ) : (
+                        <div className="flex flex-col gap-2">
+                          {threadPreviewLines.map((ln, i) => (
+                            <div
+                              key={`pv-${i}`}
+                              className={cn(
+                                messageBubbleClass(ln.role),
+                                "max-w-none text-[0.8rem]",
+                              )}
+                            >
+                              <div className="mb-0.5 text-[0.6rem] font-semibold uppercase tracking-wide opacity-70">
+                                {ln.role}
+                              </div>
+                              <div className="whitespace-pre-wrap break-words">
+                                {ln.content || "…"}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )
+                    ) : sessionDetail.completions.length === 0 ? (
+                      <p className="py-4 text-center text-xs text-muted-foreground">
+                        No completions for this LM session id.
+                      </p>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        {sessionDetail.completions.map((c) => (
+                          <div
+                            key={c.id}
+                            className="rounded border border-border/40 bg-muted/10 px-2 py-1.5 text-[0.7rem] leading-snug"
+                          >
+                            <div className="font-mono text-[0.65rem] text-muted-foreground">
+                              {formatChartAxisTime(c.ts)}
+                              {c.path ? (
+                                <span className="text-foreground">
+                                  {" "}
+                                  · {c.path}
+                                </span>
+                              ) : null}
+                            </div>
+                            <div className="mt-0.5 truncate">
+                              {c.model ?? "—"}
+                            </div>
+                            <div className="mt-0.5 font-mono text-[0.65rem] text-muted-foreground">
+                              in {c.prompt_tokens ?? "—"} / out{" "}
+                              {c.completion_tokens ?? "—"}
+                              {c.tps != null ? ` · ${c.tps.toFixed(1)} t/s` : ""}
+                              {c.stream_elapsed_ms != null
+                                ? ` · ${(c.stream_elapsed_ms / 1000).toFixed(1)}s`
+                                : ""}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  {selectedSession.kind === "thread" ? (
+                    <Button
+                      type="button"
+                      className="mt-2 shrink-0"
+                      size="sm"
+                      variant="secondary"
+                      disabled={!sessionDetail.turns.length}
+                      onClick={resumeThreadInComposer}
+                    >
+                      Open in composer
+                    </Button>
+                  ) : (
+                    <p className="mt-2 shrink-0 text-[0.65rem] leading-snug text-muted-foreground">
+                      LM-only sessions are read-only here (no stored
+                      transcript). Use the proxy path and{" "}
+                      <code className="rounded bg-muted px-0.5">
+                        lm_studio_session_id
+                      </code>{" "}
+                      to correlate.
+                    </p>
+                  )}
+                </>
+              ) : null}
+            </div>
+          </aside>
+
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row md:items-stretch">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <div className="shrink-0 space-y-2 border-b border-border/35 bg-muted/10 px-3 py-2.5 sm:px-4">
               <div className="flex flex-wrap items-end gap-2">
@@ -485,15 +840,7 @@ export default function Chat() {
                   </p>
                 ) : (
                   displayLines.map((ln, i) => (
-                    <div
-                      key={`m-${i}`}
-                      className={cn(
-                        "max-w-[min(100%,42rem)] rounded-lg px-3 py-2 text-sm leading-relaxed",
-                        ln.role === "user"
-                          ? "ml-auto bg-primary text-primary-foreground"
-                          : "mr-auto border border-border bg-background",
-                      )}
-                    >
+                    <div key={`m-${i}`} className={messageBubbleClass(ln.role)}>
                       <div className="mb-1 text-[0.65rem] font-semibold uppercase tracking-wide opacity-70">
                         {ln.role}
                       </div>
@@ -539,7 +886,7 @@ export default function Chat() {
               This conversation
             </p>
             <p className="mb-3 text-[0.7rem] text-muted-foreground">
-              From completion usage in this tab only.
+              From completion usage for the current composer thread.
             </p>
             <div className="rounded-lg border border-border/40 bg-background/90 px-2.5 py-0.5">
               <StatRow label="Assistant turns" value={sessionAgg.turns} />
@@ -572,6 +919,7 @@ export default function Chat() {
               {sessionAgg.lastCompletion ?? "—"} out
             </p>
           </aside>
+          </div>
         </div>
       </section>
     </div>

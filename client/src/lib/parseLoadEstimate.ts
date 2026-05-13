@@ -30,11 +30,32 @@ export function parseLoadEstimateText(text: string): {
     return /^\d+$/.test(n) ? n : undefined;
   };
 
+  /**
+   * LM Studio often prints both a brochure "maximum context" (upstream HF)
+   * and a smaller compiled `n_ctx` for a quantized GGUF. Prefer the value
+   * that reflects the actual load line / engine context, not the largest
+   * number in the blob.
+   */
+  const fromWouldRun = pickInt(
+    /\bWould run:[^\n]*--context-length[= ]\s*(\d[\d,]*)/i,
+  );
+  const fromFlag = pickInt(/--context-length[= ]\s*(\d[\d,]*)/i);
+  const fromNctx = pickInt(/\bn_ctx\s*[:=]\s*(\d[\d,]*)\b/i);
+  const fromCtxToken = pickInt(/\bctx\s*[:=]\s*(\d[\d,]*)\b/i);
+  const fromContextPhrase = pickInt(
+    /\bcontext\s+length\s*[:=]\s*(\d[\d,]*)\b/i,
+  );
+  const fromBrochure =
+    pickInt(/\bmaximum\s+context\s+length\s*[:=]\s*(\d[\d,]*)\b/i) ??
+    pickInt(/\bmax(?:imum)?\s+context\s*[:=]\s*(\d[\d,]*)\b/i);
+
   out.contextLength =
-    pickInt(/\b(?:max(?:imum)?|n_ctx|context)\s*(?:length|size|tokens?)?\s*[:=]\s*(\d[\d,]*)\b/i) ??
-    pickInt(/\bctx[:\s]+(\d[\d,]*)\b/i) ??
-    pickInt(/--context-length[= ](\d+)/i) ??
-    pickInt(/\bcontext\s*length\s+(\d[\d,]*)\b/i);
+    fromWouldRun ??
+    fromFlag ??
+    fromNctx ??
+    fromCtxToken ??
+    fromContextPhrase ??
+    fromBrochure;
 
   out.parallel =
     pickInt(/\bparallel[^\d]{0,32}(\d{1,4})\b/i) ?? pickInt(/--parallel[= ](\d+)/i);

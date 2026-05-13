@@ -45,7 +45,7 @@ export function getPageTitle(pathname: string): string {
       return item.pageTitle;
     }
   }
-  return EXTRA_PAGE_TITLES[pathname] ?? "Dashboard";
+  return EXTRA_PAGE_TITLES[pathname] ?? "LM Studio Dash";
 }
 
 /** Route paths declared in App.tsx (lazy routes under Layout). */

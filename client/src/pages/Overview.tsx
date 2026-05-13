@@ -16,13 +16,16 @@ import {
   YAxis,
 } from "recharts";
 import { apiFetch } from "../lib/api";
-import { isAbortError, toErrMessage } from "../lib/errors";
+import { toErrMessage } from "../lib/errors";
 import { parseActiveModelsJson } from "../lib/activeModels";
 import { coerceNumber, formatBytesGiB, formatBps } from "../lib/format";
 import { ConnectionDetailsDialog } from "../components/ConnectionDetailsDialog";
 import { PanelHelp } from "../components/PanelHelp";
 import { help } from "../lib/helpCopy";
 import { useReportError } from "../context/ErrorToastContext";
+import {
+  useDashboardOverview,
+} from "../context/DashboardOverviewContext";
 import { ActivityFeed } from "../components/dash-ui/ActivityFeed";
 import { ErrorDigest } from "../components/dash-ui/ErrorDigest";
 import { MetricGrid, MetricTile } from "../components/dash-ui/MetricGrid";
@@ -38,36 +41,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-
-type Latest = Record<string, unknown> | null;
-
-type Dashboard = {
-  latest: Latest;
-  completions1h: { n: number; pt: number; ct: number; avg_tps: number };
-  completions24h: { n: number; pt: number; ct: number; avg_tps: number };
-  topModels24h: { model: string; ct: number; n: number }[];
-  recentErrors: { id: number; ts: number; type: string; payload: unknown }[];
-  spark24h: { bucket_ts: number; completion_tokens: number }[];
-  psSummary: unknown;
-  serverStatusText: string;
-  listenHost: string;
-  listenPort: number;
-  lmBaseUrl: string;
-  proxyEnabled: boolean;
-  proxyPort: number | null;
-  sampleIntervalMs: number;
-  livePreviewMode: string;
-};
-
-type LiveActivity = {
-  entries: {
-    model: string;
-    lastTs: number;
-    chunks: number;
-    snippet?: string;
-  }[];
-  mode: string;
-};
 
 function PulseMetric({
   label,
@@ -98,48 +71,11 @@ function PulseMetric({
 
 export default function Overview() {
   const reportError = useReportError();
-  const [dash, setDash] = useState<Dashboard | null>(null);
-  const [live, setLive] = useState<LiveActivity | null>(null);
+  const { dashboard: dash, liveActivity: live } = useDashboardOverview();
   const [showPs, setShowPs] = useState(false);
   const [psData, setPsData] = useState<unknown>(null);
   const [psErr, setPsErr] = useState<string | null>(null);
   const [psLoading, setPsLoading] = useState(false);
-
-  const tick = useCallback(
-    async (signal: AbortSignal) => {
-      try {
-        const [d, l] = await Promise.all([
-          apiFetch<Dashboard>("/api/overview/dashboard", { signal }),
-          apiFetch<LiveActivity>("/api/live/activity", { signal }),
-        ]);
-        setDash(d);
-        setLive(l);
-      } catch (e) {
-        if (isAbortError(e)) return;
-        reportError(toErrMessage(e), { title: "Overview" });
-      }
-    },
-    [reportError],
-  );
-
-  useEffect(() => {
-    const ac = new AbortController();
-    const poll = () => {
-      if (document.hidden) return;
-      void tick(ac.signal);
-    };
-    void poll();
-    const id = setInterval(poll, 10_000);
-    const onVis = () => {
-      if (!document.hidden) void tick(ac.signal);
-    };
-    document.addEventListener("visibilitychange", onVis);
-    return () => {
-      clearInterval(id);
-      document.removeEventListener("visibilitychange", onVis);
-      ac.abort();
-    };
-  }, [tick]);
 
   const loadPs = useCallback(async () => {
     setPsLoading(true);
@@ -184,6 +120,8 @@ export default function Overview() {
 
   const models = dash?.topModels24h ?? [];
   const totalCompletion24h = dash?.completions24h?.ct ?? 0;
+  const c24 = dash?.completions24h;
+  const err24 = dash?.errorEvents24h ?? 0;
   const activeModelsList = useMemo(
     () => parseActiveModelsJson(latest?.active_models_json),
     [latest?.active_models_json],
@@ -212,9 +150,10 @@ export default function Overview() {
   return (
     <div className="overview-bento flex flex-col gap-10 md:gap-11">
       <p className="w-full text-pretty text-sm leading-relaxed text-muted-foreground md:text-[0.95rem]">
-        Completions, throughput, LM health, and latest host sample — short poll.
-        Use <strong>Hardware</strong> or <strong>Activity</strong> for history;{" "}
-        <strong>Models</strong> for disk and load.
+        Snapshot of completions, LM Studio health, and the latest host sample
+        (refreshes about every 10 seconds). Use <strong>Hardware</strong> or{" "}
+        <strong>Activity</strong> for history; use <strong>Models</strong> for
+        disk inventory and load.
       </p>
       <PageSection
         title="Activity pulse"
@@ -225,7 +164,7 @@ export default function Overview() {
       >
         <div className="relative overflow-hidden rounded-2xl border border-border/45 bg-muted/[0.05] p-4 sm:p-5">
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_100%_70%_at_50%_-40%,hsl(var(--primary)/0.08),transparent_50%)]" />
-          <div className="relative grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          <div className="relative grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
             <PulseMetric
               label="1h runs"
               value={dash?.completions1h?.n?.toLocaleString() ?? "—"}
@@ -235,34 +174,39 @@ export default function Overview() {
               value={dash?.completions24h?.n?.toLocaleString() ?? "—"}
             />
             <PulseMetric
-              label="Avg tok/s (1h)"
-              value={`${formatTps(dash?.completions1h?.avg_tps)}`}
-              sub="Mean over observations"
-            />
-            <PulseMetric
-              label="Avg tok/s (24h)"
-              value={`${formatTps(dash?.completions24h?.avg_tps)}`}
-              sub="Mean over observations"
-            />
-            <PulseMetric
-              label="24h prompt tok"
-              value={dash?.completions24h?.pt?.toLocaleString() ?? "—"}
-            />
-            <PulseMetric
-              label="24h output tok"
+              label="24h output tokens"
               value={dash?.completions24h?.ct?.toLocaleString() ?? "—"}
             />
             <PulseMetric
-              label="Live buffer rows"
-              value={(live?.entries?.length ?? 0).toLocaleString()}
-              sub="Proxy SSE snapshot"
+              label="Avg tokens/s (24h)"
+              value={`${formatTps(dash?.completions24h?.avg_tps)}`}
+              sub="Mean over runs in window"
             />
             <PulseMetric
-              label="Errors (recent)"
-              value={(dash?.recentErrors?.length ?? 0).toLocaleString()}
-              sub="Latest batch from 24h window"
+              label="Models used (24h)"
+              value={(c24?.uniq_models ?? 0).toLocaleString()}
+              sub="Distinct model ids"
+            />
+            <PulseMetric
+              label="LM session ids (24h)"
+              value={(c24?.uniq_lm_sessions ?? 0).toLocaleString()}
+              sub="Distinct completion / chatcmpl ids"
             />
           </div>
+          {dash ? (
+            <p className="relative mt-3 text-pretty text-[0.72rem] leading-relaxed text-muted-foreground">
+              <span className="tabular-nums">
+                {(c24?.uniq_conversations ?? 0).toLocaleString()} threads
+              </span>{" "}
+              with <span className="tabular-nums">{err24.toLocaleString()}</span>{" "}
+              telemetry errors in the last 24h (http + LM Studio). Live proxy
+              buffer:{" "}
+              <span className="tabular-nums">
+                {(live?.entries?.length ?? 0).toLocaleString()}
+              </span>{" "}
+              rows.
+            </p>
+          ) : null}
         </div>
       </PageSection>
 
@@ -274,32 +218,6 @@ export default function Overview() {
         emphasis
       >
         <TonedPanel className="space-y-3">
-          <div className="flex flex-wrap gap-x-6 gap-y-2 border-b border-border/35 pb-3 text-sm tabular-nums">
-            <div>
-              <span className="text-muted-foreground">1h runs </span>
-              <strong className="text-foreground">
-                {dash?.completions1h?.n?.toLocaleString() ?? "—"}
-              </strong>
-            </div>
-            <div>
-              <span className="text-muted-foreground">1h out tok </span>
-              <strong className="text-foreground">
-                {dash?.completions1h?.ct?.toLocaleString() ?? "—"}
-              </strong>
-            </div>
-            <div>
-              <span className="text-muted-foreground">24h runs </span>
-              <strong className="text-foreground">
-                {dash?.completions24h?.n?.toLocaleString() ?? "—"}
-              </strong>
-            </div>
-            <div>
-              <span className="text-muted-foreground">24h out tok </span>
-              <strong className="text-foreground">
-                {dash?.completions24h?.ct?.toLocaleString() ?? "—"}
-              </strong>
-            </div>
-          </div>
           {sparkData.length > 1 && (
             <div className="h-[120px] w-full pt-1">
               <ResponsiveContainer width="100%" height="100%">
@@ -337,7 +255,7 @@ export default function Overview() {
                   <Area
                     type="monotone"
                     dataKey="ct"
-                    name="Completion tok / h"
+                    name="Completion tokens / h"
                     stroke="hsl(var(--primary))"
                     fill="url(#sparkCt)"
                     strokeWidth={1.5}

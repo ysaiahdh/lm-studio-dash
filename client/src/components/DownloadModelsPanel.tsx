@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "../lib/api";
 import { streamDownloadSse } from "../lib/sse";
-import { guessHfRepoIdFromModelKey } from "../lib/guessHfRepoId";
+import { guessHfRepoIdFromModelKey, hfHubModelUrl } from "../lib/guessHfRepoId";
 import { PanelHelp } from "./PanelHelp";
 import { help } from "../lib/helpCopy";
 import { useReportError } from "../context/ErrorToastContext";
@@ -81,7 +81,7 @@ function vmFromHfApi(data: Record<string, unknown>): HfCardVm | null {
 
   return {
     id,
-    href: `https://huggingface.co/${encodeURI(id)}`,
+    href: hfHubModelUrl(id),
     pipeline,
     library,
     likes,

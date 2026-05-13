@@ -24,6 +24,7 @@ export type TelemetryEnvDefaults = {
   lmDashMacmonSampleMs: number;
   lmDashMacmonPipeSamples: number;
   retentionDays: number;
+  cacheLogIngest: boolean;
 };
 
 export type TelemetryPrefKey = keyof TelemetryEnvDefaults;
@@ -42,6 +43,7 @@ export type TelemetryFormConfig = {
   lmDashMacmonSampleMs: number;
   lmDashMacmonPipeSamples: number;
   retentionDays: number;
+  cacheLogIngest: boolean;
   telemetryEnvDefaults: TelemetryEnvDefaults;
   telemetryPrefKeys: TelemetryPrefKey[];
 };
@@ -60,6 +62,7 @@ export type TelemetryDraft = {
   lmDashMacmonSampleMs: number;
   lmDashMacmonPipeSamples: number;
   retentionDays: number;
+  cacheLogIngest: boolean;
 };
 
 function draftFromCfg(c: TelemetryFormConfig): TelemetryDraft {
@@ -77,6 +80,7 @@ function draftFromCfg(c: TelemetryFormConfig): TelemetryDraft {
     lmDashMacmonSampleMs: c.lmDashMacmonSampleMs,
     lmDashMacmonPipeSamples: c.lmDashMacmonPipeSamples,
     retentionDays: c.retentionDays,
+    cacheLogIngest: c.cacheLogIngest,
   };
 }
 
@@ -198,6 +202,7 @@ type SectionKey = TelemetryPrefKey;
 
 const SECTION_SAMPLER: SectionKey[] = ["sampleIntervalMs", "lmPollIntervalMs", "lmsPsCacheMs"];
 const SECTION_STORAGE: SectionKey[] = ["metricsJsonMaxChars", "retentionDays"];
+const SECTION_CACHE_LOG: SectionKey[] = ["cacheLogIngest"];
 const SECTION_POWER: SectionKey[] = ["lmDashPowermetrics", "lmDashPowermetricsIntervalMs", "lmDashPowermetricsFan"];
 const SECTION_MACMON: SectionKey[] = [
   "lmDashMacmon",
@@ -423,6 +428,44 @@ export function TelemetrySettingsPanel({
           </TelemetryField>
           <Button type="button" className="font-semibold" onClick={() => void applySection(SECTION_STORAGE, "metrics storage")}>
             Save metrics storage
+          </Button>
+        </CardContent>
+      </Card>
+
+      <Card className="overflow-hidden border-border/45 bg-card/25 shadow-none">
+        <CardHeader className="border-b border-border/35 bg-transparent pb-3">
+          <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">Prompt cache (LM logs)</h2>
+          <CardDescription className="text-xs leading-relaxed sm:text-sm">
+            Subscribes to <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">lms log stream --source server --json</code> and
+            records MLX / LM Studio cache lines into SQLite for Activity analytics when JSON usage omits{" "}
+            <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">cached_tokens</code>.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-6 p-5 pt-6 sm:p-6">
+          <TelemetryField
+            label={
+              <>
+                Ingest prompt-cache log lines
+                <OverrideHint active={pref("cacheLogIngest")} />
+              </>
+            }
+            helpContent={help.telemetryFieldCacheLogIngest}
+            helpLabel="About cache log ingest"
+            hint="Turn off if the `lms` subprocess causes issues on this host. Changes apply immediately (stream is restarted)."
+          >
+            <EnvLine name="LM_DASH_CACHE_LOG_INGEST" def={cfg.telemetryEnvDefaults.cacheLogIngest ? "true" : "false"} />
+            <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-border/50 bg-muted/10 p-3 hover:bg-muted/20">
+              <input
+                type="checkbox"
+                checked={tel.cacheLogIngest}
+                onChange={(e) => setTel((t) => ({ ...t, cacheLogIngest: e.target.checked }))}
+                className="h-4 w-4 rounded border-border"
+              />
+              <span className="text-sm font-medium text-foreground">Enable background cache log ingest</span>
+            </label>
+          </TelemetryField>
+          <Button type="button" className="font-semibold" onClick={() => void applySection(SECTION_CACHE_LOG, "prompt cache log ingest")}>
+            Save prompt cache ingest
           </Button>
         </CardContent>
       </Card>

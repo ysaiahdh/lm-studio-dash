@@ -143,8 +143,8 @@ export default function Logs() {
           Logs
         </h1>
         <p className="mt-2 w-full text-pretty text-sm leading-relaxed text-muted-foreground">
-          Top: <code className="rounded bg-muted px-1 py-0.5">lms log stream</code>
-          . Bottom: this server’s log buffer. Errors still surface as toasts.
+          <strong>LM Studio:</strong> streamed <code className="rounded bg-muted px-1 py-0.5">lms log stream</code> output (authenticated SSE).{" "}
+          <strong>This server:</strong> recent log lines from the dashboard process. Errors still appear as toasts.
         </p>
       </header>
 

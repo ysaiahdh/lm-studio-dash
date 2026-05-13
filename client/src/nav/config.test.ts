@@ -14,12 +14,12 @@ describe("nav config", () => {
 
   it("every App route path resolves to a non-default title", () => {
     for (const path of APP_ROUTE_PATHS) {
-      expect(getPageTitle(path)).not.toBe("Dashboard");
+      expect(getPageTitle(path)).not.toBe("LM Studio Dash");
     }
   });
 
-  it("getPageTitle falls back to Dashboard for unknown paths", () => {
-    expect(getPageTitle("/does-not-exist")).toBe("Dashboard");
+  it("getPageTitle falls back to app name for unknown paths", () => {
+    expect(getPageTitle("/does-not-exist")).toBe("LM Studio Dash");
   });
 
   it("maps legacy /settings URL to Settings title", () => {

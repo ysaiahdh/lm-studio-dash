@@ -51,6 +51,7 @@ type Config = {
   lmDashMacmonSampleMs: number;
   lmDashMacmonPipeSamples: number;
   retentionDays: number;
+  cacheLogIngest: boolean;
   telemetryEnvDefaults: TelemetryEnvDefaults;
   telemetryPrefKeys: (keyof TelemetryEnvDefaults)[];
   proxyEnabled: boolean;
@@ -74,6 +75,12 @@ type Config = {
   themeMode: "system" | "light" | "dark";
   resolvedLmsBinary: string;
   livePreviewMode: "metadata" | "redacted" | "full";
+  dbPath: string;
+  corsOrigin: string;
+  diskCheckPath: string | null;
+  powermetricsPath: string | null;
+  macmonPath: string | null;
+  lmsPath: string | null;
 };
 
 const inputClass =
@@ -378,15 +385,15 @@ export function SettingsPanel() {
       <div className="relative space-y-10">
         <header className="space-y-2">
           <p className="font-display text-[0.65rem] font-bold uppercase tracking-[0.22em] text-primary/90">
-            Control plane
+            Configuration
           </p>
           <h1 className="font-display text-3xl font-bold tracking-tight text-foreground md:text-[2.35rem]">
             Settings
           </h1>
           <p className="w-full text-pretty text-sm leading-relaxed text-muted-foreground md:text-[0.95rem]">
-            Browser UI prefs, access keys, and server wiring to LM Studio,
-            SQLite, and collectors. Most values persist locally unless labeled
-            server-side.
+            Browser preferences, access keys, and how this app connects to LM Studio,
+            SQLite, and hardware collectors. Values stay in this browser unless noted
+            as server-side.
           </p>
         </header>
 
@@ -453,8 +460,9 @@ export function SettingsPanel() {
                       Appearance
                     </h2>
                     <CardDescription className="mt-1 text-xs leading-relaxed sm:text-sm">
-                      Theme, typography scale, motion, and layout density stay
-                      on this device unless synced with an API key.
+                      Theme, type size, motion, and layout density. Theme can sync to
+                      the server when an API key is saved; other choices stay in this
+                      browser.
                     </CardDescription>
                   </div>
                   <PanelHelp
@@ -482,7 +490,7 @@ export function SettingsPanel() {
                 <Separator />
                 <Field
                   label="UI density"
-                  hint="Controls padding and gaps across cards and the main column — stored in localStorage."
+                  hint="Padding and spacing for cards and the main column. Stored in this browser only."
                 >
                   <Segmented<UiDensity>
                     aria-label="UI density"
@@ -513,7 +521,7 @@ export function SettingsPanel() {
                 <Separator />
                 <Field
                   label="Status bar metrics"
-                  hint="Controls how much live data from /api/overview/dashboard appears in the bottom status bar. Hidden stops polling entirely. Compact shows less detail there."
+                  hint="How much live data appears in the bottom status bar (from /api/overview/dashboard). Hidden stops polling that strip. Compact shows fewer chips."
                 >
                   <Segmented<ShellStripMode>
                     aria-label="Status bar metrics density"
@@ -600,7 +608,7 @@ export function SettingsPanel() {
               <CardContent className="space-y-4 p-5 pt-6 sm:p-6">
                 <Field
                   label="Key"
-                  hint="When the server has API_KEY set, mutations need a matching key unless you use loopback or private LAN auto-injection (see .env.example). With no API_KEY on the server, mutations are open — use a firewall."
+                  hint="When the server sets API_KEY, requests need a matching key unless you use loopback or trusted-LAN auto-injection (see .env.example). With no API_KEY on the server, protect the port with a firewall."
                 >
                   <input
                     type="password"
@@ -629,9 +637,8 @@ export function SettingsPanel() {
                       Live preview privacy
                     </h2>
                     <CardDescription className="mt-1 text-xs leading-relaxed sm:text-sm">
-                      Controls how much streamed completion text is retained for
-                      the Overview strip when traffic flows through the
-                      dashboard proxy.
+                      How much streamed completion text is kept for the Overview live
+                      strip when traffic uses the dashboard proxy.
                     </CardDescription>
                   </div>
                   <PanelHelp
@@ -1040,6 +1047,43 @@ export function SettingsPanel() {
                       </span>
                     </li>
                     <li>
+                      DB path:{" "}
+                      <span className="break-all text-foreground">{cfg.dbPath}</span>
+                    </li>
+                    <li>
+                      CORS_ORIGIN:{" "}
+                      <span className="break-all text-foreground">{cfg.corsOrigin}</span>
+                    </li>
+                    <li>
+                      Disk check path:{" "}
+                      <span className="break-all text-foreground">
+                        {cfg.diskCheckPath ?? "—"}
+                      </span>
+                    </li>
+                    <li>
+                      LMS_PATH:{" "}
+                      <span className="break-all text-foreground">{cfg.lmsPath ?? "—"}</span>
+                    </li>
+                    <li>
+                      LM_DASH_POWERMETRICS_PATH:{" "}
+                      <span className="break-all text-foreground">
+                        {cfg.powermetricsPath ?? "—"}
+                      </span>
+                    </li>
+                    <li>
+                      LM_DASH_MACMON_PATH:{" "}
+                      <span className="break-all text-foreground">
+                        {cfg.macmonPath ?? "—"}
+                      </span>
+                    </li>
+                    <li>
+                      Prompt cache log ingest:{" "}
+                      <span className="text-foreground">
+                        {cfg.cacheLogIngest ? "on" : "off"}
+                      </span>{" "}
+                      (env default {cfg.telemetryEnvDefaults.cacheLogIngest ? "on" : "off"})
+                    </li>
+                    <li>
                       LM API token: {cfg.hasLmToken ? "configured" : "not set"}{" "}
                       (prefs: {cfg.lmApiTokenFromPrefs ? "yes" : "no"})
                     </li>
@@ -1132,6 +1176,10 @@ export function SettingsPanel() {
                       /{" "}
                       <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">
                         SAMPLE_*
+                      </code>{" "}
+                      /{" "}
+                      <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">
+                        LM_DASH_CACHE_LOG_INGEST
                       </code>{" "}
                       variable.
                     </CardDescription>

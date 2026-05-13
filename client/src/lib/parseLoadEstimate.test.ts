@@ -7,6 +7,12 @@ describe("parseLoadEstimateText", () => {
     expect(r.contextLength).toBe("131072");
   });
 
+  it("prefers n_ctx over brochure maximum when both appear", () => {
+    const raw =
+      "Maximum context length: 131072 tokens\nn_ctx: 8192 (compiled)\n";
+    expect(parseLoadEstimateText(raw).contextLength).toBe("8192");
+  });
+
   it("parses n_ctx", () => {
     expect(parseLoadEstimateText("n_ctx: 8192").contextLength).toBe("8192");
   });

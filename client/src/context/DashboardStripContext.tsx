@@ -1,17 +1,13 @@
 import {
   createContext,
-  useCallback,
   useContext,
-  useEffect,
   useMemo,
-  useState,
   type ReactNode,
 } from "react";
-import { apiFetch } from "../lib/api";
-import { useVisibilityIntervalPoll } from "../lib/useVisibilityIntervalPoll";
-import { coerceNumber } from "../lib/format";
 import { parseActiveModelsJson } from "../lib/activeModels";
+import { coerceNumber } from "../lib/format";
 import { useUiPrefsOptional } from "./UiPrefsContext";
+import { useDashboardOverview } from "./DashboardOverviewContext";
 
 export type DashboardStripLatest = Record<string, unknown> | null;
 
@@ -23,41 +19,25 @@ export type DashboardStripPayload = {
 
 type Ctx = {
   data: DashboardStripPayload | null;
-  refresh: () => Promise<void>;
+  refresh: (signal?: AbortSignal) => Promise<void>;
 };
 
 const DashboardStripContext = createContext<Ctx | null>(null);
 
-const POLL_MS = 12_000;
-
 export function DashboardStripProvider({ children }: { children: ReactNode }) {
-  const [data, setData] = useState<DashboardStripPayload | null>(null);
+  const { dashboard, refresh } = useDashboardOverview();
   const ui = useUiPrefsOptional();
-
-  const refresh = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const d = await apiFetch<{
-        latest: DashboardStripLatest;
-        completions1h: DashboardStripPayload["completions1h"];
-        completions24h: DashboardStripPayload["completions24h"];
-      }>("/api/overview/dashboard", { signal });
-      setData({
-        latest: d.latest,
-        completions1h: d.completions1h,
-        completions24h: d.completions24h,
-      });
-    } catch {
-      setData(null);
-    }
-  }, []);
 
   const stripHidden = ui?.prefs.shellStripMode === "hidden";
 
-  useEffect(() => {
-    if (stripHidden) setData(null);
-  }, [stripHidden]);
-
-  useVisibilityIntervalPoll(!stripHidden, refresh, POLL_MS);
+  const data = useMemo<DashboardStripPayload | null>(() => {
+    if (stripHidden || !dashboard) return null;
+    return {
+      latest: dashboard.latest,
+      completions1h: dashboard.completions1h,
+      completions24h: dashboard.completions24h,
+    };
+  }, [stripHidden, dashboard]);
 
   const value = useMemo(() => ({ data, refresh }), [data, refresh]);
 

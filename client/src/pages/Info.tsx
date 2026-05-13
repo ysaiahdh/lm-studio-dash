@@ -170,15 +170,15 @@ export default function Info() {
             Documentation
           </p>
           <h2 className="mt-1 font-display text-2xl font-bold tracking-tight text-foreground md:text-3xl">
-            LM Studio Control
+            LM Studio Dash
           </h2>
           <p className="mt-3 w-full text-pretty text-sm leading-relaxed text-muted-foreground md:text-[0.95rem]">
-            Local LM Studio companion: models, telemetry, optional proxy for
-            token accounting, logs. Unofficial; the server shells out to{" "}
+            Local companion for LM Studio: models, telemetry, optional proxy for
+            token accounting, and logs. Unofficial; the server shells out to{" "}
             <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.8em] text-foreground">
               lms
             </code>{" "}
-            where it can so behavior matches the CLI.
+            so behavior stays aligned with the CLI where possible.
           </p>
           <div className="mt-5 flex flex-wrap items-center gap-2">
             {quickLinks.map(({ to, label, icon: Icon, end }) => (

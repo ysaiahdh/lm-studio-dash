@@ -346,6 +346,38 @@
   gap: 0.75rem;
 }
 
+/* Inline toolbar: no card — sits on page bg */
+.hw-history-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding-bottom: 0.15rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+.hw-history-filters-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: 1.5rem;
+}
+
+.hw-history-filters-title {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.hw-history-filters-controls label {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
 .hw-section-label {
   font-family: var(--font-display);
   font-size: 1.05rem;

@@ -51,6 +51,23 @@ describe("backfillDiagnosticsPromptCachedFromCacheLog", () => {
     expect(out.prompt_cached_tokens).toBe(19);
   });
 
+  it("uses wall-clock path when lms_timestamp_ms is not finite", () => {
+    insertCacheLogEvent(getDb(), {
+      used_tokens: 42,
+      budget_tokens: 80,
+      lms_timestamp_ms: null,
+      raw_content: RAW,
+    });
+    const out = backfillDiagnosticsPromptCachedFromCacheLog(getDb(), {
+      model: "m",
+      lms_timestamp_ms: Number.NaN,
+      prompt_tokens: 100,
+      completion_tokens: 1,
+      stream_elapsed_ms: 2000,
+    });
+    expect(out.prompt_cached_tokens).toBe(42);
+  });
+
   it("respects maxPromptTokens when correlating", () => {
     insertCacheLogEvent(getDb(), {
       used_tokens: 50_000,

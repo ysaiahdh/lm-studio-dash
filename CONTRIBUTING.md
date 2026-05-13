@@ -52,6 +52,20 @@ LM Studio Dash is an **unofficial** companion around LM Studio. Changes should r
 
    Fix any failures in the workspaces you touched (`server/`, `client/`).
 
+## Pre-commit (recommended)
+
+[pre-commit](https://pre-commit.com/) runs file hygiene checks (trailing whitespace, YAML/JSON, merge conflicts, large files, private keys) and **`npm run typecheck`** on each commit after you install the git hook.
+
+```bash
+python3 -m pip install --user pre-commit   # or: brew install pre-commit
+cd /path/to/lm-studio-dash
+npm ci
+pre-commit install          # installs .git/hooks/pre-commit
+make lint                   # same as: pre-commit run --all-files
+```
+
+GitHub Actions runs the same hooks in the **Lint (pre-commit)** job (see `.github/workflows/ci.yml`). You can also enable **[pre-commit.ci](https://pre-commit.ci)** on the repository for autofix PRs and scheduled hook updates.
+
 ## Project layout
 
 | Path | Role |

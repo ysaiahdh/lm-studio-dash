@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Pre-commit configuration (`.pre-commit-config.yaml`), `make lint`, `.gitattributes`, and expanded GitHub Actions CI (lint, test matrix, production build).
+
 ### Changed
 
 ### Fixed

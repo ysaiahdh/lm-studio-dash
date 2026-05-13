@@ -1,0 +1,35 @@
+# https://pre-commit.com
+# Install: pip install pre-commit && pre-commit install
+# Run all hooks on entire repo: pre-commit run --all-files
+#
+# Optional: enable https://pre-commit.ci on the GitHub repo for automatic PR fixes.
+
+ci:
+  autoupdate_commit_msg: "chore: pre-commit autoupdate"
+  autoupdate_schedule: monthly
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-merge-conflict
+      - id: mixed-line-ending
+      - id: detect-private-key
+      - id: check-added-large-files
+        args: [--maxkb=800]
+      - id: check-json
+      - id: check-yaml
+        args: [--unsafe]
+        # GitHub workflow expressions are not strict YAML 1.2
+        exclude: ^\.github/workflows/
+
+  - repo: local
+    hooks:
+      - id: npm-typecheck
+        name: TypeScript (workspaces)
+        entry: npm run typecheck
+        language: system
+        pass_filenames: false
+        always_run: true

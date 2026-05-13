@@ -10,7 +10,7 @@ Security fixes are applied to the **default branch** (`main` or the repositoryâ€
 
 Instead:
 
-1. **Open a GitHub Security Advisory** (preferred if the repository has [Private vulnerability reporting](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability) enabled), or  
+1. **Open a GitHub Security Advisory** (preferred if the repository has [Private vulnerability reporting](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability) enabled), or
 2. **Email or message the maintainers** privately if a contact address is published on the organization or maintainer profile.
 
 Include as much of the following as you can:

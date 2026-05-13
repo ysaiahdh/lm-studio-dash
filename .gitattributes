@@ -1,0 +1,9 @@
+# Normalize line endings for cross-platform clones
+* text=auto eol=lf
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.webp binary

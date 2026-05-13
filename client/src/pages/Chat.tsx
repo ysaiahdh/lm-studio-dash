@@ -611,10 +611,10 @@ export default function Chat() {
   }, [sessionDetail, selectedSession?.kind]);
 
   return (
-    <div className="flex min-h-0 w-full flex-1 flex-col px-3 py-2 sm:px-4 sm:py-3">
+    <div className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col px-3 py-2 sm:px-4 sm:py-3">
       <section
         className={cn(
-          "flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/45 bg-background text-foreground shadow-none",
+          "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/45 bg-background text-foreground shadow-none",
         )}
       >
         <header className="flex shrink-0 flex-wrap items-start justify-between gap-2 border-b border-border/35 bg-muted/10 px-3 py-2.5 sm:px-4">
@@ -651,7 +651,7 @@ export default function Chat() {
           />
         </header>
 
-        <div className="flex min-h-0 flex-1 flex-col lg:flex-row lg:items-stretch">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden lg:flex-row lg:items-stretch">
           <aside className="flex min-h-0 w-full shrink-0 flex-col border-b border-border/35 bg-muted/5 lg:w-[17.5rem] lg:border-b-0 lg:border-r">
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/30 px-3 py-2">
               <p className="text-[0.65rem] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -835,8 +835,8 @@ export default function Chat() {
             </div>
           </aside>
 
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row md:items-stretch">
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:flex-row md:items-stretch">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             <div className="shrink-0 space-y-2 border-b border-border/35 bg-muted/10 px-3 py-2.5 sm:px-4">
               <div className="flex flex-wrap items-end gap-2">
                 <label className="flex min-w-[10rem] flex-1 flex-col gap-1 text-xs sm:text-sm">
@@ -907,7 +907,7 @@ export default function Chat() {
               ) : null}
             </div>
 
-            <div className="min-h-[12rem] flex-1 overflow-y-auto bg-muted/5 px-3 py-3 sm:px-4">
+            <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-muted/5 px-3 py-3 sm:px-4">
               <div className="flex flex-col gap-3">
                 {displayLines.length === 0 ? (
                   <p className="py-6 text-center text-sm text-muted-foreground">

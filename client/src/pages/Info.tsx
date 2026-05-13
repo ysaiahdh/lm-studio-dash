@@ -30,6 +30,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { TableColumnHint } from "@/components/TableColumnHint";
+import * as tcol from "../lib/tableColumnHints";
 
 type Meta = { serverVersion: string; node: string; platform: string };
 
@@ -502,13 +504,19 @@ export default function Info() {
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
                     <TableHead className="w-[140px] text-muted-foreground">
-                      Field
+                      <TableColumnHint hint={tcol.infoFieldHint}>
+                        Field
+                      </TableColumnHint>
                     </TableHead>
                     <TableHead className="text-muted-foreground">
-                      Value
+                      <TableColumnHint hint={tcol.infoValueHint}>
+                        Value
+                      </TableColumnHint>
                     </TableHead>
-                    <TableHead className="w-12 text-right text-muted-foreground">
-                      {" "}
+                    <TableHead className="w-14 text-right text-muted-foreground">
+                      <TableColumnHint hint={tcol.infoCopyHint} align="right">
+                        Copy
+                      </TableColumnHint>
                     </TableHead>
                   </TableRow>
                 </TableHeader>

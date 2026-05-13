@@ -21,12 +21,14 @@ import type { PanelHelpContent } from "../components/PanelHelp";
 import { help } from "../lib/helpCopy";
 import { useReportError } from "../context/ErrorToastContext";
 import { Button } from "@/components/ui/button";
+import { TableColumnHint } from "@/components/TableColumnHint";
 import {
   appendFilterPreset,
   readUiPrefs,
   removeFilterPreset,
   type ActivityFilterPreset,
 } from "../lib/uiPrefs";
+import * as tcol from "../lib/tableColumnHints";
 
 const PATH_PREFIX_QUICK = [
   "/v1/chat/completions",
@@ -136,6 +138,23 @@ type DailyRow = {
 type LmSessionAggRow = {
   lm_studio_session_id: string;
   n: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  avg_tps: number | null;
+  first_ts: number;
+  last_ts: number;
+  wall_span_ms: number;
+  avg_ttft_ms: number | null;
+  avg_stream_ms: number | null;
+  n_with_api_cached?: number;
+  sum_api_cached_tokens?: number;
+};
+
+/** `GET /api/analytics/conversations` — grouped by `conversation_id`. */
+type ConversationAggRow = {
+  conversation_id: string;
+  n: number;
+  n_lm_sessions: number;
   prompt_tokens: number;
   completion_tokens: number;
   avg_tps: number | null;
@@ -363,9 +382,17 @@ function ActivityCalendarHeatmap({
         <table className="data-table dense">
           <thead>
             <tr>
-              <th>Dow</th>
+              <th scope="col">
+                <TableColumnHint hint={tcol.activityCalendarDowHint}>
+                  Dow
+                </TableColumnHint>
+              </th>
               {Array.from({ length: 24 }, (_, h) => (
-                <th key={h}>{h}</th>
+                <th key={h} scope="col">
+                  <TableColumnHint hint={tcol.activityCalendarHourHint(h)}>
+                    {h}
+                  </TableColumnHint>
+                </th>
               ))}
             </tr>
           </thead>
@@ -623,6 +650,9 @@ export default function Activity() {
 
   const [dailyRows, setDailyRows] = useState<DailyRow[]>([]);
   const [sessionRows, setSessionRows] = useState<LmSessionAggRow[]>([]);
+  const [conversationRows, setConversationRows] = useState<ConversationAggRow[]>(
+    [],
+  );
   const [calMetric, setCalMetric] = useState<CalMetricKey>("completion_tokens");
   const [patternsView, setPatternsView] = useState<"heatmap" | "profile">(
     "heatmap",
@@ -667,7 +697,7 @@ export default function Activity() {
       try {
         const tsQ = new URLSearchParams(baseQs);
         tsQ.set("maxPoints", "220");
-        const [s, t, m, b, c, d, sess] = await Promise.all([
+        const [s, t, m, b, c, d, sess, conv] = await Promise.all([
           apiFetch<SummaryRow>(`/api/analytics/summary?${baseQs}`, { signal }),
           apiFetch<{ bucketMs: number; rows: TsRow[] }>(
             `/api/analytics/timeseries?${tsQ}`,
@@ -687,6 +717,10 @@ export default function Activity() {
             `/api/analytics/sessions?${baseQs}`,
             { signal },
           ),
+          apiFetch<{ rows: ConversationAggRow[] }>(
+            `/api/analytics/conversations?${baseQs}`,
+            { signal },
+          ),
         ]);
         setSummary(s);
         setTs(t.rows);
@@ -695,6 +729,7 @@ export default function Activity() {
         setCal(c.rows);
         setDailyRows(d.rows);
         setSessionRows(sess.rows);
+        setConversationRows(conv.rows);
       } catch (e) {
         if (isAbortError(e)) return;
         reportError(toErrMessage(e), { title: "Activity" });
@@ -705,6 +740,7 @@ export default function Activity() {
         setCal([]);
         setDailyRows([]);
         setSessionRows([]);
+        setConversationRows([]);
       } finally {
         setLoadPending(false);
       }
@@ -1353,9 +1389,21 @@ export default function Activity() {
                 <table className="data-table dense activity-summary-table">
                   <thead>
                     <tr>
-                      <th>Metric</th>
-                      <th>Value</th>
-                      <th>Notes</th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activitySummaryMetricHint}>
+                          Metric
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activitySummaryValueHint}>
+                          Value
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activitySummaryNotesHint}>
+                          Notes
+                        </TableColumnHint>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1947,14 +1995,46 @@ export default function Activity() {
               <table className="data-table activity-models-table">
                 <thead>
                   <tr>
-                    <th>Model</th>
-                    <th>Rows</th>
-                    <th>Prompt tok</th>
-                    <th>Output tok</th>
-                    <th>Share</th>
-                    <th>API cache</th>
-                    <th>Avg TPS</th>
-                    <th>Avg TTFT</th>
+                    <th scope="col">
+                      <TableColumnHint hint={tcol.activityModelsModelHint}>
+                        Model
+                      </TableColumnHint>
+                    </th>
+                    <th scope="col">
+                      <TableColumnHint hint={tcol.activityModelsRowsHint}>
+                        Rows
+                      </TableColumnHint>
+                    </th>
+                    <th scope="col">
+                      <TableColumnHint hint={tcol.activityModelsPromptTokHint}>
+                        Prompt tok
+                      </TableColumnHint>
+                    </th>
+                    <th scope="col">
+                      <TableColumnHint hint={tcol.activityModelsOutputTokHint}>
+                        Output tok
+                      </TableColumnHint>
+                    </th>
+                    <th scope="col">
+                      <TableColumnHint hint={tcol.activityModelsShareHint}>
+                        Share
+                      </TableColumnHint>
+                    </th>
+                    <th scope="col">
+                      <TableColumnHint hint={tcol.activityModelsApiCacheHint}>
+                        API cache
+                      </TableColumnHint>
+                    </th>
+                    <th scope="col">
+                      <TableColumnHint hint={tcol.activityModelsAvgTpsHint}>
+                        Avg TPS
+                      </TableColumnHint>
+                    </th>
+                    <th scope="col">
+                      <TableColumnHint hint={tcol.activityModelsAvgTtftHint}>
+                        Avg TTFT
+                      </TableColumnHint>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2163,10 +2243,160 @@ export default function Activity() {
       )}
 
       {tab === "sessions" && (
-        <section
-          className="surface-quiet activity-sessions-section"
-          aria-label="LM session statistics"
-        >
+        <>
+          <section
+            className="surface-quiet activity-sessions-section"
+            aria-label="Per-conversation activity"
+          >
+            <div className="chart-title-row">
+              <h3 className="activity-card-title">Per-conversation activity</h3>
+              <PanelHelp
+                content={help.activityConversations}
+                label="About conversation stats"
+              />
+            </div>
+            <p
+              className="muted"
+              style={{ fontSize: "0.78rem", margin: "0 0 0.75rem" }}
+            >
+              Rows grouped by client <code>conversation_id</code> (stable across
+              turns in dashboard Chat and proxied clients that send it).{" "}
+              <strong>LM ids</strong> counts distinct completion{" "}
+              <code>lm_studio_session_id</code> values in that thread.
+            </p>
+            {!summary && loadPending ? (
+              <p className="muted">Loading…</p>
+            ) : conversationRows.length === 0 ? (
+              <p className="muted empty-hint">
+                No threads with <code>conversation_id</code> in this window (or
+                filters exclude them). Use dashboard Chat or pass{" "}
+                <code>conversation_id</code> through the proxy.
+              </p>
+            ) : (
+              <div style={{ overflowX: "auto" }}>
+                <table className="data-table dense activity-session-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">
+                        <TableColumnHint
+                          hint={tcol.activityConvConversationIdHint}
+                        >
+                          Conversation id
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityConvLmIdsHint}>
+                          LM ids
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityConvRowsHint}>
+                          Rows
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityConvPromptTokHint}>
+                          Prompt tok
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityConvOutputTokHint}>
+                          Output tok
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityConvAvgTpsHint}>
+                          Avg TPS
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint
+                          hint={tcol.activityConvLastActivityHint}
+                        >
+                          Last activity
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityConvWallSpanHint}>
+                          Wall span
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityConvAvgTtftHint}>
+                          Avg TTFT
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityConvAvgStreamHint}>
+                          Avg stream
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityConvApiCachedHint}>
+                          API cached
+                        </TableColumnHint>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {conversationRows.map((r) => {
+                      const cid = r.conversation_id;
+                      const cidShort =
+                        cid.length > 36
+                          ? `${cid.slice(0, 20)}…${cid.slice(-10)}`
+                          : cid;
+                      const avgTps = r.avg_tps;
+                      const nCached = Number(r.n_with_api_cached) || 0;
+                      const sumCached = Number(r.sum_api_cached_tokens) || 0;
+                      const cacheCell =
+                        nCached > 0
+                          ? `${sumCached.toLocaleString()} / ${Number(r.prompt_tokens).toLocaleString()} prompt (${nCached} rows)`
+                          : "—";
+                      return (
+                        <tr key={cid}>
+                          <td>
+                            <code
+                              className="activity-session-id"
+                              title={cid}
+                              style={{ fontSize: "0.72rem" }}
+                            >
+                              {cidShort}
+                            </code>
+                          </td>
+                          <td title="Distinct LM completion ids in this thread">
+                            {Number(r.n_lm_sessions).toLocaleString()}
+                          </td>
+                          <td>{Number(r.n).toLocaleString()}</td>
+                          <td>{Number(r.prompt_tokens).toLocaleString()}</td>
+                          <td>
+                            {Number(r.completion_tokens).toLocaleString()}
+                          </td>
+                          <td>
+                            {avgTps != null && Number.isFinite(Number(avgTps))
+                              ? Number(avgTps).toFixed(2)
+                              : "—"}
+                          </td>
+                          <td>{formatChartAxisTime(Number(r.last_ts))}</td>
+                          <td>{formatMsDur(Number(r.wall_span_ms))}</td>
+                          <td>{formatMsDur(r.avg_ttft_ms)}</td>
+                          <td>{formatMsDur(r.avg_stream_ms)}</td>
+                          <td title="Sum of cached prompt tokens where LM reported them">
+                            {cacheCell}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <section
+            className="surface-quiet activity-sessions-section"
+            style={{ marginTop: "1.35rem" }}
+            aria-label="LM session statistics"
+          >
           <div className="chart-title-row">
             <h3 className="activity-card-title">Per-session activity</h3>
             <PanelHelp
@@ -2196,16 +2426,56 @@ export default function Activity() {
               <table className="data-table dense activity-session-table">
                 <thead>
                   <tr>
-                    <th>Session id</th>
-                    <th>Rows</th>
-                    <th>Prompt tok</th>
-                    <th>Output tok</th>
-                    <th>Avg TPS</th>
-                    <th>Last activity</th>
-                    <th>Wall span</th>
-                    <th>Avg TTFT</th>
-                    <th>Avg stream</th>
-                    <th>API cached</th>
+                    <th scope="col">
+                      <TableColumnHint hint={tcol.activityLmSessionIdHint}>
+                        Session id
+                      </TableColumnHint>
+                    </th>
+                    <th scope="col">
+                      <TableColumnHint hint={tcol.activityLmRowsHint}>
+                        Rows
+                      </TableColumnHint>
+                    </th>
+                    <th scope="col">
+                      <TableColumnHint hint={tcol.activityLmPromptTokHint}>
+                        Prompt tok
+                      </TableColumnHint>
+                    </th>
+                    <th scope="col">
+                      <TableColumnHint hint={tcol.activityLmOutputTokHint}>
+                        Output tok
+                      </TableColumnHint>
+                    </th>
+                    <th scope="col">
+                      <TableColumnHint hint={tcol.activityLmAvgTpsHint}>
+                        Avg TPS
+                      </TableColumnHint>
+                    </th>
+                    <th scope="col">
+                      <TableColumnHint hint={tcol.activityLmLastActivityHint}>
+                        Last activity
+                      </TableColumnHint>
+                    </th>
+                    <th scope="col">
+                      <TableColumnHint hint={tcol.activityLmWallSpanHint}>
+                        Wall span
+                      </TableColumnHint>
+                    </th>
+                    <th scope="col">
+                      <TableColumnHint hint={tcol.activityLmAvgTtftHint}>
+                        Avg TTFT
+                      </TableColumnHint>
+                    </th>
+                    <th scope="col">
+                      <TableColumnHint hint={tcol.activityLmAvgStreamHint}>
+                        Avg stream
+                      </TableColumnHint>
+                    </th>
+                    <th scope="col">
+                      <TableColumnHint hint={tcol.activityLmApiCachedHint}>
+                        API cached
+                      </TableColumnHint>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2256,6 +2526,7 @@ export default function Activity() {
             </div>
           )}
         </section>
+        </>
       )}
     </div>
   );

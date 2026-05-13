@@ -41,6 +41,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { TableColumnHint } from "@/components/TableColumnHint";
+import * as tcol from "../lib/tableColumnHints";
 
 function PulseMetric({
   label,
@@ -499,14 +501,39 @@ export default function Overview() {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead className="w-10">#</TableHead>
-                      <TableHead>Model</TableHead>
-                      <TableHead className="text-right">Out tok</TableHead>
-                      <TableHead className="text-right">Runs</TableHead>
-                      <TableHead className="text-right">
-                        Avg out / run
+                      <TableHead className="w-10">
+                        <TableColumnHint hint={tcol.overviewRankHint} align="center">
+                          #
+                        </TableColumnHint>
                       </TableHead>
-                      <TableHead className="text-right">Share</TableHead>
+                      <TableHead>
+                        <TableColumnHint hint={tcol.overviewModelHint}>
+                          Model
+                        </TableColumnHint>
+                      </TableHead>
+                      <TableHead className="text-right">
+                        <TableColumnHint hint={tcol.overviewOutTokHint} align="right">
+                          Out tok
+                        </TableColumnHint>
+                      </TableHead>
+                      <TableHead className="text-right">
+                        <TableColumnHint hint={tcol.overviewRunsHint} align="right">
+                          Runs
+                        </TableColumnHint>
+                      </TableHead>
+                      <TableHead className="text-right">
+                        <TableColumnHint
+                          hint={tcol.overviewAvgOutPerRunHint}
+                          align="right"
+                        >
+                          Avg out / run
+                        </TableColumnHint>
+                      </TableHead>
+                      <TableHead className="text-right">
+                        <TableColumnHint hint={tcol.overviewShareHint} align="right">
+                          Share
+                        </TableColumnHint>
+                      </TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>

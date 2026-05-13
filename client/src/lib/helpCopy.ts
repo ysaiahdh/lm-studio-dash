@@ -242,6 +242,19 @@ export const help: Record<string, PanelHelpContent> = {
     caveats:
       "Non-streaming JSON completions and older rows have null TTFT / stream columns. Multiple observations sharing one id (retries) are averaged and summed together.",
   },
+  activityConversations: {
+    purpose:
+      "Per **dashboard thread** (`conversation_id`): one row groups every completion that reused the same client-supplied id (multi-turn Chat, or proxy callers that forward `conversation_id`).",
+    dataSource:
+      "`GET /api/analytics/conversations` (same `from` / `to` / `models` / `viaProxy` / `pathPrefix` as other Activity analytics; optional `limit`, default 150).",
+    underTheHood: [
+      "Rows are `GROUP BY TRIM(conversation_id)` over `completion_observations` where `conversation_id` is non-empty.",
+      "`n_lm_sessions` = COUNT(DISTINCT `lm_studio_session_id`) in the group — usually one LM completion id per user turn.",
+      "Token sums, TPS, TTFT, stream, and API cache columns use the same definitions as the per-LM-session table.",
+    ],
+    caveats:
+      "Traffic without `conversation_id` (e.g. bare LM Studio UI through the proxy) does not appear here — use the per-LM-session table or add `conversation_id` on the client.",
+  },
   activityModelsTable: {
     purpose:
       "Per-model workload in the window (observation rows, tokens, average TPS, average TTFT when SSE timing was captured).",

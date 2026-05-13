@@ -49,7 +49,14 @@ export default function Layout() {
     location.pathname === "/chat" || location.pathname.endsWith("/chat");
 
   return (
-    <div className="flex min-h-screen flex-col">
+    <div
+      className={cn(
+        "flex flex-col",
+        isChatRoute
+          ? "h-[100dvh] min-h-0 overflow-hidden"
+          : "min-h-screen",
+      )}
+    >
       <header className="sticky top-0 z-50 border-b bg-background/85 backdrop-blur-md supports-[backdrop-filter]:bg-background/70">
         <div className="mx-auto max-w-[1400px]">
           <div className="mx-auto flex h-14 items-center gap-2 px-3 sm:px-4">

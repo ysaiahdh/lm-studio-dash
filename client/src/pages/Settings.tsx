@@ -34,6 +34,14 @@ import {
   type TriMode,
 } from "../components/TelemetrySettingsPanel";
 
+type AdvancedEnvDefaults = {
+  liveActivityParseStride: number;
+  proxyNonSseRecordMaxBytes: number;
+  proxySseLineCarryMaxChars: number;
+};
+
+type AdvancedPrefKey = keyof AdvancedEnvDefaults;
+
 type Config = {
   lmBaseUrl: string;
   hasLmToken: boolean;
@@ -75,12 +83,30 @@ type Config = {
   themeMode: "system" | "light" | "dark";
   resolvedLmsBinary: string;
   livePreviewMode: "metadata" | "redacted" | "full";
+  defaultLoadOptions: {
+    gpu?: string;
+    contextLength?: number;
+    contextLengthMin?: number;
+    contextLengthMax?: number;
+    parallel?: number;
+    ttl?: number;
+    identifier?: string;
+  } | null;
+  recentModelKeys: string[];
+  modelsRoot: string;
   dbPath: string;
   corsOrigin: string;
   diskCheckPath: string | null;
   powermetricsPath: string | null;
   macmonPath: string | null;
   lmsPath: string | null;
+  liveActivityParseStride: number;
+  proxyNonSseRecordMaxBytes: number;
+  proxySseLineCarryMaxChars: number;
+  advancedEnvDefaults: AdvancedEnvDefaults;
+  advancedPrefKeys: AdvancedPrefKey[];
+  logLevel: string;
+  logFile: string | null;
 };
 
 const inputClass =
@@ -170,6 +196,9 @@ export function SettingsPanel() {
   const [proxyToggle, setProxyToggle] = useState(false);
   const [proxyPortDraft, setProxyPortDraft] = useState("");
   const [lmTokenDraft, setLmTokenDraft] = useState("");
+  const [advStrideDraft, setAdvStrideDraft] = useState("");
+  const [advNonSseDraft, setAdvNonSseDraft] = useState("");
+  const [advSseCarryDraft, setAdvSseCarryDraft] = useState("");
 
   useEffect(() => {
     setKeyInput(getApiKey());
@@ -199,6 +228,9 @@ export function SettingsPanel() {
           ? String(cfg.envProxyPort)
           : "",
     );
+    setAdvStrideDraft(String(cfg.liveActivityParseStride));
+    setAdvNonSseDraft(String(cfg.proxyNonSseRecordMaxBytes));
+    setAdvSseCarryDraft(String(cfg.proxySseLineCarryMaxChars));
   }, [cfg]);
 
   const saveKey = () => {
@@ -351,6 +383,57 @@ export function SettingsPanel() {
       setNote(
         "Removed LM Studio token from server preferences (environment fallback applies if set).",
       );
+      await loadCfg();
+    } catch (e) {
+      reportSettingsError(e);
+    }
+  };
+
+  const saveAdvancedSettings = async () => {
+    setNote(null);
+    const stride = Number(advStrideDraft);
+    const nonSse = Number(advNonSseDraft);
+    const sseCarry = Number(advSseCarryDraft);
+    if (!Number.isFinite(stride) || stride < 1 || stride > 32) {
+      reportError("LIVE_ACTIVITY_PARSE_STRIDE must be 1–32.", { title: "Settings" });
+      return;
+    }
+    if (!Number.isFinite(nonSse) || nonSse < 4096 || nonSse > 16_777_216) {
+      reportError("PROXY_NON_SSE_RECORD_MAX_BYTES must be 4096–16777216.", {
+        title: "Settings",
+      });
+      return;
+    }
+    if (!Number.isFinite(sseCarry) || sseCarry < 4096 || sseCarry > 2_097_152) {
+      reportError("PROXY_SSE_LINE_CARRY_MAX_CHARS must be 4096–2097152.", {
+        title: "Settings",
+      });
+      return;
+    }
+    try {
+      await apiFetch("/api/settings/advanced", {
+        method: "POST",
+        json: {
+          liveActivityParseStride: stride,
+          proxyNonSseRecordMaxBytes: nonSse,
+          proxySseLineCarryMaxChars: sseCarry,
+        },
+      });
+      setNote("Saved advanced proxy / live-activity settings to server preferences.");
+      await loadCfg();
+    } catch (e) {
+      reportSettingsError(e);
+    }
+  };
+
+  const resetAdvancedToEnvironment = async () => {
+    setNote(null);
+    try {
+      await apiFetch("/api/settings/advanced", {
+        method: "POST",
+        json: { resetToEnvironment: true },
+      });
+      setNote("Cleared advanced overrides (process environment defaults apply).");
       await loadCfg();
     } catch (e) {
       reportSettingsError(e);
@@ -977,6 +1060,104 @@ export function SettingsPanel() {
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">
+                      Proxy buffers &amp; live activity parse
+                    </h2>
+                    <CardDescription className="mt-1 text-xs leading-relaxed sm:text-sm">
+                      Maps to{" "}
+                      <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">
+                        LIVE_ACTIVITY_PARSE_STRIDE
+                      </code>
+                      ,{" "}
+                      <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">
+                        PROXY_NON_SSE_RECORD_MAX_BYTES
+                      </code>
+                      ,{" "}
+                      <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">
+                        PROXY_SSE_LINE_CARRY_MAX_CHARS
+                      </code>
+                      . Prefs merge over environment like telemetry.
+                    </CardDescription>
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-4 p-5 pt-6 sm:p-6">
+                {cfg ? (
+                  <>
+                    <p className="text-xs text-muted-foreground">
+                      Env defaults: stride {cfg.advancedEnvDefaults.liveActivityParseStride} ·
+                      non-SSE cap {cfg.advancedEnvDefaults.proxyNonSseRecordMaxBytes} bytes · SSE
+                      carry {cfg.advancedEnvDefaults.proxySseLineCarryMaxChars} chars.
+                      {cfg.advancedPrefKeys.length > 0
+                        ? ` Prefs override: ${cfg.advancedPrefKeys.join(", ")}.`
+                        : " No prefs override."}
+                    </p>
+                    <Field
+                      label="LIVE_ACTIVITY_PARSE_STRIDE"
+                      hint="Parse every Nth completion SSE data line for Overview live strip (1 = all)."
+                    >
+                      <input
+                        type="number"
+                        min={1}
+                        max={32}
+                        value={advStrideDraft}
+                        onChange={(e) => setAdvStrideDraft(e.target.value)}
+                        className={cn(inputClass, "max-w-[200px]")}
+                      />
+                    </Field>
+                    <Field
+                      label="PROXY_NON_SSE_RECORD_MAX_BYTES"
+                      hint="Max bytes buffered when recording non-SSE completion JSON via proxy."
+                    >
+                      <input
+                        type="number"
+                        min={4096}
+                        max={16777216}
+                        value={advNonSseDraft}
+                        onChange={(e) => setAdvNonSseDraft(e.target.value)}
+                        className={inputClass}
+                      />
+                    </Field>
+                    <Field
+                      label="PROXY_SSE_LINE_CARRY_MAX_CHARS"
+                      hint="Max UTF-8 carry when an SSE line has no newline yet."
+                    >
+                      <input
+                        type="number"
+                        min={4096}
+                        max={2097152}
+                        value={advSseCarryDraft}
+                        onChange={(e) => setAdvSseCarryDraft(e.target.value)}
+                        className={inputClass}
+                      />
+                    </Field>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        onClick={() => void saveAdvancedSettings()}
+                        className="font-semibold"
+                      >
+                        Save advanced settings
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() => void resetAdvancedToEnvironment()}
+                      >
+                        Clear advanced overrides (use env)
+                      </Button>
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-sm text-muted-foreground">Loading server config…</p>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card className="overflow-hidden border-border/45 bg-card/25 shadow-none">
+              <CardHeader className="border-b border-border/35 bg-transparent pb-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">
                       Server snapshot
                     </h2>
                     <CardDescription className="mt-1 text-xs leading-relaxed sm:text-sm">
@@ -1035,6 +1216,10 @@ export function SettingsPanel() {
                       )}
                     </li>
                     <li>
+                      LMSTUDIO_MODELS_ROOT (resolved):{" "}
+                      <span className="break-all text-foreground">{cfg.modelsRoot}</span>
+                    </li>
+                    <li>
                       LM_BASE_URL:{" "}
                       <span className="break-all text-foreground">
                         {cfg.lmBaseUrl}
@@ -1089,9 +1274,34 @@ export function SettingsPanel() {
                     </li>
                     <li>
                       Sample interval: {cfg.sampleIntervalMs} ms (LM poll{" "}
-                      {cfg.lmPollIntervalMs} ms)
+                      {cfg.lmPollIntervalMs} ms) · LMS_PS_CACHE_MS: {cfg.lmsPsCacheMs} ms
                     </li>
                     <li>Metrics JSON cap: {cfg.metricsJsonMaxChars} chars</li>
+                    <li>
+                      LIVE_ACTIVITY_PARSE_STRIDE (effective):{" "}
+                      <span className="text-foreground">{cfg.liveActivityParseStride}</span>
+                    </li>
+                    <li>
+                      PROXY_NON_SSE_RECORD_MAX_BYTES (effective):{" "}
+                      <span className="text-foreground">{cfg.proxyNonSseRecordMaxBytes}</span>
+                    </li>
+                    <li>
+                      PROXY_SSE_LINE_CARRY_MAX_CHARS (effective):{" "}
+                      <span className="text-foreground">{cfg.proxySseLineCarryMaxChars}</span>
+                    </li>
+                    <li>
+                      LOG_LEVEL:{" "}
+                      <span className="text-foreground">{cfg.logLevel}</span> (change in{" "}
+                      <code className="rounded bg-muted px-1 font-mono text-[0.65rem]">.env</code>
+                      ; restart process)
+                    </li>
+                    <li>
+                      LOG_FILE:{" "}
+                      <span className="break-all text-foreground">
+                        {cfg.logFile ?? "—"}
+                      </span>{" "}
+                      (env only; restart to apply)
+                    </li>
                     <li>Retention: {cfg.retentionDays} days</li>
                     <li>
                       macmon: {cfg.lmDashMacmon} ({cfg.lmDashMacmonIntervalMs}{" "}
@@ -1111,8 +1321,27 @@ export function SettingsPanel() {
                       </li>
                     ) : null}
                     <li>
-                      Reads require API key:{" "}
-                      {cfg.requireApiKeyForReads ? "yes" : "no"}
+                      Model defaults (server prefs):{" "}
+                      <span className="break-all text-foreground">
+                        {cfg.defaultLoadOptions
+                          ? JSON.stringify(cfg.defaultLoadOptions)
+                          : "—"}
+                      </span>
+                    </li>
+                    <li>
+                      Recent model keys:{" "}
+                      <span className="break-all text-foreground">
+                        {cfg.recentModelKeys?.length
+                          ? cfg.recentModelKeys.join(", ")
+                          : "—"}
+                      </span>
+                    </li>
+                    <li>
+                      Dashboard bind:{" "}
+                      <span className="text-foreground">
+                        {cfg.listenHost}:{cfg.listenPort}
+                      </span>{" "}
+                      (env PORT / HOST; restart if changed)
                     </li>
                     <li>
                       Server appearance default:{" "}

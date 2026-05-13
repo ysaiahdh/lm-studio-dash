@@ -3,6 +3,10 @@ import https from "node:https";
 import { URL } from "node:url";
 import type { FastifyBaseLogger } from "fastify";
 import { env } from "./env.js";
+import {
+  effectiveProxyNonSseRecordMaxBytes,
+  effectiveProxySseLineCarryMaxChars,
+} from "./effectiveAdvanced.js";
 import { getDb, insertCompletion, insertEvent } from "./db/index.js";
 import { enqueueCompletionWrite } from "./completionWriteQueue.js";
 import {
@@ -148,7 +152,7 @@ export function startLmProxy(
 
         const flushUtf8Lines = (utf8: string): void => {
           lineCarry += utf8;
-          const maxCarry = env.PROXY_SSE_LINE_CARRY_MAX_CHARS;
+          const maxCarry = effectiveProxySseLineCarryMaxChars();
           if (lineCarry.length > maxCarry) {
             lineCarry = lineCarry.slice(-maxCarry);
           }
@@ -214,7 +218,7 @@ export function startLmProxy(
       } else {
         const recordChunks: Buffer[] = [];
         let recordBytes = 0;
-        const maxRec = env.PROXY_NON_SSE_RECORD_MAX_BYTES;
+        const maxRec = effectiveProxyNonSseRecordMaxBytes();
         let headersSent = false;
         const sendHead = (): void => {
           if (headersSent) return;

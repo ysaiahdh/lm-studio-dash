@@ -455,6 +455,77 @@ describe("GET /api/analytics/sessions", () => {
   });
 });
 
+describe("GET /api/analytics/conversations", () => {
+  it("aggregates completion rows by conversation_id and counts distinct LM ids", async () => {
+    const { getDb } = await import("../src/db/index.ts");
+    const db = getDb();
+    db.prepare(`DELETE FROM completion_observations WHERE model = 'vitest-conv-m'`).run();
+    const ts = Date.now() + 600;
+    const ins = db.prepare(
+      `INSERT INTO completion_observations
+       (ts, model, prompt_tokens, completion_tokens, total_tokens, tps, via_proxy, status_code, path, conversation_id, lm_studio_session_id, stream_elapsed_ms, time_to_first_token_ms)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    ins.run(
+      ts,
+      "vitest-conv-m",
+      10,
+      20,
+      30,
+      10,
+      1,
+      200,
+      "/dashboard/chat",
+      "vitest-thread-abc",
+      "lm-id-turn-1",
+      1000,
+      50,
+    );
+    ins.run(
+      ts + 50,
+      "vitest-conv-m",
+      5,
+      15,
+      20,
+      20,
+      1,
+      200,
+      "/dashboard/chat",
+      "vitest-thread-abc",
+      "lm-id-turn-2",
+      2000,
+      100,
+    );
+    const from = ts - 1;
+    const to = ts + 200;
+    const res = await app.inject({
+      method: "GET",
+      url: `/api/analytics/conversations?from=${from}&to=${to}&models=vitest-conv-m`,
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body) as {
+      rows: {
+        conversation_id: string;
+        n: number;
+        n_lm_sessions: number;
+        prompt_tokens: number;
+        completion_tokens: number;
+        avg_tps: number;
+        wall_span_ms: number;
+      }[];
+    };
+    expect(body.rows).toHaveLength(1);
+    const r = body.rows[0]!;
+    expect(r.conversation_id).toBe("vitest-thread-abc");
+    expect(r.n).toBe(2);
+    expect(r.n_lm_sessions).toBe(2);
+    expect(r.prompt_tokens).toBe(15);
+    expect(r.completion_tokens).toBe(35);
+    expect(r.avg_tps).toBeCloseTo(15, 5);
+    expect(r.wall_span_ms).toBe(50);
+  });
+});
+
 describe("GET /api/analytics/models TTFT fields", () => {
   it("returns avg_ttft_ms and ttft_samples", async () => {
     const { getDb } = await import("../src/db/index.ts");

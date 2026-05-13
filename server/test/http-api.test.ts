@@ -317,6 +317,12 @@ describe("GET /api/config", () => {
     expect(typeof body.telemetryEnvDefaults?.sampleIntervalMs).toBe("number");
     expect(Array.isArray(body.telemetryPrefKeys)).toBe(true);
     expect(body.trustPrivateNetworkForApiKey).toBe(true);
+    expect(body).toHaveProperty("liveActivityParseStride");
+    expect(body).toHaveProperty("proxyNonSseRecordMaxBytes");
+    expect(body).toHaveProperty("proxySseLineCarryMaxChars");
+    expect(body).toHaveProperty("logLevel");
+    expect(body).toHaveProperty("advancedEnvDefaults");
+    expect(body).toHaveProperty("advancedPrefKeys");
   });
 });
 
@@ -359,6 +365,49 @@ describe("POST /api/settings/proxy", () => {
     });
     expect(off.statusCode).toBe(200);
     expect(JSON.parse(off.body).proxyEnabled).toBe(false);
+  });
+});
+
+describe("POST /api/settings/advanced", () => {
+  const headers = {
+    "content-type": "application/json",
+    "x-api-key": "vitest-api-key",
+  };
+
+  it("rejects without API key", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/settings/advanced",
+      headers: { "content-type": "application/json" },
+      payload: JSON.stringify({ liveActivityParseStride: 2 }),
+    });
+    expect(res.statusCode).toBe(401);
+  });
+
+  it("updates stride then resets to environment", async () => {
+    const set = await app.inject({
+      method: "POST",
+      url: "/api/settings/advanced",
+      headers,
+      payload: JSON.stringify({ liveActivityParseStride: 2 }),
+    });
+    expect(set.statusCode).toBe(200);
+    const setBody = JSON.parse(set.body) as { ok: boolean; liveActivityParseStride: number };
+    expect(setBody.ok).toBe(true);
+    expect(setBody.liveActivityParseStride).toBe(2);
+
+    const cfg = await app.inject({ method: "GET", url: "/api/config" });
+    expect(JSON.parse(cfg.body).liveActivityParseStride).toBe(2);
+
+    const reset = await app.inject({
+      method: "POST",
+      url: "/api/settings/advanced",
+      headers,
+      payload: JSON.stringify({ resetToEnvironment: true }),
+    });
+    expect(reset.statusCode).toBe(200);
+    const after = await app.inject({ method: "GET", url: "/api/config" });
+    expect(JSON.parse(after.body).advancedPrefKeys).toEqual([]);
   });
 });
 

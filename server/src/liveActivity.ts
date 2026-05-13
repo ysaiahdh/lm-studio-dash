@@ -1,4 +1,4 @@
-import { env } from "./env.js";
+import { effectiveLiveActivityParseStride } from "./effectiveAdvanced.js";
 import { getLivePreviewMode, type LivePreviewMode } from "./serverPrefs.js";
 import { isLmCompletionPath } from "./lmCompletionPath.js";
 
@@ -50,7 +50,7 @@ function redact(s: string): string {
 export function noteSseDataLine(path: string, line: string, ordinal?: number): void {
   if (!line.startsWith("data: ")) return;
   if (!isLmCompletionPath(path)) return;
-  const stride = env.LIVE_ACTIVITY_PARSE_STRIDE;
+  const stride = effectiveLiveActivityParseStride();
   if (stride > 1 && ordinal != null && ordinal > 0 && ordinal % stride !== 0) {
     return;
   }

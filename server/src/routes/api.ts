@@ -21,10 +21,13 @@ import {
   loadServerPrefs,
   patchServerPrefs,
   clearTelemetryPrefs,
+  clearAdvancedPrefs,
+  mergeAdvancedPrefs,
   getRuntimeListenHost,
   getListenHost,
   networkRestartPending,
   type TelemetryPrefs,
+  type AdvancedPrefs,
 } from "../serverPrefs.js";
 import { formatDashboardLocalUrl } from "../dashboardUrl.js";
 import { httpUrlsForIpv4Port, listLanIpv4Addresses } from "../lanIpv4.js";
@@ -42,6 +45,12 @@ import {
   telemetryPrefOverrideKeys,
   validateTelemetryPrefPatch,
 } from "../effectiveTelemetry.js";
+import {
+  advancedPrefOverrideKeys,
+  effectiveLiveActivityParseStride,
+  effectiveProxyNonSseRecordMaxBytes,
+  effectiveProxySseLineCarryMaxChars,
+} from "../effectiveAdvanced.js";
 import {
   lmsLsJson,
   lmsPsJson,
@@ -210,6 +219,20 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
         ? path.resolve(env.LMSTUDIO_MODELS_ROOT.replace(/^~\//, `${os.homedir()}/`))
         : path.join(os.homedir(), ".lmstudio", "models"),
       resolvedLmsBinary: getResolvedLmsBinary(),
+      liveActivityParseStride: effectiveLiveActivityParseStride(),
+      proxyNonSseRecordMaxBytes: effectiveProxyNonSseRecordMaxBytes(),
+      proxySseLineCarryMaxChars: effectiveProxySseLineCarryMaxChars(),
+      advancedEnvDefaults: {
+        liveActivityParseStride: env.LIVE_ACTIVITY_PARSE_STRIDE,
+        proxyNonSseRecordMaxBytes: env.PROXY_NON_SSE_RECORD_MAX_BYTES,
+        proxySseLineCarryMaxChars: env.PROXY_SSE_LINE_CARRY_MAX_CHARS,
+      },
+      advancedPrefKeys: advancedPrefOverrideKeys(),
+      logLevel: env.LOG_LEVEL,
+      logFile:
+        env.LOG_FILE != null && String(env.LOG_FILE).trim().length > 0
+          ? String(env.LOG_FILE).trim()
+          : null,
     };
   });
 
@@ -418,6 +441,66 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       ok: true,
       telemetry: t,
       telemetryPrefKeys: telemetryPrefOverrideKeys(),
+    };
+  });
+
+  const advancedPrefKey = z.enum([
+    "liveActivityParseStride",
+    "proxyNonSseRecordMaxBytes",
+    "proxySseLineCarryMaxChars",
+  ]);
+  const advancedSettingsBody = z.object({
+    resetToEnvironment: z.boolean().optional(),
+    clearAdvancedKeys: z.array(advancedPrefKey).max(8).optional(),
+    liveActivityParseStride: z.coerce.number().int().min(1).max(32).optional(),
+    proxyNonSseRecordMaxBytes: z.coerce.number().int().min(4096).max(16_777_216).optional(),
+    proxySseLineCarryMaxChars: z.coerce.number().int().min(4096).max(2_097_152).optional(),
+  });
+
+  app.post("/api/settings/advanced", async (req, reply) => {
+    assertWriteAuth(req);
+    const parsed = advancedSettingsBody.safeParse(req.body);
+    if (!parsed.success) {
+      reply.code(400);
+      return { error: parsed.error.flatten() };
+    }
+    const d = parsed.data;
+    if (d.resetToEnvironment) {
+      clearAdvancedPrefs();
+      insertEvent(getDb(), "advanced_pref", { reset: true });
+      return {
+        ok: true,
+        liveActivityParseStride: effectiveLiveActivityParseStride(),
+        proxyNonSseRecordMaxBytes: effectiveProxyNonSseRecordMaxBytes(),
+        proxySseLineCarryMaxChars: effectiveProxySseLineCarryMaxChars(),
+        advancedPrefKeys: advancedPrefOverrideKeys(),
+      };
+    }
+    const patch: Partial<AdvancedPrefs> = {};
+    if (d.liveActivityParseStride !== undefined) patch.liveActivityParseStride = d.liveActivityParseStride;
+    if (d.proxyNonSseRecordMaxBytes !== undefined) {
+      patch.proxyNonSseRecordMaxBytes = d.proxyNonSseRecordMaxBytes;
+    }
+    if (d.proxySseLineCarryMaxChars !== undefined) {
+      patch.proxySseLineCarryMaxChars = d.proxySseLineCarryMaxChars;
+    }
+    if (d.clearAdvancedKeys?.length) {
+      for (const k of d.clearAdvancedKeys) {
+        (patch as Record<keyof AdvancedPrefs, unknown>)[k] = undefined;
+      }
+    }
+    if (Object.keys(patch).length === 0) {
+      reply.code(400);
+      return { error: "Provide at least one field to update, or resetToEnvironment: true" };
+    }
+    patchServerPrefs({ advanced: patch });
+    insertEvent(getDb(), "advanced_pref", patch);
+    return {
+      ok: true,
+      liveActivityParseStride: effectiveLiveActivityParseStride(),
+      proxyNonSseRecordMaxBytes: effectiveProxyNonSseRecordMaxBytes(),
+      proxySseLineCarryMaxChars: effectiveProxySseLineCarryMaxChars(),
+      advancedPrefKeys: advancedPrefOverrideKeys(),
     };
   });
 

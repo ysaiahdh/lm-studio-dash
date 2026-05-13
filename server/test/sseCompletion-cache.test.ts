@@ -1,5 +1,9 @@
+import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
+import { migrate } from "../src/db/migrate.js";
+import { lookupPromptCacheUsedFromLogEvents } from "../src/db/index.js";
 import {
+  extractPromptCachedTokensFromStats,
   extractPromptCachedTokensFromUsage,
   extractUsageFromSseChunk,
 } from "../src/sseCompletion.js";
@@ -39,5 +43,50 @@ describe("extractUsageFromSseChunk", () => {
       },
     });
     expect(row?.prompt_cached_tokens).toBe(30);
+  });
+
+  it("falls back to stats.cached_prompt_tokens when usage omits details", () => {
+    const row = extractUsageFromSseChunk({
+      usage: { prompt_tokens: 10, completion_tokens: 1, total_tokens: 11 },
+      stats: { cached_prompt_tokens: 9 },
+    });
+    expect(row?.prompt_cached_tokens).toBe(9);
+  });
+});
+
+describe("extractPromptCachedTokensFromStats", () => {
+  it("reads nested prompt_tokens_details", () => {
+    expect(
+      extractPromptCachedTokensFromStats({
+        prompt_tokens_details: { cached_tokens: 12 },
+      }),
+    ).toBe(12);
+  });
+});
+
+describe("lookupPromptCacheUsedFromLogEvents", () => {
+  it("returns latest row in window and respects maxPromptTokens slack", () => {
+    const db = new Database(":memory:");
+    migrate(db);
+    const t = 1_700_000_000_000;
+    db.prepare(
+      `INSERT INTO cache_log_events (ts, source, model, used_tokens, budget_tokens, lms_timestamp_ms, raw_content)
+       VALUES (?, 'server', NULL, 17, 30, NULL, 'vitest-lookup')`,
+    ).run(t);
+    expect(
+      lookupPromptCacheUsedFromLogEvents(db, {
+        windowStartTs: t - 1,
+        windowEndTs: t + 1,
+        maxPromptTokens: 24,
+      }),
+    ).toBe(17);
+    expect(
+      lookupPromptCacheUsedFromLogEvents(db, {
+        windowStartTs: t - 1,
+        windowEndTs: t + 1,
+        maxPromptTokens: 4,
+      }),
+    ).toBeNull();
+    db.close();
   });
 });

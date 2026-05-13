@@ -555,6 +555,52 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
     return { rows };
   });
 
+  app.get("/api/analytics/conversations", async (req, reply) => {
+    assertReadAuth(req);
+    const q = sessionsQuery.safeParse(req.query);
+    if (!q.success) {
+      reply.code(400);
+      return { error: q.error.flatten() };
+    }
+    const { from, to, limit } = q.data;
+    if (to <= from) {
+      reply.code(400);
+      return { error: "Invalid time range" };
+    }
+    const models = parseModels(q.data);
+    const mf = modelFilterClause(models);
+    const vf = viaProxyClause(q.data.viaProxy);
+    const pf = pathPrefixClause(q.data.pathPrefix);
+    const db = getDb();
+    const args: (string | number)[] = [from, to, ...mf.args, ...vf.args, ...pf.args, limit];
+    const rows = db
+      .prepare(
+        `SELECT
+           TRIM(conversation_id) AS conversation_id,
+           COUNT(*) AS n,
+           COUNT(DISTINCT NULLIF(TRIM(lm_studio_session_id), '')) AS n_lm_sessions,
+           COALESCE(SUM(COALESCE(prompt_tokens, 0)), 0) AS prompt_tokens,
+           COALESCE(SUM(COALESCE(completion_tokens, 0)), 0) AS completion_tokens,
+           AVG(CASE WHEN tps IS NOT NULL AND tps >= 0 THEN tps END) AS avg_tps,
+           MIN(ts) AS first_ts,
+           MAX(ts) AS last_ts,
+           (MAX(ts) - MIN(ts)) AS wall_span_ms,
+           AVG(CASE WHEN time_to_first_token_ms IS NOT NULL THEN time_to_first_token_ms END) AS avg_ttft_ms,
+           AVG(CASE WHEN stream_elapsed_ms IS NOT NULL THEN stream_elapsed_ms END) AS avg_stream_ms,
+           COUNT(CASE WHEN prompt_cached_tokens IS NOT NULL THEN 1 END) AS n_with_api_cached,
+           COALESCE(SUM(CASE WHEN prompt_cached_tokens IS NOT NULL THEN prompt_cached_tokens END), 0) AS sum_api_cached_tokens
+         FROM completion_observations
+         WHERE ts >= ? AND ts <= ?
+           AND conversation_id IS NOT NULL
+           AND TRIM(conversation_id) != ''${mf.sql}${vf.sql}${pf.sql}
+         GROUP BY TRIM(conversation_id)
+         ORDER BY last_ts DESC
+         LIMIT ?`
+      )
+      .all(...args);
+    return { rows };
+  });
+
   app.get("/api/metrics/hardware", async (req, reply) => {
     assertReadAuth(req);
     const q = z

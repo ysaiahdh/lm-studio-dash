@@ -1,4 +1,4 @@
-import { getDb, insertCompletion } from "./db/index.js";
+import { getDb, insertCompletion, lookupPromptCacheUsedFromLogEvents } from "./db/index.js";
 import { enqueueCompletionWrite } from "./completionWriteQueue.js";
 
 function readNum(v: unknown): number | null {
@@ -32,6 +32,33 @@ export function extractPromptCachedTokensFromUsage(
     (typeof d.cachedTokens === "number" ? d.cachedTokens : null);
   if (typeof v !== "number" || !Number.isFinite(v) || v < 0) return null;
   return Math.floor(v);
+}
+
+/** LM Studio sometimes puts cache counters on `stats` instead of `usage.prompt_tokens_details`. */
+export function extractPromptCachedTokensFromStats(stats: unknown): number | null {
+  if (!stats || typeof stats !== "object") return null;
+  const s = stats as Record<string, unknown>;
+  const keys = [
+    "cached_prompt_tokens",
+    "cachedPromptTokens",
+    "prompt_cached_tokens",
+    "promptCachedTokens",
+    "cached_tokens",
+    "cachedTokens",
+    "prompt_cache_hits",
+    "promptCacheHits",
+  ];
+  for (const k of keys) {
+    const v = readNum(s[k]);
+    if (v != null && v >= 0) return Math.floor(v);
+  }
+  const nested = s.prompt_tokens_details ?? s.promptTokensDetails;
+  if (nested && typeof nested === "object") {
+    return extractPromptCachedTokensFromUsage({
+      prompt_tokens_details: nested,
+    } as Record<string, unknown>);
+  }
+  return null;
 }
 
 /** Throughput fields seen on LM Studio / OpenAI-style streaming chunks (often on deltas, not on the `usage` chunk). */
@@ -86,7 +113,10 @@ export function extractUsageFromSseChunk(chunk: Record<string, unknown>): Parsed
   const model = typeof chunk.model === "string" ? chunk.model : undefined;
   const totalOut = total != null ? total : pt + ct;
 
-  const prompt_cached_tokens = extractPromptCachedTokensFromUsage(usageRaw) ?? undefined;
+  const prompt_cached_tokens =
+    extractPromptCachedTokensFromUsage(usageRaw) ??
+    extractPromptCachedTokensFromStats(chunk.stats) ??
+    undefined;
 
   return {
     model,
@@ -172,6 +202,18 @@ export function emptySseRollupState(): SseRollupState {
   return { best: null, lastTps: null, lmStudioSessionId: null, assistantParts: [] };
 }
 
+/** Merge a newer usage snapshot into the rollup: LM Studio may drop `cached_tokens` on the final chunk. */
+export function mergeParsedSseUsage(prev: ParsedSseUsage, next: ParsedSseUsage): ParsedSseUsage {
+  return {
+    ...next,
+    prompt_cached_tokens:
+      next.prompt_cached_tokens !== undefined ? next.prompt_cached_tokens : prev.prompt_cached_tokens,
+    model: next.model ?? prev.model,
+    tps: next.tps ?? prev.tps,
+    total_tokens: next.total_tokens ?? prev.total_tokens,
+  };
+}
+
 /** Merge one complete SSE text line into rollup (`data: …` OpenAI-style JSON). */
 export function ingestSseDataLineIntoRollup(
   line: string,
@@ -194,7 +236,7 @@ export function ingestSseDataLineIntoRollup(
   const t = extractTpsFromOpenAiStyleChunk(chunk);
   if (t != null) state.lastTps = t;
   const row = extractUsageFromSseChunk(chunk);
-  if (row) state.best = row;
+  if (row) state.best = state.best ? mergeParsedSseUsage(state.best, row) : row;
   if (opts?.collectAssistant) appendAssistantDeltaFromChunk(chunk, state.assistantParts);
 }
 
@@ -285,6 +327,25 @@ export function recordCompletionFromSseRollup(
   const row = withFallbackStreamTps(parsed, streamElapsedMs);
   const lmStudioSessionId = state.lmStudioSessionId ?? undefined;
   const doInsert = (): void => {
+    const insertTs = Date.now();
+    let promptCached: number | null =
+      row.prompt_cached_tokens != null && Number.isFinite(row.prompt_cached_tokens)
+        ? Math.max(0, Math.floor(row.prompt_cached_tokens))
+        : null;
+    if (promptCached == null && row.prompt_tokens > 0) {
+      const span =
+        streamElapsedMs != null && Number.isFinite(streamElapsedMs)
+          ? Math.max(0, streamElapsedMs)
+          : 0;
+      const windowStart = Math.max(0, insertTs - span - 15_000);
+      const windowEnd = insertTs + 5_000;
+      const fromLog = lookupPromptCacheUsedFromLogEvents(getDb(), {
+        windowStartTs: windowStart,
+        windowEndTs: windowEnd,
+        maxPromptTokens: row.prompt_tokens,
+      });
+      if (fromLog != null) promptCached = fromLog;
+    }
     insertCompletion(getDb(), {
       model: row.model,
       prompt_tokens: row.prompt_tokens,
@@ -302,10 +363,7 @@ export function recordCompletionFromSseRollup(
         timeToFirstTokenMs != null && Number.isFinite(timeToFirstTokenMs)
           ? Math.max(0, Math.round(timeToFirstTokenMs))
           : null,
-      prompt_cached_tokens:
-        row.prompt_cached_tokens != null && Number.isFinite(row.prompt_cached_tokens)
-          ? Math.max(0, Math.floor(row.prompt_cached_tokens))
-          : null,
+      prompt_cached_tokens: promptCached,
     });
   };
   if (opts?.queueInsert === false) {

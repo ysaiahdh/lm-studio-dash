@@ -38,4 +38,27 @@ describe("SSE rollup incremental vs fold", () => {
     const r = foldSseBufferIntoRollup(sse, { collectAssistant: true });
     expect(r.assistantParts.join("")).toBe("ab");
   });
+
+  it("keeps prompt_cached_tokens when a later usage chunk drops prompt_tokens_details", () => {
+    const inc = emptySseRollupState();
+    ingestSseDataLineIntoRollup(
+      `data: ${JSON.stringify({
+        usage: {
+          prompt_tokens: 24,
+          completion_tokens: 1,
+          total_tokens: 25,
+          prompt_tokens_details: { cached_tokens: 20 },
+        },
+      })}`,
+      inc,
+    );
+    ingestSseDataLineIntoRollup(
+      `data: ${JSON.stringify({
+        usage: { prompt_tokens: 24, completion_tokens: 511, total_tokens: 535 },
+      })}`,
+      inc,
+    );
+    expect(parsedUsageFromRollup(inc)?.prompt_cached_tokens).toBe(20);
+    expect(parsedUsageFromRollup(inc)?.completion_tokens).toBe(511);
+  });
 });

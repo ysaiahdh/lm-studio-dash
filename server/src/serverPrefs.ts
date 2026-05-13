@@ -23,6 +23,13 @@ export type RuntimePrefs = {
   lmApiToken?: string;
 };
 
+/** Optional overrides for proxy buffers and live-activity CPU tuning (merged over process env). */
+export type AdvancedPrefs = {
+  liveActivityParseStride?: number;
+  proxyNonSseRecordMaxBytes?: number;
+  proxySseLineCarryMaxChars?: number;
+};
+
 /** Optional overrides for sampler / hardware telemetry (merged over process env). */
 export type TelemetryPrefs = {
   sampleIntervalMs?: number;
@@ -50,6 +57,7 @@ export type AppPrefs = {
   recentModelKeys?: string[];
   runtime?: RuntimePrefs;
   telemetry?: TelemetryPrefs;
+  advanced?: AdvancedPrefs;
 };
 
 const DEFAULT_PREFS: AppPrefs = {
@@ -117,6 +125,40 @@ function mergeRuntimePrefs(
 function parseTri(v: unknown): "off" | "on" | "auto" | undefined {
   if (v === "off" || v === "on" || v === "auto") return v;
   return undefined;
+}
+
+function parseAdvanced(v: unknown): AdvancedPrefs | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as Record<string, unknown>;
+  const out: AdvancedPrefs = {};
+  if (typeof o.liveActivityParseStride === "number" && Number.isFinite(o.liveActivityParseStride)) {
+    const n = Math.floor(o.liveActivityParseStride);
+    if (n >= 1 && n <= 32) out.liveActivityParseStride = n;
+  }
+  if (typeof o.proxyNonSseRecordMaxBytes === "number" && Number.isFinite(o.proxyNonSseRecordMaxBytes)) {
+    const n = Math.floor(o.proxyNonSseRecordMaxBytes);
+    if (n >= 4096 && n <= 16_777_216) out.proxyNonSseRecordMaxBytes = n;
+  }
+  if (typeof o.proxySseLineCarryMaxChars === "number" && Number.isFinite(o.proxySseLineCarryMaxChars)) {
+    const n = Math.floor(o.proxySseLineCarryMaxChars);
+    if (n >= 4096 && n <= 2_097_152) out.proxySseLineCarryMaxChars = n;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+export function mergeAdvancedPrefs(
+  cur: AdvancedPrefs | undefined,
+  patch: Partial<AdvancedPrefs>
+): AdvancedPrefs | undefined {
+  const base: AdvancedPrefs = { ...(cur ?? {}) };
+  (Object.entries(patch) as [keyof AdvancedPrefs, unknown][]).forEach(([k, v]) => {
+    if (v === undefined) {
+      delete base[k];
+    } else {
+      (base as Record<string, unknown>)[k] = v;
+    }
+  });
+  return Object.keys(base).length > 0 ? base : undefined;
 }
 
 function parseTelemetry(v: unknown): TelemetryPrefs | undefined {
@@ -218,6 +260,7 @@ export function loadServerPrefs(): AppPrefs {
         : undefined,
       runtime: parseRuntime(j.runtime),
       telemetry: parseTelemetry(j.telemetry),
+      advanced: parseAdvanced(j.advanced),
     };
     serverPrefsMemoryCache = loaded;
     return structuredClone(loaded);
@@ -258,6 +301,10 @@ export function patchServerPrefs(partial: Partial<AppPrefs>): AppPrefs {
       partial.telemetry !== undefined
         ? mergeTelemetryPrefs(cur.telemetry, partial.telemetry as Partial<TelemetryPrefs>)
         : cur.telemetry,
+    advanced:
+      partial.advanced !== undefined
+        ? mergeAdvancedPrefs(cur.advanced, partial.advanced as Partial<AdvancedPrefs>)
+        : cur.advanced,
   };
   saveServerPrefs(next);
   return next;
@@ -267,6 +314,14 @@ export function patchServerPrefs(partial: Partial<AppPrefs>): AppPrefs {
 export function clearTelemetryPrefs(): AppPrefs {
   const cur = loadServerPrefs();
   const { telemetry: _drop, ...rest } = cur;
+  saveServerPrefs(rest);
+  return loadServerPrefs();
+}
+
+/** Remove all `advanced` overrides (fall back entirely to environment). */
+export function clearAdvancedPrefs(): AppPrefs {
+  const cur = loadServerPrefs();
+  const { advanced: _drop, ...rest } = cur;
   saveServerPrefs(rest);
   return loadServerPrefs();
 }

@@ -135,6 +135,51 @@ export function insertCacheLogEvent(
   );
 }
 
+/**
+ * Infer prompt KV cache usage when the HTTP `usage` object omits `cached_tokens`.
+ * Matches `cache_log_events` rows (from `lms log stream` / server "Prompt cache: using X/Y…")
+ * by server receipt time `ts` in `[windowStartTs, windowEndTs]`. Concurrent completions can
+ * pick the wrong row; callers should use a tight window around stream end.
+ */
+export function lookupPromptCacheUsedFromLogEvents(
+  db: Database.Database,
+  opts: {
+    windowStartTs: number;
+    windowEndTs: number;
+    maxPromptTokens?: number | null;
+  }
+): number | null {
+  const { windowStartTs, windowEndTs, maxPromptTokens } = opts;
+  const maxP =
+    maxPromptTokens != null && Number.isFinite(maxPromptTokens) && maxPromptTokens > 0
+      ? Math.floor(maxPromptTokens)
+      : null;
+  const row = (
+    maxP == null
+      ? db
+          .prepare(
+            `SELECT used_tokens FROM cache_log_events
+             WHERE ts >= ? AND ts <= ? AND used_tokens > 0
+             ORDER BY ts DESC
+             LIMIT 1`,
+          )
+          .get(windowStartTs, windowEndTs)
+      : db
+          .prepare(
+            `SELECT used_tokens FROM cache_log_events
+             WHERE ts >= ? AND ts <= ? AND used_tokens > 0
+               AND used_tokens <= ? * 2 + 8
+             ORDER BY ts DESC
+             LIMIT 1`,
+          )
+          .get(windowStartTs, windowEndTs, maxP)
+  ) as { used_tokens: number } | undefined;
+  if (!row || typeof row.used_tokens !== "number" || !Number.isFinite(row.used_tokens)) {
+    return null;
+  }
+  return Math.max(0, Math.floor(row.used_tokens));
+}
+
 export type MetricSampleRow = {
   cpu_percent: number | null;
   cpu_perf_percent?: number | null;

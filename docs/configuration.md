@@ -36,7 +36,7 @@ Loaded with **`dotenv`** from **`.env`** at the repo root. Schema and defaults l
 | Variable | Role |
 |----------|------|
 | `SAMPLE_INTERVAL_MS` | Hardware + DB sample cadence. |
-| `LM_POLL_INTERVAL_MS` | Minimum spacing for LM HTTP + **`lms ps`** inside the sampler (optional; must be ≥ **`SAMPLE_INTERVAL_MS`** if set). |
+| `LM_POLL_INTERVAL_MS` | Minimum spacing for **`lms ps`** inside the sampler (optional; must be ≥ **`SAMPLE_INTERVAL_MS`** if set). Catalog **`GET /api/v0/models`** in the sampler is capped separately (~**5 min** when LM HTTP is healthy). |
 | `LMS_PS_CACHE_MS` | Short TTL cache for **`lms ps`** subprocess output. |
 | `METRICS_JSON_MAX_CHARS` | Truncation cap for large JSON blobs on samples. |
 | `METRICS_RETENTION_DAYS` | Retention window consumed by telemetry pruning. |
@@ -63,14 +63,17 @@ Loaded with **`dotenv`** from **`.env`** at the repo root. Schema and defaults l
 | `LM_DASH_POWERMETRICS` | **`off`** / **`on`** / **`auto`** — root **`powermetrics`** for extra power metrics. |
 | `LM_DASH_POWERMETRICS_INTERVAL_MS` | Throttle. |
 | `LM_DASH_POWERMETRICS_PATH` | Binary override. |
-| `LM_DASH_POWERMETRICS_FAN` | Optional SMC fan pass (also root). |
+| `LM_DASH_POWERMETRICS_FAN` | Optional SMC fan pass via root `powermetrics` text output; **often broken** on current macOS (`-s smc` unrecognized). Prefer iSMC below. |
+| `LM_DASH_ISMC` | **`off`** / **`on`** / **`auto`** — run [`iSMC`](https://github.com/dkorunic/iSMC) `ismc fans -o json` for fan RPM (default **`auto`**). |
+| `LM_DASH_ISMC_INTERVAL_MS` | Throttle between `ismc` fan subprocess runs (default **25000**). |
+| `LM_DASH_ISMC_PATH` | Binary override when `ismc` is not on `PATH`. |
 
 Hardware values come from subprocess stdout or HTTP JSON as implemented in **`server/src/metricsSampler.ts`** and related modules — there is no JSON sidecar for hardware.
 
 ### Minimal host and UI load
 
-- **Sampler:** Raising **`SAMPLE_INTERVAL_MS`**, turning **`LM_DASH_POWERMETRICS`** / fan passes **off**, or using a longer **`LM_DASH_MACMON_INTERVAL_MS`** reduces subprocess and syscall churn on the inference machine.
-- **LM polling:** **`LM_POLL_INTERVAL_MS`** (when set, must be ≥ **`SAMPLE_INTERVAL_MS`**) spaces **`lms ps`** + LM **`/api/v0/models`**; when unset, the server uses at least **`max(SAMPLE_INTERVAL_MS, 30s)`** so LM is not hit on every hardware tick.
+- **Sampler:** Raising **`SAMPLE_INTERVAL_MS`**, turning **`LM_DASH_POWERMETRICS`** / **`LM_DASH_POWERMETRICS_FAN`** / **`LM_DASH_ISMC`** **off**, or using a longer **`LM_DASH_MACMON_INTERVAL_MS`** reduces subprocess and syscall churn on the inference machine.
+- **LM polling:** **`LM_POLL_INTERVAL_MS`** spaces **`lms ps`**; when unset, at least **`max(SAMPLE_INTERVAL_MS, 30s)`** for that subprocess. Sampler **`GET /api/v0/models`** (stored catalog JSON) runs at most about once per **5 minutes** when the last LM HTTP check succeeded (Models page still talks to LM Studio on demand).
 - **Cache log ingest:** **`LM_DASH_CACHE_LOG_INGEST=false`** stops the long-lived **`lms log stream`** subprocess if you do not need prompt-cache rows in SQLite.
 - **Overview + shell strip:** The web UI shares one **`DashboardOverviewProvider`** poll (**12 s**, tab visible) for **`/api/overview/dashboard`** and **`/api/live/activity`**, avoiding duplicate dashboard requests when both the strip and Overview are open. Polling pauses when the strip is **hidden** and the route is not home **`/`**, to avoid background SQLite reads.
 

@@ -136,6 +136,15 @@ paths:
     post:
       tags: [Settings]
       summary: Enable/disable or repoint HTTP completion proxy
+      description: |
+        The standalone LM completion proxy listens on `PROXY_PORT` (see `GET /api/config` / `proxyLanUrls`).
+        Clients (e.g. Codex) point OpenAI-compatible traffic at that listener.
+
+        **Activity / analytics:** proxied JSON streaming requests get `stream_options.include_usage` injected so token usage is recorded.
+
+        **Conversation threading (optional):** send header `X-LM-Dash-Conversation-Id` (8–128 chars). It is removed before the request reaches LM Studio. Alternatively include JSON field `dash_conversation_id` (or `_lmDashConversationId`) in the chat completion body; it is stripped from the forwarded payload. Header wins when both are set.
+
+        If no thread id is sent, `conversation_id` defaults to the LM completion id for that request (`via_proxy` rows only) so Activity “Per-conversation” still lists proxy traffic.
       requestBody:
         required: true
         content:
@@ -222,7 +231,7 @@ paths:
               properties:
                 livePreviewMode:
                   type: string
-                  enum: [metadata, redacted, full]
+                  enum: [off, metadata, redacted, full]
       responses:
         "200": { description: OK }
 
@@ -1006,4 +1015,4 @@ paths:
                     items: {}
                   mode:
                     type: string
-                    enum: [metadata, redacted, full]
+                    enum: [off, metadata, redacted, full]

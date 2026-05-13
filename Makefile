@@ -28,7 +28,7 @@ help: ## List targets
 	@echo "Vars: PORT=$(PORT)  NET_PORT=$(NET_PORT)  PIDFILE=$(PIDFILE)  LOGFILE=$(LOGFILE)"
 	@echo ""
 	@echo "Apple Silicon (GPU / power / temps): brew install macmon — see docs/configuration.md and .env.example (LM_DASH_MACMON_*)."
-	@echo "Fan RPM: often needs root powermetrics SMC — docs/configuration.md and .env.example (LM_DASH_POWERMETRICS_*)."
+	@echo "Fan RPM: prefer brew install ismc (LM_DASH_ISMC_*) — docs/configuration.md; optional root powermetrics fan pass (LM_DASH_POWERMETRICS_FAN)."
 
 env-check: ## Require .env (see .env.example)
 	@test -f .env || (echo "Missing .env — cp .env.example .env  (set API_KEY)"; exit 1)

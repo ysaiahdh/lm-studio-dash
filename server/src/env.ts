@@ -96,31 +96,44 @@ const envSchema = z
     /** Lines read from `macmon pipe` per poll; 1 minimizes CLI/IOReport load (macmon still smooths internally per line). */
     LM_DASH_MACMON_PIPE_SAMPLES: z.coerce.number().min(1).max(12).default(1),
     /**
-     * When true (default), spawns `lms log stream --source server --json` and records prompt-cache lines into `cache_log_events`.
-     * Set false if the subprocess causes issues or LM Studio CLI is unavailable.
+     * When true (default), spawns two long-lived `lms log stream` subprocesses:
+     * `--source server --json` (prompt-cache lines → `cache_log_events`) and
+     * `--source model --json --stats` (`llm.prediction.input` + `llm.prediction.output`, LM CLI default; output rows → `completion_observations` with `ingest_channel=lms_log`, enriched from input when session keys are only on the input event).
+     * Set false if the subprocesses cause issues or LM Studio CLI is unavailable.
      */
     LM_DASH_CACHE_LOG_INGEST: z
       .enum(["true", "false"])
       .default("true")
       .transform((v) => v === "true"),
     /**
+     * When LM Studio omits `response_id` / `conversation_id` on `llm.prediction.output` (common),
+     * assign shared **`lms_ses_<hash>`** keys per model for completions whose LM timestamps fall within
+     * **`LM_DASH_DIAGNOSTICS_CONV_GAP_MS`** (burst grouping). Set false to leave those columns null.
+     */
+    LM_DASH_SYNTHETIC_DIAGNOSTICS_IDS: z
+      .enum(["true", "false"])
+      .default("true")
+      .transform((v) => v === "true"),
+    /**
+     * Max milliseconds between consecutive **`llm.prediction.output`** events (same model) that still share
+     * one synthetic **`lms_ses_*`** session when LM omits real ids. Default 3 minutes.
+     */
+    LM_DASH_DIAGNOSTICS_CONV_GAP_MS: z.coerce.number().min(15_000).max(3_600_000).default(180_000),
+    /**
      * Live activity (`/api/live/activity`): only JSON-parse every Nth completion SSE `data:` line (full/redacted/metadata).
-     * 1 = every line (default). 2–8 reduces CPU when many concurrent streams hit the proxy.
+     * 1 = every line (default). 2–8 reduces CPU when many concurrent streams feed `noteSseDataLineFromChunk`.
      */
     LIVE_ACTIVITY_PARSE_STRIDE: z.coerce.number().int().min(1).max(32).default(1),
     /**
-     * Non-SSE proxy: max bytes buffered server-side for completion JSON capture while streaming body to client.
+     * Dashboard `/api/lm/chat-stream`: max UTF-8 carry when reassembling SSE lines before `\n` (defensive cap).
+     * Legacy alias: if unset, `PROXY_SSE_LINE_CARRY_MAX_CHARS` is read at process start.
      */
-    PROXY_NON_SSE_RECORD_MAX_BYTES: z.coerce.number().int().min(4096).max(16_777_216).default(524_288),
-    /**
-     * Proxy SSE: max UTF-8 carry when a line has no newline (defensive cap against pathological streams).
-     */
-    PROXY_SSE_LINE_CARRY_MAX_CHARS: z.coerce.number().int().min(4096).max(2_097_152).default(262_144),
-    /**
-     * Max UTF-8 bytes of a single SSE `data:` JSON payload before `JSON.parse` on the proxy completion path.
-     * Oversized lines are skipped for rollup/live preview (ordinal still advances). 0 = use default.
-     */
-    PROXY_SSE_DATA_JSON_MAX_BYTES: z.coerce.number().int().min(0).max(16_777_216).default(524_288),
+    CHAT_STREAM_SSE_LINE_CARRY_MAX_CHARS: z.coerce
+      .number()
+      .int()
+      .min(4096)
+      .max(2_097_152)
+      .default(262_144),
     /**
      * SQLite busy handler wait in ms (WAL writer vs readers). Applied on every open; use 0 for no wait (SQLite default).
      */
@@ -145,7 +158,17 @@ const envSchema = z
 
 export type Env = z.infer<typeof envSchema>;
 
+/** `PROXY_SSE_LINE_CARRY_MAX_CHARS` predates the thin proxy; map it when the new name is unset. */
+function applyLegacyChatStreamSseCarryEnv(): void {
+  const cur = process.env.CHAT_STREAM_SSE_LINE_CARRY_MAX_CHARS;
+  const legacy = process.env.PROXY_SSE_LINE_CARRY_MAX_CHARS;
+  if ((cur == null || String(cur).trim() === "") && legacy != null && String(legacy).trim() !== "") {
+    process.env.CHAT_STREAM_SSE_LINE_CARRY_MAX_CHARS = legacy;
+  }
+}
+
 function parseEnv(): Env {
+  applyLegacyChatStreamSseCarryEnv();
   const parsed = envSchema.safeParse(process.env);
   if (!parsed.success) {
     console.error(parsed.error.flatten().fieldErrors);

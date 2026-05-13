@@ -249,8 +249,11 @@ export function streamLmsGet(
 
 export type LmsLogStreamOpts = {
   source?: string;
+  /** When set, `--filter` is passed (comma-separated `input` / `output`). Omit for LM default: both input and output on `--source model`. */
   filter?: string;
   jsonLines?: boolean;
+  /** When true, append `--stats` so prediction token/TPS fields are present on model output lines (LM CLI 0.3.26+). */
+  stats?: boolean;
 };
 
 /** Long-running `lms log stream`; caller must `kill()` the child when the client disconnects. */
@@ -258,6 +261,7 @@ export function spawnLmsLogStream(opts: LmsLogStreamOpts): ChildProcess {
   const args = ["log", "stream"];
   if (opts.source?.trim()) args.push("--source", opts.source.trim());
   if (opts.filter?.trim()) args.push("--filter", opts.filter.trim());
+  if (opts.stats) args.push("--stats");
   if (opts.jsonLines) args.push("--json");
   const bin = lmsBinary();
   return spawn(bin, args, {

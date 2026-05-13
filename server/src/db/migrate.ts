@@ -70,6 +70,7 @@ export function migrate(db: Database.Database): void {
   ensureMetricSampleColumns(db);
   ensureCompletionObservationColumns(db);
   ensureCompletionIndexes(db);
+  ensureCacheLogIndexes(db);
   ensureChatTurnSnapshots(db);
 }
 
@@ -171,10 +172,22 @@ function ensureCompletionObservationColumns(db: Database.Database): void {
     db.exec(`ALTER TABLE completion_observations ADD COLUMN prompt_cached_tokens INTEGER`);
     names = completionColumnNames(db);
   }
+  if (!names.has("ingest_channel")) {
+    db.exec(`ALTER TABLE completion_observations ADD COLUMN ingest_channel TEXT`);
+    names = completionColumnNames(db);
+  }
 }
 
 function ensureCompletionIndexes(db: Database.Database): void {
   db.exec(
     `CREATE INDEX IF NOT EXISTS idx_completion_observations_ts_model ON completion_observations(ts, model)`
+  );
+}
+
+/** Speeds diagnostics ↔ server log correlation on `lms_timestamp_ms` (partial: non-null rows only). */
+function ensureCacheLogIndexes(db: Database.Database): void {
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_cache_log_events_lms_ts ON cache_log_events(lms_timestamp_ms)
+     WHERE lms_timestamp_ms IS NOT NULL`,
   );
 }

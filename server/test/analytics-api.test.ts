@@ -29,9 +29,10 @@ describe("GET /api/analytics/summary", () => {
       completion_tokens: 9,
       total_tokens: 12,
       tps: 11,
-      via_proxy: true,
+      via_proxy: false,
+      ingest_channel: "lms_log",
       status_code: 200,
-      path: "/v1/chat/completions",
+      path: "lms_diagnostics/llm.prediction.output",
     });
     const to = Date.now();
     const from = to - 3_600_000;
@@ -46,6 +47,114 @@ describe("GET /api/analytics/summary", () => {
     expect(body).toHaveProperty("lm_log_cache");
     const lc = body.lm_log_cache as { n_events?: number };
     expect(typeof lc?.n_events).toBe("number");
+  });
+
+  it("aggregates prompt_cached_tokens for lms_log rows", async () => {
+    const { getDb, insertCompletion } = await import("../src/db/index.ts");
+    const db = getDb();
+    db.prepare(`DELETE FROM completion_observations WHERE model = 'vitest-lms-cached'`).run();
+    const ts = Date.now() + 800;
+    insertCompletion(db, {
+      ts,
+      model: "vitest-lms-cached",
+      prompt_tokens: 100,
+      completion_tokens: 10,
+      total_tokens: 110,
+      tps: 20,
+      via_proxy: false,
+      ingest_channel: "lms_log",
+      status_code: 200,
+      path: "lms_diagnostics/llm.prediction.output",
+      prompt_cached_tokens: 40,
+    });
+    const from = ts - 1;
+    const to = ts + 1;
+    const res = await app.inject({
+      method: "GET",
+      url: `/api/analytics/summary?from=${from}&to=${to}&models=vitest-lms-cached`,
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body) as {
+      n: number;
+      n_with_api_cached: number;
+      sum_api_cached_tokens: number;
+    };
+    expect(body.n).toBe(1);
+    expect(body.n_with_api_cached).toBe(1);
+    expect(body.sum_api_cached_tokens).toBe(40);
+    db.prepare(`DELETE FROM completion_observations WHERE model = 'vitest-lms-cached'`).run();
+  });
+
+  it("ingestChannel=lms_log omits rows with null ingest_channel", async () => {
+    const { getDb, insertCompletion } = await import("../src/db/index.ts");
+    const db = getDb();
+    db.prepare(`DELETE FROM completion_observations WHERE model = 'vitest-null-ingest'`).run();
+    const ts = Date.now() + 900;
+    insertCompletion(db, {
+      ts,
+      model: "vitest-null-ingest",
+      prompt_tokens: 1,
+      completion_tokens: 2,
+      total_tokens: 3,
+      tps: 1,
+      via_proxy: true,
+      status_code: 200,
+      path: "/v1/chat/completions",
+    });
+    const from = ts - 1;
+    const to = ts + 1;
+    const lmsOnly = await app.inject({
+      method: "GET",
+      url: `/api/analytics/summary?from=${from}&to=${to}&models=vitest-null-ingest&ingestChannel=lms_log`,
+    });
+    const all = await app.inject({
+      method: "GET",
+      url: `/api/analytics/summary?from=${from}&to=${to}&models=vitest-null-ingest`,
+    });
+    expect(lmsOnly.statusCode).toBe(200);
+    expect(all.statusCode).toBe(200);
+    expect((JSON.parse(lmsOnly.body) as { n: number }).n).toBe(0);
+    expect((JSON.parse(all.body) as { n: number }).n).toBe(1);
+    db.prepare(`DELETE FROM completion_observations WHERE model = 'vitest-null-ingest'`).run();
+  });
+
+  it("filters by ingestChannel=lms_log", async () => {
+    const { getDb, insertCompletion } = await import("../src/db/index.ts");
+    const db = getDb();
+    db.prepare(`DELETE FROM completion_observations WHERE model = 'vitest-ingest-ch'`).run();
+    const ts = Date.now();
+    insertCompletion(db, {
+      model: "vitest-ingest-ch",
+      prompt_tokens: 1,
+      completion_tokens: 100,
+      total_tokens: 101,
+      tps: 1,
+      via_proxy: true,
+      status_code: 200,
+      path: "/v1/chat/completions",
+    });
+    insertCompletion(db, {
+      model: "vitest-ingest-ch",
+      prompt_tokens: 2,
+      completion_tokens: 200,
+      total_tokens: 202,
+      tps: 2,
+      via_proxy: false,
+      ingest_channel: "lms_log",
+      status_code: 200,
+      path: "lms_diagnostics/llm.prediction.output",
+    });
+    const from = ts - 1;
+    const to = ts + 1;
+    const res = await app.inject({
+      method: "GET",
+      url: `/api/analytics/summary?from=${from}&to=${to}&models=vitest-ingest-ch&ingestChannel=lms_log`,
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body) as { n: number; completion_tokens: number };
+    expect(body.n).toBe(1);
+    expect(body.completion_tokens).toBe(200);
+    db.prepare(`DELETE FROM completion_observations WHERE model = 'vitest-ingest-ch'`).run();
   });
 
   it("aggregates lm_log_cache rows in the time window", async () => {
@@ -135,6 +244,31 @@ describe("GET /api/analytics/summary", () => {
     expect(body.unique_lm_studio_sessions).toBe(1);
     expect(body.n_with_lm_studio_session_id).toBe(2);
     expect(body.avg_completion_tokens_per_lm_session).toBeCloseTo(12, 5);
+    expect(body.unique_conversations).toBe(1);
+  });
+
+  it("treats lm_studio_session_id as conversation bucket when conversation_id is null", async () => {
+    const { getDb } = await import("../src/db/index.ts");
+    const db = getDb();
+    db.prepare(`DELETE FROM completion_observations WHERE model = 'vitest-lm-only-conv'`).run();
+    const ts = Date.now() + 300;
+    const ins = db.prepare(
+      `INSERT INTO completion_observations
+       (ts, model, prompt_tokens, completion_tokens, total_tokens, tps, via_proxy, status_code, path, conversation_id, lm_studio_session_id, ingest_channel)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'lms_log')`
+    );
+    ins.run(ts, "vitest-lm-only-conv", 1, 2, 3, 1, 0, 200, "lms_diagnostics/x", null, "resp-only-a");
+    ins.run(ts + 1, "vitest-lm-only-conv", 1, 3, 4, 1, 0, 200, "lms_diagnostics/x", null, "resp-only-b");
+    const from = ts - 1;
+    const to = ts + 5;
+    const res = await app.inject({
+      method: "GET",
+      url: `/api/analytics/summary?from=${from}&to=${to}&models=vitest-lm-only-conv&ingestChannel=lms_log`,
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body) as { unique_conversations: number; n_with_thread_id: number };
+    expect(body.unique_conversations).toBe(2);
+    expect(body.n_with_thread_id).toBe(2);
   });
 });
 
@@ -523,6 +657,31 @@ describe("GET /api/analytics/conversations", () => {
     expect(r.completion_tokens).toBe(35);
     expect(r.avg_tps).toBeCloseTo(15, 5);
     expect(r.wall_span_ms).toBe(50);
+  });
+
+  it("groups analytics conversations by lm_studio_session_id when conversation_id is null", async () => {
+    const { getDb } = await import("../src/db/index.ts");
+    const db = getDb();
+    db.prepare(`DELETE FROM completion_observations WHERE model = 'vitest-conv-lm-only'`).run();
+    const ts = Date.now() + 800;
+    const ins = db.prepare(
+      `INSERT INTO completion_observations
+       (ts, model, prompt_tokens, completion_tokens, total_tokens, tps, via_proxy, status_code, path, conversation_id, lm_studio_session_id, ingest_channel)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'lms_log')`
+    );
+    ins.run(ts, "vitest-conv-lm-only", 1, 2, 3, 1, 0, 200, "/x", null, "resp-agg-a");
+    ins.run(ts + 10, "vitest-conv-lm-only", 1, 4, 5, 1, 0, 200, "/x", null, "resp-agg-b");
+    const from = ts - 1;
+    const to = ts + 50;
+    const res = await app.inject({
+      method: "GET",
+      url: `/api/analytics/conversations?from=${from}&to=${to}&models=vitest-conv-lm-only`,
+    });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body) as { rows: { conversation_id: string; n: number }[] };
+    expect(body.rows).toHaveLength(2);
+    const ids = body.rows.map((r) => r.conversation_id).sort();
+    expect(ids).toEqual(["resp-agg-a", "resp-agg-b"]);
   });
 });
 

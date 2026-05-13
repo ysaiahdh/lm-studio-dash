@@ -14,6 +14,10 @@ import { closeLmProxy, setProxyLogger, startProxyIfEnabled } from "./proxyRuntim
 import { getListenHost, setRuntimeListenHost } from "./serverPrefs.js";
 import { createDashboardLogDestination, fastifyLoggerOptions } from "./logging.js";
 import { stopLmsCacheLogIngest, syncCacheLogIngestWithEffective } from "./lmsCacheLogIngest.js";
+import {
+  stopLmsModelCompletionLogIngest,
+  syncModelCompletionLogIngestWithEffective,
+} from "./lmsModelCompletionLogIngest.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -100,10 +104,12 @@ async function main(): Promise<void> {
   startSampler();
   startProxyIfEnabled();
   syncCacheLogIngestWithEffective();
+  syncModelCompletionLogIngestWithEffective();
 
   const shutdown = async () => {
     stopSampler();
     stopLmsCacheLogIngest();
+    stopLmsModelCompletionLogIngest();
     await closeLmProxy();
     await app.close();
     await logDest.closeFile().catch(() => {});

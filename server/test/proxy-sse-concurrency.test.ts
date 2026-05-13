@@ -1,12 +1,11 @@
 /**
- * Documents concurrent SSE proxy behaviour: one Node `http.Server`, per-connection
- * rollup state (no full-stream buffer), and completion inserts via a queued writer.
- * Run under load with: clinic flame / clinic doctor — see package scripts if added.
+ * Documents SSE rollup behaviour used by dashboard chat (`/api/lm/chat-stream`) for
+ * transcript snapshots: independent rollup state per stream. The HTTP proxy forwards bytes only.
  */
 import { describe, expect, it } from "vitest";
 import { emptySseRollupState, ingestSseDataLineIntoRollup } from "../src/sseCompletion.js";
 
-describe("proxy SSE concurrency model (unit smoke)", () => {
+describe("SSE rollup concurrency (unit smoke)", () => {
   it("keeps independent rollup state per logical stream simulation", () => {
     const a = emptySseRollupState();
     const b = emptySseRollupState();

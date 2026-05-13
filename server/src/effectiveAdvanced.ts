@@ -10,33 +10,14 @@ export function effectiveLiveActivityParseStride(): number {
   return env.LIVE_ACTIVITY_PARSE_STRIDE;
 }
 
-export function effectiveProxyNonSseRecordMaxBytes(): number {
-  const p = loadServerPrefs().advanced?.proxyNonSseRecordMaxBytes;
-  if (typeof p === "number" && Number.isFinite(p)) {
-    const n = Math.floor(p);
-    return Math.min(16_777_216, Math.max(4096, n));
-  }
-  return env.PROXY_NON_SSE_RECORD_MAX_BYTES;
-}
-
-export function effectiveProxySseLineCarryMaxChars(): number {
-  const p = loadServerPrefs().advanced?.proxySseLineCarryMaxChars;
+/** Max UTF-8 carry for `/api/lm/chat-stream` SSE line reassembly before `\n`. */
+export function effectiveChatStreamSseLineCarryMaxChars(): number {
+  const p = loadServerPrefs().advanced?.chatStreamSseLineCarryMaxChars;
   if (typeof p === "number" && Number.isFinite(p)) {
     const n = Math.floor(p);
     return Math.min(2_097_152, Math.max(4096, n));
   }
-  return env.PROXY_SSE_LINE_CARRY_MAX_CHARS;
-}
-
-/** Max UTF-8 bytes of one SSE `data:` JSON payload before parse on proxy completion path. */
-export function effectiveProxySseDataJsonMaxBytes(): number {
-  const p = loadServerPrefs().advanced?.proxySseDataJsonMaxBytes;
-  if (typeof p === "number" && Number.isFinite(p)) {
-    const n = Math.floor(p);
-    return Math.min(16_777_216, Math.max(256, n));
-  }
-  const e = env.PROXY_SSE_DATA_JSON_MAX_BYTES;
-  return e > 0 ? e : 524_288;
+  return env.CHAT_STREAM_SSE_LINE_CARRY_MAX_CHARS;
 }
 
 export function advancedPrefOverrideKeys(): (keyof AdvancedPrefs)[] {

@@ -13,7 +13,8 @@ const rangeQuery = z.object({
   to: z.coerce.number(),
   model: z.string().optional(),
   models: z.string().optional(),
-  viaProxy: z.enum(["true", "false", "any"]).optional().default("any"),
+  /** `lms_log` = LM diagnostics ingest only; `any` = all rows (default), including legacy null `ingest_channel`. */
+  ingestChannel: z.enum(["any", "lms_log"]).optional().default("any"),
   pathPrefix: z.string().optional(),
 });
 
@@ -30,9 +31,8 @@ function parseModels(q: z.infer<typeof rangeQuery>): string[] | undefined {
   return undefined;
 }
 
-function viaProxyClause(v: string): { sql: string; args: (string | number)[] } {
-  if (v === "true") return { sql: " AND via_proxy = 1", args: [] };
-  if (v === "false") return { sql: " AND via_proxy = 0", args: [] };
+function ingestChannelClause(v: string): { sql: string; args: (string | number)[] } {
+  if (v === "lms_log") return { sql: ` AND ingest_channel = 'lms_log'`, args: [] };
   return { sql: "", args: [] };
 }
 
@@ -40,6 +40,9 @@ function pathPrefixClause(prefix: string | undefined): { sql: string; args: (str
   if (!prefix?.trim()) return { sql: "", args: [] };
   return { sql: " AND path LIKE ?", args: [`${prefix.trim()}%`] };
 }
+
+/** Prefer UI thread id; else LM session id (diagnostics often omit `conversation_id`). */
+const SQL_THREAD_OR_CONV = `COALESCE(NULLIF(TRIM(conversation_id), ''), NULLIF(TRIM(lm_studio_session_id), ''))`;
 
 export function registerAnalyticsApi(app: FastifyInstance): void {
   app.get("/api/analytics/summary", async (req, reply) => {
@@ -56,10 +59,10 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
     }
     const models = parseModels(q.data);
     const mf = modelFilterClause(models);
-    const vf = viaProxyClause(q.data.viaProxy);
+    const icf = ingestChannelClause(q.data.ingestChannel);
     const pf = pathPrefixClause(q.data.pathPrefix);
     const db = getDb();
-    const args: (string | number)[] = [from, to, ...mf.args, ...vf.args, ...pf.args];
+    const args: (string | number)[] = [from, to, ...mf.args, ...icf.args, ...pf.args];
     const row = db
       .prepare(
         `SELECT
@@ -70,11 +73,11 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
            COALESCE(AVG(tps), 0) AS avg_tps,
            COALESCE(MAX(tps), 0) AS max_tps,
            COUNT(CASE WHEN tps IS NOT NULL THEN 1 END) AS tps_samples,
-           COUNT(DISTINCT NULLIF(TRIM(conversation_id), '')) AS unique_conversations,
-           COUNT(CASE WHEN conversation_id IS NOT NULL AND TRIM(conversation_id) != '' THEN 1 END) AS n_with_thread_id,
+           COUNT(DISTINCT NULLIF(${SQL_THREAD_OR_CONV}, '')) AS unique_conversations,
+           COUNT(CASE WHEN NULLIF(${SQL_THREAD_OR_CONV}, '') IS NOT NULL THEN 1 END) AS n_with_thread_id,
            CASE
-             WHEN COUNT(DISTINCT NULLIF(TRIM(conversation_id), '')) > 0 THEN
-               CAST(COALESCE(SUM(completion_tokens), 0) AS REAL) / COUNT(DISTINCT NULLIF(TRIM(conversation_id), ''))
+             WHEN COUNT(DISTINCT NULLIF(${SQL_THREAD_OR_CONV}, '')) > 0 THEN
+               CAST(COALESCE(SUM(completion_tokens), 0) AS REAL) / COUNT(DISTINCT NULLIF(${SQL_THREAD_OR_CONV}, ''))
              ELSE NULL
            END AS avg_completion_tokens_per_thread,
            COUNT(DISTINCT NULLIF(TRIM(lm_studio_session_id), '')) AS unique_lm_studio_sessions,
@@ -88,7 +91,7 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
            COALESCE(SUM(CASE WHEN prompt_cached_tokens IS NOT NULL THEN prompt_cached_tokens END), 0) AS sum_api_cached_tokens,
            COALESCE(SUM(CASE WHEN prompt_cached_tokens IS NOT NULL THEN prompt_tokens END), 0) AS sum_prompt_tokens_api_cached
          FROM completion_observations
-         WHERE ts >= ? AND ts <= ?${mf.sql}${vf.sql}${pf.sql}`
+         WHERE ts >= ? AND ts <= ?${mf.sql}${icf.sql}${pf.sql}`
       )
       .get(...args) as {
       n: number;
@@ -118,9 +121,9 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
     const uniqModels = db
       .prepare(
         `SELECT COUNT(DISTINCT model) AS c FROM completion_observations
-         WHERE ts >= ? AND ts <= ? AND model IS NOT NULL AND TRIM(model) != ''${mf.sql}${vf.sql}${pf.sql}`
+         WHERE ts >= ? AND ts <= ? AND model IS NOT NULL AND TRIM(model) != ''${mf.sql}${icf.sql}${pf.sql}`
       )
-      .get(from, to, ...mf.args, ...vf.args, ...pf.args) as { c: number };
+      .get(from, to, ...mf.args, ...icf.args, ...pf.args) as { c: number };
 
     const lmLogCache = db
       .prepare(
@@ -142,7 +145,7 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
       unique_models: uniqModels.c,
       lm_log_cache: {
         ...lmLogCache,
-        note: "From lms log stream (server JSON). Not filtered by model/path/viaProxy; approximate vs completions.",
+        note: "From lms log stream (server JSON). Not filtered by model/path/ingestChannel; approximate vs completions.",
       },
     };
   });
@@ -171,12 +174,12 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
     const mf = throughputModel
       ? { sql: " AND model = ?", args: [throughputModel] as (string | number)[] }
       : modelFilterClause(models);
-    const vf = viaProxyClause(q.data.viaProxy);
+    const icf = ingestChannelClause(q.data.ingestChannel);
     const pf = pathPrefixClause(q.data.pathPrefix);
     const span = to - from;
     const bucketMs = Math.max(60_000, Math.floor(span / maxPoints));
     const db = getDb();
-    const args = [from, bucketMs, bucketMs, from, from, to, ...mf.args, ...vf.args, ...pf.args];
+    const args = [from, bucketMs, bucketMs, from, from, to, ...mf.args, ...icf.args, ...pf.args];
     const rows = db
       .prepare(
         `SELECT
@@ -191,7 +194,7 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
            COALESCE(SUM(CASE WHEN prompt_cached_tokens IS NOT NULL THEN prompt_cached_tokens END), 0) AS api_cached_tokens,
            COUNT(CASE WHEN prompt_cached_tokens IS NOT NULL THEN 1 END) AS api_cached_rows
          FROM completion_observations
-         WHERE ts >= ? AND ts <= ?${mf.sql}${vf.sql}${pf.sql}
+         WHERE ts >= ? AND ts <= ?${mf.sql}${icf.sql}${pf.sql}
          GROUP BY bucket_ts
          ORDER BY bucket_ts ASC`
       )
@@ -223,7 +226,7 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
       return { error: "Invalid time range" };
     }
     const modelsFilter = parseModels(q.data);
-    const vf = viaProxyClause(q.data.viaProxy);
+    const icf = ingestChannelClause(q.data.ingestChannel);
     const pf = pathPrefixClause(q.data.pathPrefix);
     const span = to - from;
     const bucketMs = Math.max(60_000, Math.floor(span / maxPoints));
@@ -239,12 +242,12 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
            FROM completion_observations
            WHERE ts >= ? AND ts <= ?
              AND model IS NOT NULL AND TRIM(model) != ''
-             ${vf.sql}${pf.sql}
+             ${icf.sql}${pf.sql}
            GROUP BY TRIM(model)
            ORDER BY SUM(completion_tokens) DESC
            LIMIT ?`
         )
-        .all(from, to, ...vf.args, ...pf.args, topModels) as { model: string }[];
+        .all(from, to, ...icf.args, ...pf.args, topModels) as { model: string }[];
       modelList = topRows.map((r) => r.model).filter(Boolean);
     }
 
@@ -261,7 +264,7 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
       from,
       to,
       ...modelList,
-      ...vf.args,
+      ...icf.args,
       ...pf.args,
     ];
     const rows = db
@@ -277,7 +280,7 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
            COUNT(CASE WHEN time_to_first_token_ms IS NOT NULL THEN 1 END) AS ttft_samples
          FROM completion_observations
          WHERE ts >= ? AND ts <= ?
-           AND TRIM(model) IN (${ph})${vf.sql}${pf.sql}
+           AND TRIM(model) IN (${ph})${icf.sql}${pf.sql}
          GROUP BY bucket_ts, TRIM(model)
          ORDER BY bucket_ts ASC, model ASC`
       )
@@ -299,12 +302,12 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
     }
     const models = parseModels(q.data);
     const mf = modelFilterClause(models);
-    const vf = viaProxyClause(q.data.viaProxy);
+    const icf = ingestChannelClause(q.data.ingestChannel);
     const pf = pathPrefixClause(q.data.pathPrefix);
     const span = to - from;
     const bucketMs = Math.max(60_000, Math.floor(span / maxPoints));
     const db = getDb();
-    const args: (string | number)[] = [from, bucketMs, bucketMs, from, from, to, ...mf.args, ...vf.args, ...pf.args];
+    const args: (string | number)[] = [from, bucketMs, bucketMs, from, from, to, ...mf.args, ...icf.args, ...pf.args];
     const rows = db
       .prepare(
         `SELECT
@@ -317,7 +320,7 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
            AVG(CASE WHEN time_to_first_token_ms IS NOT NULL THEN time_to_first_token_ms END) AS avg_ttft_ms,
            COUNT(CASE WHEN time_to_first_token_ms IS NOT NULL THEN 1 END) AS ttft_samples
          FROM completion_observations
-         WHERE ts >= ? AND ts <= ?${mf.sql}${vf.sql}${pf.sql}
+         WHERE ts >= ? AND ts <= ?${mf.sql}${icf.sql}${pf.sql}
          GROUP BY bucket_ts
          ORDER BY bucket_ts ASC`
       )
@@ -337,7 +340,7 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
       reply.code(400);
       return { error: "Invalid time range" };
     }
-    const vf = viaProxyClause(q.data.viaProxy);
+    const icf = ingestChannelClause(q.data.ingestChannel);
     const pf = pathPrefixClause(q.data.pathPrefix);
     const db = getDb();
     const rows = db
@@ -353,12 +356,12 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
            COUNT(CASE WHEN prompt_cached_tokens IS NOT NULL THEN 1 END) AS n_with_api_cached,
            COALESCE(SUM(CASE WHEN prompt_cached_tokens IS NOT NULL THEN prompt_cached_tokens END), 0) AS sum_api_cached_tokens
          FROM completion_observations
-         WHERE ts >= ? AND ts <= ? AND model IS NOT NULL AND TRIM(model) != ''${vf.sql}${pf.sql}
+         WHERE ts >= ? AND ts <= ? AND model IS NOT NULL AND TRIM(model) != ''${icf.sql}${pf.sql}
          GROUP BY model
          ORDER BY completion_tokens DESC
          LIMIT 40`
       )
-      .all(from, to, ...vf.args, ...pf.args);
+      .all(from, to, ...icf.args, ...pf.args);
     return { rows };
   });
 
@@ -376,10 +379,10 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
     }
     const models = parseModels(q.data);
     const mf = modelFilterClause(models);
-    const vf = viaProxyClause(q.data.viaProxy);
+    const icf = ingestChannelClause(q.data.ingestChannel);
     const pf = pathPrefixClause(q.data.pathPrefix);
-    const tail = ` AND model IS NOT NULL AND TRIM(model) != ''${mf.sql}${vf.sql}${pf.sql}`;
-    const baseArgs = [from, to, ...mf.args, ...vf.args, ...pf.args];
+    const tail = ` AND model IS NOT NULL AND TRIM(model) != ''${mf.sql}${icf.sql}${pf.sql}`;
+    const baseArgs = [from, to, ...mf.args, ...icf.args, ...pf.args];
     const db = getDb();
     const byCompletion = db
       .prepare(
@@ -448,10 +451,10 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
     }
     const models = parseModels(q.data);
     const mf = modelFilterClause(models);
-    const vf = viaProxyClause(q.data.viaProxy);
+    const icf = ingestChannelClause(q.data.ingestChannel);
     const pf = pathPrefixClause(q.data.pathPrefix);
     const db = getDb();
-    const args: (string | number)[] = [from, to, ...mf.args, ...vf.args, ...pf.args];
+    const args: (string | number)[] = [from, to, ...mf.args, ...icf.args, ...pf.args];
     const rows = db
       .prepare(
         `SELECT
@@ -460,7 +463,7 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
            COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
            COALESCE(SUM(completion_tokens), 0) AS completion_tokens
          FROM completion_observations
-         WHERE ts >= ? AND ts <= ?${mf.sql}${vf.sql}${pf.sql}
+         WHERE ts >= ? AND ts <= ?${mf.sql}${icf.sql}${pf.sql}
          GROUP BY day
          ORDER BY day ASC`
       )
@@ -482,10 +485,10 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
     }
     const models = parseModels(q.data);
     const mf = modelFilterClause(models);
-    const vf = viaProxyClause(q.data.viaProxy);
+    const icf = ingestChannelClause(q.data.ingestChannel);
     const pf = pathPrefixClause(q.data.pathPrefix);
     const db = getDb();
-    const args: (string | number)[] = [from, to, ...mf.args, ...vf.args, ...pf.args];
+    const args: (string | number)[] = [from, to, ...mf.args, ...icf.args, ...pf.args];
     const rows = db
       .prepare(
         `SELECT
@@ -493,11 +496,11 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
            CAST(strftime('%w', datetime(CAST(ts AS REAL) / 1000, 'unixepoch')) AS INTEGER) AS dow,
            COUNT(*) AS n,
            COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
-           COUNT(DISTINCT NULLIF(TRIM(conversation_id), '')) AS uniq_conversations,
+           COUNT(DISTINCT NULLIF(${SQL_THREAD_OR_CONV}, '')) AS uniq_conversations,
            COUNT(DISTINCT NULLIF(TRIM(model), '')) AS uniq_models,
            COUNT(DISTINCT NULLIF(TRIM(lm_studio_session_id), '')) AS uniq_lm_studio_sessions
          FROM completion_observations
-         WHERE ts >= ? AND ts <= ?${mf.sql}${vf.sql}${pf.sql}
+         WHERE ts >= ? AND ts <= ?${mf.sql}${icf.sql}${pf.sql}
          GROUP BY hour, dow`
       )
       .all(...args);
@@ -524,10 +527,10 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
     }
     const models = parseModels(q.data);
     const mf = modelFilterClause(models);
-    const vf = viaProxyClause(q.data.viaProxy);
+    const icf = ingestChannelClause(q.data.ingestChannel);
     const pf = pathPrefixClause(q.data.pathPrefix);
     const db = getDb();
-    const args: (string | number)[] = [from, to, ...mf.args, ...vf.args, ...pf.args, limit];
+    const args: (string | number)[] = [from, to, ...mf.args, ...icf.args, ...pf.args, limit];
     const rows = db
       .prepare(
         `SELECT
@@ -546,7 +549,7 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
          FROM completion_observations
          WHERE ts >= ? AND ts <= ?
            AND lm_studio_session_id IS NOT NULL
-           AND TRIM(lm_studio_session_id) != ''${mf.sql}${vf.sql}${pf.sql}
+           AND TRIM(lm_studio_session_id) != ''${mf.sql}${icf.sql}${pf.sql}
          GROUP BY TRIM(lm_studio_session_id)
          ORDER BY last_ts DESC
          LIMIT ?`
@@ -569,14 +572,14 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
     }
     const models = parseModels(q.data);
     const mf = modelFilterClause(models);
-    const vf = viaProxyClause(q.data.viaProxy);
+    const icf = ingestChannelClause(q.data.ingestChannel);
     const pf = pathPrefixClause(q.data.pathPrefix);
     const db = getDb();
-    const args: (string | number)[] = [from, to, ...mf.args, ...vf.args, ...pf.args, limit];
+    const args: (string | number)[] = [from, to, ...mf.args, ...icf.args, ...pf.args, limit];
     const rows = db
       .prepare(
         `SELECT
-           TRIM(conversation_id) AS conversation_id,
+           ${SQL_THREAD_OR_CONV} AS conversation_id,
            COUNT(*) AS n,
            COUNT(DISTINCT NULLIF(TRIM(lm_studio_session_id), '')) AS n_lm_sessions,
            COALESCE(SUM(COALESCE(prompt_tokens, 0)), 0) AS prompt_tokens,
@@ -591,9 +594,8 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
            COALESCE(SUM(CASE WHEN prompt_cached_tokens IS NOT NULL THEN prompt_cached_tokens END), 0) AS sum_api_cached_tokens
          FROM completion_observations
          WHERE ts >= ? AND ts <= ?
-           AND conversation_id IS NOT NULL
-           AND TRIM(conversation_id) != ''${mf.sql}${vf.sql}${pf.sql}
-         GROUP BY TRIM(conversation_id)
+           AND NULLIF(${SQL_THREAD_OR_CONV}, '') IS NOT NULL${mf.sql}${icf.sql}${pf.sql}
+         GROUP BY ${SQL_THREAD_OR_CONV}
          ORDER BY last_ts DESC
          LIMIT ?`
       )
@@ -684,7 +686,7 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
       .prepare(
         `SELECT COUNT(*) AS n, COALESCE(SUM(prompt_tokens),0) AS pt, COALESCE(SUM(completion_tokens),0) AS ct,
                 COALESCE(AVG(tps),0) AS avg_tps
-         FROM completion_observations WHERE ts >= ?`
+         FROM completion_observations WHERE ts >= ? AND ingest_channel = 'lms_log'`
       )
       .get(h1) as { n: number; pt: number; ct: number; avg_tps: number };
 
@@ -695,9 +697,9 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
                 COALESCE(SUM(completion_tokens),0) AS ct,
                 COALESCE(AVG(tps),0) AS avg_tps,
                 COUNT(DISTINCT NULLIF(TRIM(model), '')) AS uniq_models,
-                COUNT(DISTINCT NULLIF(TRIM(conversation_id), '')) AS uniq_conversations,
+                COUNT(DISTINCT NULLIF(${SQL_THREAD_OR_CONV}, '')) AS uniq_conversations,
                 COUNT(DISTINCT NULLIF(TRIM(lm_studio_session_id), '')) AS uniq_lm_sessions
-         FROM completion_observations WHERE ts >= ?`
+         FROM completion_observations WHERE ts >= ? AND ingest_channel = 'lms_log'`
       )
       .get(h24) as {
       n: number;
@@ -720,6 +722,7 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
       .prepare(
         `SELECT model, SUM(completion_tokens) AS ct, COUNT(*) AS n
          FROM completion_observations WHERE ts >= ? AND model IS NOT NULL AND TRIM(model) != ''
+           AND ingest_channel = 'lms_log'
          GROUP BY model ORDER BY ct DESC LIMIT 5`
       )
       .all(h24);
@@ -736,7 +739,7 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
       .prepare(
         `SELECT ((CAST(ts AS INTEGER) - ?) / ?) * ? + ? AS bucket_ts,
                 COALESCE(SUM(completion_tokens),0) AS completion_tokens
-         FROM completion_observations WHERE ts >= ? AND ts <= ?
+         FROM completion_observations WHERE ts >= ? AND ts <= ? AND ingest_channel = 'lms_log'
          GROUP BY bucket_ts ORDER BY bucket_ts ASC`
       )
       .all(h24, 3600000, 3600000, h24, h24, now);

@@ -29,17 +29,3 @@ export function enqueueCompletionWrite(job: Job): void {
     setImmediate(drain);
   }
 }
-
-/** Test hook: wait until queue is empty (drains synchronously between ticks in tests). */
-export function __flushCompletionWriteQueueForTests(): Promise<void> {
-  return new Promise((resolve) => {
-    const check = (): void => {
-      if (queue.length === 0 && !draining) {
-        resolve();
-        return;
-      }
-      setImmediate(check);
-    };
-    setImmediate(check);
-  });
-}

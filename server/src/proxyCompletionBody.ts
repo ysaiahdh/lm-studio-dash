@@ -93,27 +93,3 @@ export function prepareProxyCompletionJsonBody(bodyUtf8: string): PreparedProxyC
     return { upstreamBodyUtf8: bodyUtf8, bodyConversationId: null };
   }
 }
-
-/**
- * @deprecated Use {@link prepareProxyCompletionJsonBody} (single parse). Kept for narrow call sites / tests.
- */
-export function injectStreamIncludeUsageIntoJsonBody(bodyUtf8: string): string {
-  return prepareProxyCompletionJsonBody(bodyUtf8).upstreamBodyUtf8;
-}
-
-/**
- * Final `conversation_id` for DB: explicit client value, else for proxy-only rows LM session id when present.
- */
-export function effectiveProxyConversationIdForInsert(
-  viaProxy: boolean,
-  explicit: string | null | undefined,
-  lmStudioSessionId: string | null | undefined
-): string | undefined {
-  const e = typeof explicit === "string" ? explicit.trim() : "";
-  if (e.length > 0) return e;
-  if (viaProxy) {
-    const s = typeof lmStudioSessionId === "string" ? lmStudioSessionId.trim() : "";
-    if (s.length > 0) return s;
-  }
-  return undefined;
-}

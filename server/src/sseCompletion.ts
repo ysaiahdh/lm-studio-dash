@@ -1,15 +1,24 @@
+/**
+ * SSE completion rollup + DB insert. OpenAI field coercion lives in `openAiStreamMetrics.ts`.
+ */
 import { getDb, insertCompletion, lookupPromptCacheUsedFromLogEvents } from "./db/index.js";
-import { effectiveProxyConversationIdForInsert } from "./proxyCompletionBody.js";
+import {
+  PROMPT_CACHE_RECEIPT_PAD_SSE,
+  promptCacheLogReceiptWallWindow,
+} from "./promptCacheLogCorrelation.js";
 import { enqueueCompletionWrite } from "./completionWriteQueue.js";
+import {
+  extractPromptCachedTokensFromStats,
+  extractPromptCachedTokensFromUsage,
+  extractTpsFromOpenAiStyleChunk,
+  readOpenAiNumericField,
+} from "./openAiStreamMetrics.js";
 
-function readNum(v: unknown): number | null {
-  if (typeof v === "number" && Number.isFinite(v)) return v;
-  if (typeof v === "string" && v.trim()) {
-    const n = Number(v);
-    return Number.isFinite(n) ? n : null;
-  }
-  return null;
-}
+export {
+  extractPromptCachedTokensFromStats,
+  extractPromptCachedTokensFromUsage,
+  extractTpsFromOpenAiStyleChunk,
+};
 
 export type ParsedSseUsage = {
   model?: string;
@@ -20,78 +29,6 @@ export type ParsedSseUsage = {
   /** From `usage.prompt_tokens_details.cached_tokens` when present. */
   prompt_cached_tokens?: number;
 };
-
-/** OpenAI-style nested prompt token details (LM Studio may omit despite cache use). */
-export function extractPromptCachedTokensFromUsage(
-  usageRaw: Record<string, unknown>
-): number | null {
-  const details = usageRaw.prompt_tokens_details ?? usageRaw.promptTokensDetails;
-  if (!details || typeof details !== "object") return null;
-  const d = details as Record<string, unknown>;
-  const v =
-    (typeof d.cached_tokens === "number" ? d.cached_tokens : null) ??
-    (typeof d.cachedTokens === "number" ? d.cachedTokens : null);
-  if (typeof v !== "number" || !Number.isFinite(v) || v < 0) return null;
-  return Math.floor(v);
-}
-
-/** LM Studio sometimes puts cache counters on `stats` instead of `usage.prompt_tokens_details`. */
-export function extractPromptCachedTokensFromStats(stats: unknown): number | null {
-  if (!stats || typeof stats !== "object") return null;
-  const s = stats as Record<string, unknown>;
-  const keys = [
-    "cached_prompt_tokens",
-    "cachedPromptTokens",
-    "prompt_cached_tokens",
-    "promptCachedTokens",
-    "cached_tokens",
-    "cachedTokens",
-    "prompt_cache_hits",
-    "promptCacheHits",
-  ];
-  for (const k of keys) {
-    const v = readNum(s[k]);
-    if (v != null && v >= 0) return Math.floor(v);
-  }
-  const nested = s.prompt_tokens_details ?? s.promptTokensDetails;
-  if (nested && typeof nested === "object") {
-    return extractPromptCachedTokensFromUsage({
-      prompt_tokens_details: nested,
-    } as Record<string, unknown>);
-  }
-  return null;
-}
-
-/** Throughput fields seen on LM Studio / OpenAI-style streaming chunks (often on deltas, not on the `usage` chunk). */
-export function extractTpsFromOpenAiStyleChunk(chunk: Record<string, unknown>): number | null {
-  const tryRec = (rec: Record<string, unknown>): number | null => {
-    const keys = [
-      "tokens_per_second",
-      "tokensPerSecond",
-      "predicted_tokens_per_second",
-      "predictedTokensPerSecond",
-      "generation_tokens_per_second",
-      "throughput_tokens_per_second",
-      "tps",
-    ];
-    for (const k of keys) {
-      const v = readNum(rec[k]);
-      if (v != null && v >= 0) return v;
-    }
-    return null;
-  };
-
-  const fromStats = tryRec((chunk.stats ?? {}) as Record<string, unknown>);
-  if (fromStats != null) return fromStats;
-
-  const usage = chunk.usage;
-  if (usage && typeof usage === "object") {
-    const u = tryRec(usage as Record<string, unknown>);
-    if (u != null) return u;
-  }
-
-  return null;
-}
 
 /**
  * One `usage` object from Chat Completions (`prompt_tokens` / …) or Responses API
@@ -104,17 +41,18 @@ function usageObjectToParsed(
 ): ParsedSseUsage | null {
   if (!usageRaw || typeof usageRaw !== "object") return null;
   const u = usageRaw as Record<string, unknown>;
-  const pick = (snake: string, camel: string) => readNum(u[snake]) ?? readNum(u[camel]);
+  const pick = (snake: string, camel: string) =>
+    readOpenAiNumericField(u[snake]) ?? readOpenAiNumericField(u[camel]);
 
   const pt =
     pick("prompt_tokens", "promptTokens") ??
-    readNum(u.input_tokens) ??
-    readNum(u.inputTokens) ??
+    readOpenAiNumericField(u.input_tokens) ??
+    readOpenAiNumericField(u.inputTokens) ??
     0;
   let ct =
     pick("completion_tokens", "completionTokens") ??
-    readNum(u.output_tokens) ??
-    readNum(u.outputTokens);
+    readOpenAiNumericField(u.output_tokens) ??
+    readOpenAiNumericField(u.outputTokens);
   const total = pick("total_tokens", "totalTokens");
   if (ct == null && total != null) {
     ct = Math.max(0, total - pt);
@@ -229,7 +167,7 @@ export function consumeSseUtf8ForFirstStreamedToken(
   return false;
 }
 
-/** Incremental SSE parse state: one `JSON.parse` per `data:` line when using line-based ingest; proxy pairs live preview + rollup with a single parse per line. */
+/** Incremental SSE parse state: one `JSON.parse` per `data:` line when using line-based ingest (dashboard chat-stream pairs rollup + optional live preview). */
 export type SseRollupState = {
   best: ParsedSseUsage | null;
   lastTps: number | null;
@@ -253,8 +191,8 @@ export function mergeParsedSseUsage(prev: ParsedSseUsage, next: ParsedSseUsage):
   };
 }
 
-/** Merge one already-parsed OpenAI-style SSE JSON object into rollup (avoids second `JSON.parse` on proxy hot path). */
-export function ingestSseChunkIntoRollup(
+/** Merge one already-parsed OpenAI-style SSE JSON object into rollup (avoids second `JSON.parse` on the dashboard chat-stream path). */
+function ingestSseChunkIntoRollup(
   chunk: Record<string, unknown>,
   state: SseRollupState,
   opts?: { collectAssistant?: boolean }
@@ -340,11 +278,6 @@ export function parseUsageFromSseBuffer(buffer: string): ParsedSseUsage | null {
   return parsedUsageFromRollup(foldSseBufferIntoRollup(buffer));
 }
 
-/** Concatenate streamed assistant text from OpenAI-style SSE `data:` lines (single parse pass). */
-export function extractAssistantTextFromSseBuffer(buffer: string): string {
-  return foldSseBufferIntoRollup(buffer, { collectAssistant: true }).assistantParts.join("");
-}
-
 /** When LM Studio omits `stats`, approximate decode TPS from total stream duration (includes TTFT). */
 export function withFallbackStreamTps(
   row: ParsedSseUsage,
@@ -362,12 +295,11 @@ export function withFallbackStreamTps(
   return { ...row, tps };
 }
 
-/** Persist completion row from incremental rollup (no full-buffer re-parse). */
+/** Persist completion row from rollup (tests / tooling only; production stats use `lms log` ingest). */
 export function recordCompletionFromSseRollup(
   state: SseRollupState,
   path: string,
   statusCode: number,
-  viaProxy: boolean,
   conversationId?: string | null,
   streamElapsedMs?: number | null,
   timeToFirstTokenMs?: number | null,
@@ -378,6 +310,8 @@ export function recordCompletionFromSseRollup(
   if (!parsed) return;
   const row = withFallbackStreamTps(parsed, streamElapsedMs);
   const lmStudioSessionId = state.lmStudioSessionId ?? undefined;
+  const explicit =
+    typeof conversationId === "string" ? conversationId.trim() : "";
   const doInsert = (): void => {
     const insertTs = Date.now();
     let promptCached: number | null =
@@ -385,15 +319,15 @@ export function recordCompletionFromSseRollup(
         ? Math.max(0, Math.floor(row.prompt_cached_tokens))
         : null;
     if (promptCached == null && row.prompt_tokens > 0) {
-      const span =
-        streamElapsedMs != null && Number.isFinite(streamElapsedMs)
-          ? Math.max(0, streamElapsedMs)
-          : 0;
-      const windowStart = Math.max(0, insertTs - span - 15_000);
-      const windowEnd = insertTs + 5_000;
+      const { windowStartTs, windowEndTs } = promptCacheLogReceiptWallWindow(
+        insertTs,
+        streamElapsedMs,
+        PROMPT_CACHE_RECEIPT_PAD_SSE.beforeMs,
+        PROMPT_CACHE_RECEIPT_PAD_SSE.afterMs
+      );
       const fromLog = lookupPromptCacheUsedFromLogEvents(getDb(), {
-        windowStartTs: windowStart,
-        windowEndTs: windowEnd,
+        windowStartTs,
+        windowEndTs,
         maxPromptTokens: row.prompt_tokens,
       });
       if (fromLog != null) promptCached = fromLog;
@@ -404,14 +338,11 @@ export function recordCompletionFromSseRollup(
       completion_tokens: row.completion_tokens,
       total_tokens: row.total_tokens,
       tps: row.tps,
-      via_proxy: viaProxy,
+      via_proxy: false,
+      ingest_channel: "lms_log",
       status_code: statusCode,
       path,
-      conversation_id: effectiveProxyConversationIdForInsert(
-        viaProxy,
-        conversationId,
-        lmStudioSessionId ?? null
-      ),
+      conversation_id: explicit.length > 0 ? explicit : undefined,
       lm_studio_session_id: lmStudioSessionId,
       stream_elapsed_ms:
         streamElapsedMs != null && Number.isFinite(streamElapsedMs) ? streamElapsedMs : null,
@@ -427,26 +358,4 @@ export function recordCompletionFromSseRollup(
   } else {
     enqueueCompletionWrite(doInsert);
   }
-}
-
-/** Parse full SSE buffer once and queue completion insert (legacy string path). */
-export function recordCompletionFromSseBuffer(
-  buffer: string,
-  path: string,
-  statusCode: number,
-  viaProxy: boolean,
-  conversationId?: string | null,
-  streamElapsedMs?: number | null,
-  timeToFirstTokenMs?: number | null
-): void {
-  const rollup = foldSseBufferIntoRollup(buffer);
-  recordCompletionFromSseRollup(
-    rollup,
-    path,
-    statusCode,
-    viaProxy,
-    conversationId,
-    streamElapsedMs,
-    timeToFirstTokenMs
-  );
 }

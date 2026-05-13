@@ -1,5 +1,5 @@
 /**
- * End-to-end checks: rollup → insertCompletion → completion_observations.prompt_cached_tokens.
+ * End-to-end checks: rollup → insertCompletion (lms_log-style row) → completion_observations.prompt_cached_tokens.
  * Uses the shared vitest DB from test/setup-env.ts (fileParallelism: false).
  */
 import { afterEach, describe, expect, it } from "vitest";
@@ -46,7 +46,7 @@ describe("SSE completion → DB prompt_cached_tokens", () => {
       state,
     );
 
-    recordCompletionFromSseRollup(state, PATH_TAG, 200, false, null, 100, null, {
+    recordCompletionFromSseRollup(state, PATH_TAG, 200, null, 100, null, {
       queueInsert: false,
     });
 
@@ -85,7 +85,7 @@ describe("SSE completion → DB prompt_cached_tokens", () => {
       state,
     );
 
-    recordCompletionFromSseRollup(state, PATH_TAG, 200, false, null, 2_000, 50, {
+    recordCompletionFromSseRollup(state, PATH_TAG, 200, null, 2_000, 50, {
       queueInsert: false,
     });
 

@@ -171,6 +171,7 @@ describe("GET /api/metrics/chart", () => {
       total_tokens: 12,
       tps: 12,
       via_proxy: false,
+      ingest_channel: "lms_log",
       status_code: 200,
       path: "/v1/chat",
     });
@@ -240,7 +241,7 @@ describe("POST /api/lm/chat-stream", () => {
     expect(res.statusCode).toBe(401);
   });
 
-  it("proxies SSE and records completion with conversation_id", async () => {
+  it("chat-stream forwards SSE and stores chat_turn_snapshot when conversation_id set", async () => {
     const chunk1 = { choices: [{ delta: { content: "Hi" } }] };
     const chunk2 = {
       choices: [{ delta: {} }],
@@ -290,23 +291,21 @@ describe("POST /api/lm/chat-stream", () => {
     const { getDb } = await import("../src/db/index.ts");
     const row = getDb()
       .prepare(
-        `SELECT model, path, conversation_id, completion_tokens, tps
-         FROM completion_observations WHERE conversation_id = ?`
+        `SELECT model, conversation_id, completion_tokens, tps
+         FROM chat_turn_snapshots WHERE conversation_id = ?`
       )
       .get("conv-test-123456") as
       | {
           model: string | null;
-          path: string | null;
           conversation_id: string | null;
           completion_tokens: number | null;
           tps: number | null;
         }
       | undefined;
-    expect(row?.path).toBe("/dashboard/chat");
     expect(row?.conversation_id).toBe("conv-test-123456");
     expect(row?.completion_tokens).toBe(2);
     expect(row?.tps).toBeCloseTo(42.25, 2);
-    expect(row?.model).toBe("m-mock");
+    expect(row?.model).toBe("m-ext");
   });
 });
 
@@ -335,8 +334,7 @@ describe("GET /api/config", () => {
     expect(Array.isArray(body.telemetryPrefKeys)).toBe(true);
     expect(body.trustPrivateNetworkForApiKey).toBe(true);
     expect(body).toHaveProperty("liveActivityParseStride");
-    expect(body).toHaveProperty("proxyNonSseRecordMaxBytes");
-    expect(body).toHaveProperty("proxySseLineCarryMaxChars");
+    expect(body).toHaveProperty("chatStreamSseLineCarryMaxChars");
     expect(body).toHaveProperty("logLevel");
     expect(body).toHaveProperty("advancedEnvDefaults");
     expect(body).toHaveProperty("advancedPrefKeys");
@@ -425,6 +423,35 @@ describe("POST /api/settings/advanced", () => {
     expect(reset.statusCode).toBe(200);
     const after = await app.inject({ method: "GET", url: "/api/config" });
     expect(JSON.parse(after.body).advancedPrefKeys).toEqual([]);
+  });
+
+  it("updates chat-stream SSE line carry override", async () => {
+    const set = await app.inject({
+      method: "POST",
+      url: "/api/settings/advanced",
+      headers,
+      payload: JSON.stringify({ chatStreamSseLineCarryMaxChars: 50_000 }),
+    });
+    expect(set.statusCode).toBe(200);
+    const setBody = JSON.parse(set.body) as {
+      ok: boolean;
+      chatStreamSseLineCarryMaxChars: number;
+      advancedPrefKeys: string[];
+    };
+    expect(setBody.ok).toBe(true);
+    expect(setBody.chatStreamSseLineCarryMaxChars).toBe(50_000);
+    expect(setBody.advancedPrefKeys).toContain("chatStreamSseLineCarryMaxChars");
+
+    const cfg = await app.inject({ method: "GET", url: "/api/config" });
+    expect(JSON.parse(cfg.body).chatStreamSseLineCarryMaxChars).toBe(50_000);
+
+    const reset = await app.inject({
+      method: "POST",
+      url: "/api/settings/advanced",
+      headers,
+      payload: JSON.stringify({ resetToEnvironment: true }),
+    });
+    expect(reset.statusCode).toBe(200);
   });
 });
 

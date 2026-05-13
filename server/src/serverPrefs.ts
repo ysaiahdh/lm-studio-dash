@@ -23,13 +23,11 @@ export type RuntimePrefs = {
   lmApiToken?: string;
 };
 
-/** Optional overrides for proxy buffers and live-activity CPU tuning (merged over process env). */
+/** Optional overrides for dashboard chat SSE / live-activity tuning (merged over process env). */
 export type AdvancedPrefs = {
   liveActivityParseStride?: number;
-  proxyNonSseRecordMaxBytes?: number;
-  proxySseLineCarryMaxChars?: number;
-  /** Max UTF-8 bytes per SSE `data:` JSON line before parse (proxy completion path). */
-  proxySseDataJsonMaxBytes?: number;
+  /** `/api/lm/chat-stream` SSE line carry cap (UTF-16 length bound enforced server-side). */
+  chatStreamSseLineCarryMaxChars?: number;
 };
 
 /** Optional overrides for sampler / hardware telemetry (merged over process env). */
@@ -47,7 +45,7 @@ export type TelemetryPrefs = {
   lmDashMacmonSampleMs?: number;
   lmDashMacmonPipeSamples?: number;
   lmDashMacmonUrl?: string;
-  /** When true, spawn `lms log stream` to record prompt-cache lines into `cache_log_events`. */
+  /** When true, spawn long-lived `lms log stream` processes: server → `cache_log_events`, model output (`--json --stats`) → `completion_observations` (`ingest_channel=lms_log`). */
   cacheLogIngest?: boolean;
 };
 
@@ -137,17 +135,15 @@ function parseAdvanced(v: unknown): AdvancedPrefs | undefined {
     const n = Math.floor(o.liveActivityParseStride);
     if (n >= 1 && n <= 32) out.liveActivityParseStride = n;
   }
-  if (typeof o.proxyNonSseRecordMaxBytes === "number" && Number.isFinite(o.proxyNonSseRecordMaxBytes)) {
-    const n = Math.floor(o.proxyNonSseRecordMaxBytes);
-    if (n >= 4096 && n <= 16_777_216) out.proxyNonSseRecordMaxBytes = n;
-  }
-  if (typeof o.proxySseLineCarryMaxChars === "number" && Number.isFinite(o.proxySseLineCarryMaxChars)) {
-    const n = Math.floor(o.proxySseLineCarryMaxChars);
-    if (n >= 4096 && n <= 2_097_152) out.proxySseLineCarryMaxChars = n;
-  }
-  if (typeof o.proxySseDataJsonMaxBytes === "number" && Number.isFinite(o.proxySseDataJsonMaxBytes)) {
-    const n = Math.floor(o.proxySseDataJsonMaxBytes);
-    if (n >= 256 && n <= 16_777_216) out.proxySseDataJsonMaxBytes = n;
+  const carryRaw =
+    typeof o.chatStreamSseLineCarryMaxChars === "number"
+      ? o.chatStreamSseLineCarryMaxChars
+      : typeof (o as Record<string, unknown>).proxySseLineCarryMaxChars === "number"
+        ? ((o as Record<string, unknown>).proxySseLineCarryMaxChars as number)
+        : undefined;
+  if (typeof carryRaw === "number" && Number.isFinite(carryRaw)) {
+    const n = Math.floor(carryRaw);
+    if (n >= 4096 && n <= 2_097_152) out.chatStreamSseLineCarryMaxChars = n;
   }
   return Object.keys(out).length ? out : undefined;
 }

@@ -3,36 +3,15 @@ import https from "node:https";
 import { URL } from "node:url";
 import type { FastifyBaseLogger } from "fastify";
 import { env } from "./env.js";
-import {
-  effectiveProxyNonSseRecordMaxBytes,
-  effectiveProxySseLineCarryMaxChars,
-  effectiveProxySseDataJsonMaxBytes,
-} from "./effectiveAdvanced.js";
-import { getDb, insertCompletion, insertEvent } from "./db/index.js";
-import { enqueueCompletionWrite } from "./completionWriteQueue.js";
-import {
-  recordCompletionFromSseRollup,
-  pickLmStudioSessionId,
-  consumeSseUtf8ForFirstStreamedToken,
-  extractPromptCachedTokensFromUsage,
-  extractUsageFromSseChunk,
-  emptySseRollupState,
-  ingestSseChunkIntoRollup,
-  type SseLineCarry,
-} from "./sseCompletion.js";
+import { getDb, insertEvent } from "./db/index.js";
 import { getListenHost, getRuntimeListenHost } from "./serverPrefs.js";
-import { noteSseDataLineFromChunk } from "./liveActivity.js";
 import { isLmCompletionPath } from "./lmCompletionPath.js";
 import {
   prepareProxyCompletionJsonBody,
   shouldInjectStreamUsageForProxyRequest,
   PROXY_COMPLETION_JSON_BODY_MAX_BYTES,
   stripProxyConversationIdHeader,
-  effectiveProxyConversationIdForInsert,
 } from "./proxyCompletionBody.js";
-
-/** Max complete SSE lines processed per upstream `data` event (pathological newline flood guard). */
-const SSE_LINES_PER_DATA_EVENT_CAP = 8000;
 
 function insertProxyHttpError(fields: Record<string, unknown>): void {
   setImmediate(() => {
@@ -68,69 +47,6 @@ function readClientBodyWithLimit(
   });
 }
 
-function tryRecordCompletion(
-  path: string,
-  statusCode: number,
-  bodyText: string,
-  viaProxy: boolean,
-  explicitConversationId: string | null
-): void {
-  if (statusCode < 200 || statusCode >= 300) {
-    if (isLmCompletionPath(path)) {
-      insertProxyHttpError({
-        path,
-        status: statusCode,
-        snippet: bodyText.slice(0, 500),
-      });
-    }
-    return;
-  }
-  if (!isLmCompletionPath(path)) {
-    return;
-  }
-  let json: Record<string, unknown>;
-  try {
-    json = JSON.parse(bodyText) as Record<string, unknown>;
-  } catch {
-    return;
-  }
-  const parsed = extractUsageFromSseChunk(json);
-  if (!parsed) return;
-  const usageRoot = json.usage;
-  const usageRootRec =
-    usageRoot && typeof usageRoot === "object" ? (usageRoot as Record<string, unknown>) : null;
-  const resp = json.response;
-  const usageNested =
-    resp && typeof resp === "object" ? ((resp as Record<string, unknown>).usage ?? null) : null;
-  const usageNestedRec =
-    usageNested && typeof usageNested === "object" ? (usageNested as Record<string, unknown>) : null;
-  const lmSid = pickLmStudioSessionId(json);
-  const promptCached =
-    (usageRootRec ? extractPromptCachedTokensFromUsage(usageRootRec) : null) ??
-    (usageNestedRec ? extractPromptCachedTokensFromUsage(usageNestedRec) : null) ??
-    parsed.prompt_cached_tokens ??
-    undefined;
-  enqueueCompletionWrite(() => {
-    insertCompletion(getDb(), {
-      model: parsed.model,
-      prompt_tokens: parsed.prompt_tokens,
-      completion_tokens: parsed.completion_tokens,
-      total_tokens: parsed.total_tokens,
-      tps: parsed.tps,
-      via_proxy: viaProxy,
-      status_code: statusCode,
-      path,
-      conversation_id: effectiveProxyConversationIdForInsert(
-        viaProxy,
-        explicitConversationId,
-        lmSid ?? null
-      ),
-      lm_studio_session_id: lmSid ?? undefined,
-      prompt_cached_tokens: promptCached,
-    });
-  });
-}
-
 function pickAgent(url: URL): typeof http | typeof https {
   return url.protocol === "https:" ? https : http;
 }
@@ -144,6 +60,11 @@ function stripHopByHop(
   return out;
 }
 
+/**
+ * HTTP forwarder to LM Studio: optional request-body rewrite for `stream_options` / usage,
+ * streaming response copy with backpressure. Does not write `completion_observations` or
+ * live-activity SSE parses (analytics come from `lms log stream` ingest).
+ */
 export function startLmProxy(
   listenPortOverride?: number,
   log?: FastifyBaseLogger
@@ -160,167 +81,67 @@ export function startLmProxy(
     const baseHeaders = stripHopByHop(clientReq.headers);
     delete baseHeaders["host"];
     baseHeaders.host = target.host;
-    const { headers: fwdHeaders, conversationId: headerConversationId } =
-      stripProxyConversationIdHeader(baseHeaders);
+    const { headers: fwdHeaders } = stripProxyConversationIdHeader(baseHeaders);
 
     const startUpstream = (
       outgoingHeaders: http.OutgoingHttpHeaders,
-      body: Buffer | null,
-      explicitConversationId: string | null
+      body: Buffer | null
     ): void => {
       const attachUpstreamHandlers = (upstreamRes: http.IncomingMessage): void => {
-      const status = upstreamRes.statusCode ?? 502;
-      const outHeaders = stripHopByHop(upstreamRes.headers);
-      const contentTypeRes = String(upstreamRes.headers["content-type"] || "");
-      const isSse = contentTypeRes.includes("text/event-stream");
-      let sseAborted = false;
+        const status = upstreamRes.statusCode ?? 502;
+        const outHeaders = stripHopByHop(upstreamRes.headers);
+        const contentTypeRes = String(upstreamRes.headers["content-type"] || "");
+        const isSse = contentTypeRes.includes("text/event-stream");
+        let sseAborted = false;
 
-      if (isSse) {
-        const streamT0 = Date.now();
-        const maxSseDataJsonBytes = effectiveProxySseDataJsonMaxBytes();
-        const ttftCarry: SseLineCarry = { buf: "" };
-        let firstTokenRelMs: number | null = null;
-        const rollup = emptySseRollupState();
-        let lineCarry = "";
-        let activityLineOrdinal = 0;
-        let sseFinalized = false;
-        let clientAwaitingDrain = false;
-
-        const onClientDrain = (): void => {
-          clientAwaitingDrain = false;
-          upstreamRes.resume();
-        };
-
-        const flushUtf8Lines = (utf8: string): void => {
-          lineCarry += utf8;
-          const maxCarry = effectiveProxySseLineCarryMaxChars();
-          if (lineCarry.length > maxCarry) {
-            lineCarry = lineCarry.slice(-maxCarry);
-          }
-          const parts = lineCarry.split("\n");
-          lineCarry = parts.pop() ?? "";
-          let complete = parts;
-          if (complete.length > SSE_LINES_PER_DATA_EVENT_CAP) {
-            const overflow = complete.slice(SSE_LINES_PER_DATA_EVENT_CAP);
-            complete = complete.slice(0, SSE_LINES_PER_DATA_EVENT_CAP);
-            lineCarry = overflow.join("\n") + "\n" + lineCarry;
-          }
-          if (!isLmCompletionPath(pathWithQuery)) return;
-          for (const line of complete) {
-            if (!line.startsWith("data: ")) continue;
-            const payload = line.slice(6).trim().replace(/\r$/, "");
-            if (!payload || payload === "[DONE]") {
-              activityLineOrdinal += 1;
-              continue;
-            }
-            if (Buffer.byteLength(payload, "utf8") > maxSseDataJsonBytes) {
-              activityLineOrdinal += 1;
-              continue;
-            }
-            let chunk: Record<string, unknown>;
-            try {
-              chunk = JSON.parse(payload) as Record<string, unknown>;
-            } catch {
-              activityLineOrdinal += 1;
-              continue;
-            }
-            noteSseDataLineFromChunk(pathWithQuery, chunk, activityLineOrdinal);
-            ingestSseChunkIntoRollup(chunk, rollup);
-            activityLineOrdinal += 1;
-          }
-        };
-
-        const finalizeSse = (): void => {
-          if (sseFinalized || sseAborted) return;
-          sseFinalized = true;
-          if (isLmCompletionPath(pathWithQuery) && lineCarry.startsWith("data: ")) {
-            const payload = lineCarry.slice(6).trim().replace(/\r$/, "");
-            if (payload && payload !== "[DONE]") {
-              if (Buffer.byteLength(payload, "utf8") <= maxSseDataJsonBytes) {
-                try {
-                  const chunk = JSON.parse(payload) as Record<string, unknown>;
-                  noteSseDataLineFromChunk(pathWithQuery, chunk, activityLineOrdinal);
-                  ingestSseChunkIntoRollup(chunk, rollup);
-                } catch {
-                  /* ignore */
-                }
-              }
-            }
-            activityLineOrdinal += 1;
-          }
-          clientRes.end();
-          const elapsed = Date.now() - streamT0;
-          recordCompletionFromSseRollup(
-            rollup,
-            pathWithQuery,
-            status,
-            true,
-            explicitConversationId,
-            elapsed,
-            firstTokenRelMs
-          );
-        };
-
-        clientRes.writeHead(status, outHeaders);
-        upstreamRes.on("data", (c: Buffer) => {
-          if (sseAborted) return;
-          const chunkUtf8 = c.toString("utf8");
-          if (
-            firstTokenRelMs == null &&
-            consumeSseUtf8ForFirstStreamedToken(ttftCarry, chunkUtf8)
-          ) {
-            firstTokenRelMs = Date.now() - streamT0;
-          }
-          const ok = clientRes.write(c);
-          flushUtf8Lines(chunkUtf8);
-          if (!ok && !clientAwaitingDrain) {
-            clientAwaitingDrain = true;
-            upstreamRes.pause();
-            clientRes.once("drain", onClientDrain);
-          }
-        });
-        upstreamRes.on("end", () => {
-          finalizeSse();
-        });
-      } else {
-        const recordChunks: Buffer[] = [];
-        let recordBytes = 0;
-        const maxRec = effectiveProxyNonSseRecordMaxBytes();
-        let headersSent = false;
-        const sendHead = (): void => {
-          if (headersSent) return;
-          headersSent = true;
-          clientRes.writeHead(status, outHeaders);
-        };
-        upstreamRes.on("data", (c: Buffer) => {
-          sendHead();
-          clientRes.write(c);
-          if (isLmCompletionPath(pathWithQuery) && recordBytes < maxRec) {
-            const room = maxRec - recordBytes;
-            if (room <= 0) return;
-            const take = Math.min(c.length, room);
-            recordBytes += take;
-            recordChunks.push(take === c.length ? c : c.subarray(0, take));
-          }
-        });
-        upstreamRes.on("end", () => {
-          sendHead();
-          clientRes.end();
-          const body = Buffer.concat(recordChunks).toString("utf8");
-          enqueueCompletionWrite(() =>
-            tryRecordCompletion(pathWithQuery, status, body, true, explicitConversationId)
-          );
-        });
-      }
-
-      upstreamRes.on("error", (err) => {
-        insertProxyHttpError({ message: err.message });
         if (isSse) {
-          sseAborted = true;
+          let clientAwaitingDrain = false;
+          const onClientDrain = (): void => {
+            clientAwaitingDrain = false;
+            upstreamRes.resume();
+          };
+
+          clientRes.writeHead(status, outHeaders);
+          upstreamRes.on("data", (c: Buffer) => {
+            if (sseAborted) return;
+            const ok = clientRes.write(c);
+            if (!ok && !clientAwaitingDrain) {
+              clientAwaitingDrain = true;
+              upstreamRes.pause();
+              clientRes.once("drain", onClientDrain);
+            }
+          });
+          upstreamRes.on("end", () => {
+            clientRes.end();
+          });
+        } else {
+          let headersSent = false;
+          const sendHead = (): void => {
+            if (headersSent) return;
+            headersSent = true;
+            clientRes.writeHead(status, outHeaders);
+          };
+          upstreamRes.on("data", (c: Buffer) => {
+            sendHead();
+            clientRes.write(c);
+          });
+          upstreamRes.on("end", () => {
+            sendHead();
+            clientRes.end();
+            if ((status < 200 || status >= 300) && isLmCompletionPath(pathWithQuery)) {
+              insertProxyHttpError({ path: pathWithQuery, status });
+            }
+          });
         }
-        endBadGateway(clientRes);
-      });
-    };
+
+        upstreamRes.on("error", (err) => {
+          insertProxyHttpError({ message: err.message });
+          if (isSse) {
+            sseAborted = true;
+          }
+          endBadGateway(clientRes);
+        });
+      };
 
       const opts: http.RequestOptions = {
         protocol: target.protocol,
@@ -352,12 +173,11 @@ export function startLmProxy(
       void readClientBodyWithLimit(clientReq, PROXY_COMPLETION_JSON_BODY_MAX_BYTES)
         .then((raw) => {
           const prep = prepareProxyCompletionJsonBody(raw.toString("utf8"));
-          const explicitConversationId = headerConversationId ?? prep.bodyConversationId;
           const out = Buffer.from(prep.upstreamBodyUtf8, "utf8");
           const h: http.OutgoingHttpHeaders = { ...fwdHeaders };
           delete h["transfer-encoding"];
           h["content-length"] = String(out.length);
-          startUpstream(h, out, explicitConversationId);
+          startUpstream(h, out);
         })
         .catch((err: NodeJS.ErrnoException & { code?: string }) => {
           if (err?.code === "BODY_TOO_LARGE") {
@@ -373,7 +193,7 @@ export function startLmProxy(
       return;
     }
 
-    startUpstream(fwdHeaders, null, headerConversationId);
+    startUpstream(fwdHeaders, null);
   });
 
   const port = listenPortOverride ?? env.PROXY_PORT ?? 8788;

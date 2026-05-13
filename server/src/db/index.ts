@@ -36,9 +36,13 @@ export function insertEvent(
   ).run(Date.now(), type, JSON.stringify(payload));
 }
 
+export type CompletionIngestChannel = "proxy" | "dashboard" | "lms_log";
+
 export function insertCompletion(
   db: Database.Database,
   row: {
+    /** Wall time for aggregates; defaults to ingest time. LM log lines should pass diagnostics `timestamp`. */
+    ts?: number;
     model?: string;
     prompt_tokens?: number;
     completion_tokens?: number;
@@ -56,14 +60,23 @@ export function insertCompletion(
     time_to_first_token_ms?: number | null;
     /** OpenAI-style `usage.prompt_tokens_details.cached_tokens` when LM Studio sends it. */
     prompt_cached_tokens?: number | null;
+    /** Attribution: legacy proxy/dashboard rows may exist in DB; new rows use `lms_log` from `lms log` diagnostics. */
+    ingest_channel?: CompletionIngestChannel | null;
   }
 ): void {
+  const ch = row.ingest_channel ?? null;
+  const now = Date.now();
+  const rawTs = row.ts;
+  const tsWall =
+    typeof rawTs === "number" && Number.isFinite(rawTs)
+      ? Math.min(Math.max(rawTs, now - 7 * 86_400_000), now + 120_000)
+      : now;
   db.prepare(
     `INSERT INTO completion_observations
-     (ts, model, prompt_tokens, completion_tokens, total_tokens, tps, via_proxy, status_code, path, conversation_id, lm_studio_session_id, stream_elapsed_ms, time_to_first_token_ms, prompt_cached_tokens)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     (ts, model, prompt_tokens, completion_tokens, total_tokens, tps, via_proxy, status_code, path, conversation_id, lm_studio_session_id, stream_elapsed_ms, time_to_first_token_ms, prompt_cached_tokens, ingest_channel)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
-    Date.now(),
+    tsWall,
     row.model ?? null,
     row.prompt_tokens ?? null,
     row.completion_tokens ?? null,
@@ -76,7 +89,8 @@ export function insertCompletion(
     row.lm_studio_session_id ?? null,
     row.stream_elapsed_ms ?? null,
     row.time_to_first_token_ms ?? null,
-    row.prompt_cached_tokens ?? null
+    row.prompt_cached_tokens ?? null,
+    ch
   );
 }
 
@@ -136,6 +150,24 @@ export function insertCacheLogEvent(
   );
 }
 
+/** Match server cache log lines to a diagnostics `timestamp` (seconds-scale skew tolerated). */
+const CACHE_LOG_LMS_MATCH_BEFORE_MS = 120_000;
+const CACHE_LOG_LMS_MATCH_AFTER_MS = 45_000;
+
+/** Positive finite prompt cap for matching `used_tokens` to a completion (guards oversized log rows). */
+function maxPromptTokensForCacheMatch(maxPromptTokens?: number | null): number | null {
+  if (maxPromptTokens == null || !Number.isFinite(maxPromptTokens) || maxPromptTokens <= 0) {
+    return null;
+  }
+  return Math.floor(maxPromptTokens);
+}
+
+function usedTokensFromCacheLogRow(row: unknown): number | null {
+  const r = row as { used_tokens?: number } | undefined;
+  if (!r || typeof r.used_tokens !== "number" || !Number.isFinite(r.used_tokens)) return null;
+  return Math.max(0, Math.floor(r.used_tokens));
+}
+
 /**
  * Infer prompt KV cache usage when the HTTP `usage` object omits `cached_tokens`.
  * Matches `cache_log_events` rows (from `lms log stream` / server "Prompt cache: using X/Y…")
@@ -151,10 +183,7 @@ export function lookupPromptCacheUsedFromLogEvents(
   }
 ): number | null {
   const { windowStartTs, windowEndTs, maxPromptTokens } = opts;
-  const maxP =
-    maxPromptTokens != null && Number.isFinite(maxPromptTokens) && maxPromptTokens > 0
-      ? Math.floor(maxPromptTokens)
-      : null;
+  const maxP = maxPromptTokensForCacheMatch(maxPromptTokens);
   const row = (
     maxP == null
       ? db
@@ -174,11 +203,48 @@ export function lookupPromptCacheUsedFromLogEvents(
              LIMIT 1`,
           )
           .get(windowStartTs, windowEndTs, maxP)
-  ) as { used_tokens: number } | undefined;
-  if (!row || typeof row.used_tokens !== "number" || !Number.isFinite(row.used_tokens)) {
-    return null;
-  }
-  return Math.max(0, Math.floor(row.used_tokens));
+  );
+  return usedTokensFromCacheLogRow(row);
+}
+
+/**
+ * Same source as {@link lookupPromptCacheUsedFromLogEvents}, but matches **`cache_log_events.lms_timestamp_ms`**
+ * (from server NDJSON `timestamp`) to the diagnostics event clock — often tighter than wall-clock **`ts`** alone.
+ */
+export function lookupPromptCacheUsedFromLogEventsNearLmsTimestamp(
+  db: Database.Database,
+  opts: { lmsEventMs: number; maxPromptTokens?: number | null }
+): number | null {
+  const { lmsEventMs, maxPromptTokens } = opts;
+  if (!Number.isFinite(lmsEventMs)) return null;
+  const lo = Math.floor(lmsEventMs - CACHE_LOG_LMS_MATCH_BEFORE_MS);
+  const hi = Math.ceil(lmsEventMs + CACHE_LOG_LMS_MATCH_AFTER_MS);
+  const maxP = maxPromptTokensForCacheMatch(maxPromptTokens);
+  const row = (
+    maxP == null
+      ? db
+          .prepare(
+            `SELECT used_tokens FROM cache_log_events
+             WHERE lms_timestamp_ms IS NOT NULL
+               AND lms_timestamp_ms >= ? AND lms_timestamp_ms <= ?
+               AND used_tokens > 0
+             ORDER BY lms_timestamp_ms DESC
+             LIMIT 1`,
+          )
+          .get(lo, hi)
+      : db
+          .prepare(
+            `SELECT used_tokens FROM cache_log_events
+             WHERE lms_timestamp_ms IS NOT NULL
+               AND lms_timestamp_ms >= ? AND lms_timestamp_ms <= ?
+               AND used_tokens > 0
+               AND used_tokens <= ? * 2 + 8
+             ORDER BY lms_timestamp_ms DESC
+             LIMIT 1`,
+          )
+          .get(lo, hi, maxP)
+  );
+  return usedTokensFromCacheLogRow(row);
 }
 
 export type MetricSampleRow = {

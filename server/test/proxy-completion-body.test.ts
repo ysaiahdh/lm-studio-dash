@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  effectiveProxyConversationIdForInsert,
-  injectStreamIncludeUsageIntoJsonBody,
   LM_DASH_PROXY_CONVERSATION_HEADER,
   normalizeDashProxyConversationId,
   prepareProxyCompletionJsonBody,
@@ -156,35 +154,5 @@ describe("prepareProxyCompletionJsonBody", () => {
     const prep = prepareProxyCompletionJsonBody(raw);
     expect(prep.upstreamBodyUtf8).toBe(raw);
     expect(prep.bodyConversationId).toBeNull();
-  });
-});
-
-describe("injectStreamIncludeUsageIntoJsonBody", () => {
-  it("delegates to prepare upstream body", () => {
-    const raw = JSON.stringify({ stream: true, messages: [] });
-    expect(injectStreamIncludeUsageIntoJsonBody(raw)).toBe(
-      prepareProxyCompletionJsonBody(raw).upstreamBodyUtf8
-    );
-  });
-});
-
-describe("effectiveProxyConversationIdForInsert", () => {
-  it("uses explicit when set", () => {
-    expect(
-      effectiveProxyConversationIdForInsert(true, "explicit-abcdefgh", "chatcmpl-zzz")
-    ).toBe("explicit-abcdefgh");
-  });
-
-  it("falls back to lm session id only when via_proxy", () => {
-    expect(effectiveProxyConversationIdForInsert(true, null, "resp_abc")).toBe("resp_abc");
-    expect(effectiveProxyConversationIdForInsert(true, "", "resp_abc")).toBe("resp_abc");
-  });
-
-  it("does not fall back when not via_proxy", () => {
-    expect(effectiveProxyConversationIdForInsert(false, null, "resp_abc")).toBeUndefined();
-  });
-
-  it("returns undefined when via_proxy and no ids", () => {
-    expect(effectiveProxyConversationIdForInsert(true, null, null)).toBeUndefined();
   });
 });

@@ -4,13 +4,9 @@ import { z } from "zod";
 import { env } from "../env.js";
 import { toErrMessage } from "../errorMessage.js";
 import { assertReadAuth, assertWriteAuth } from "../auth.js";
-import { getDb, insertEvent, insertCompletion, insertChatTurnSnapshot } from "../db/index.js";
-import { enqueueCompletionWrite } from "../completionWriteQueue.js";
+import { getDb, insertEvent, insertChatTurnSnapshot } from "../db/index.js";
 import {
-  recordCompletionFromSseRollup,
-  pickLmStudioSessionId,
   consumeSseUtf8ForFirstStreamedToken,
-  extractPromptCachedTokensFromUsage,
   parsedUsageFromRollup,
   withFallbackStreamTps,
   emptySseRollupState,
@@ -48,9 +44,7 @@ import {
 import {
   advancedPrefOverrideKeys,
   effectiveLiveActivityParseStride,
-  effectiveProxyNonSseRecordMaxBytes,
-  effectiveProxySseLineCarryMaxChars,
-  effectiveProxySseDataJsonMaxBytes,
+  effectiveChatStreamSseLineCarryMaxChars,
 } from "../effectiveAdvanced.js";
 import {
   lmsLsJson,
@@ -76,6 +70,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { enumerateModelRemoveCandidates } from "../modelRemovePath.js";
+import { appendUtf8ChunkEmitCompleteLines, type SseUtf8LineBuffer } from "../sseUtf8LineAccumulator.js";
 import { fileURLToPath } from "node:url";
 
 const loadBody = z.object({
@@ -234,15 +229,10 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
         : path.join(os.homedir(), ".lmstudio", "models"),
       resolvedLmsBinary: getResolvedLmsBinary(),
       liveActivityParseStride: effectiveLiveActivityParseStride(),
-      proxyNonSseRecordMaxBytes: effectiveProxyNonSseRecordMaxBytes(),
-      proxySseLineCarryMaxChars: effectiveProxySseLineCarryMaxChars(),
-      proxySseDataJsonMaxBytes: effectiveProxySseDataJsonMaxBytes(),
+      chatStreamSseLineCarryMaxChars: effectiveChatStreamSseLineCarryMaxChars(),
       advancedEnvDefaults: {
         liveActivityParseStride: env.LIVE_ACTIVITY_PARSE_STRIDE,
-        proxyNonSseRecordMaxBytes: env.PROXY_NON_SSE_RECORD_MAX_BYTES,
-        proxySseLineCarryMaxChars: env.PROXY_SSE_LINE_CARRY_MAX_CHARS,
-        proxySseDataJsonMaxBytes:
-          env.PROXY_SSE_DATA_JSON_MAX_BYTES > 0 ? env.PROXY_SSE_DATA_JSON_MAX_BYTES : 524_288,
+        chatStreamSseLineCarryMaxChars: env.CHAT_STREAM_SSE_LINE_CARRY_MAX_CHARS,
       },
       advancedPrefKeys: advancedPrefOverrideKeys(),
       logLevel: env.LOG_LEVEL,
@@ -406,7 +396,11 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       insertEvent(getDb(), "telemetry_pref", { reset: true });
       const t = getTelemetrySamplingConfig();
       const { syncCacheLogIngestWithEffective } = await import("../lmsCacheLogIngest.js");
+      const { syncModelCompletionLogIngestWithEffective } = await import(
+        "../lmsModelCompletionLogIngest.js"
+      );
       syncCacheLogIngestWithEffective();
+      syncModelCompletionLogIngestWithEffective();
       return {
         ok: true,
         telemetry: t,
@@ -452,7 +446,11 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     patchServerPrefs({ telemetry: patch });
     insertEvent(getDb(), "telemetry_pref", patch);
     const { syncCacheLogIngestWithEffective } = await import("../lmsCacheLogIngest.js");
+    const { syncModelCompletionLogIngestWithEffective } = await import(
+      "../lmsModelCompletionLogIngest.js"
+    );
     syncCacheLogIngestWithEffective();
+    syncModelCompletionLogIngestWithEffective();
     const t = getTelemetrySamplingConfig();
     return {
       ok: true,
@@ -461,19 +459,12 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     };
   });
 
-  const advancedPrefKey = z.enum([
-    "liveActivityParseStride",
-    "proxyNonSseRecordMaxBytes",
-    "proxySseLineCarryMaxChars",
-    "proxySseDataJsonMaxBytes",
-  ]);
+  const advancedPrefKey = z.enum(["liveActivityParseStride", "chatStreamSseLineCarryMaxChars"]);
   const advancedSettingsBody = z.object({
     resetToEnvironment: z.boolean().optional(),
     clearAdvancedKeys: z.array(advancedPrefKey).max(8).optional(),
     liveActivityParseStride: z.coerce.number().int().min(1).max(32).optional(),
-    proxyNonSseRecordMaxBytes: z.coerce.number().int().min(4096).max(16_777_216).optional(),
-    proxySseLineCarryMaxChars: z.coerce.number().int().min(4096).max(2_097_152).optional(),
-    proxySseDataJsonMaxBytes: z.coerce.number().int().min(256).max(16_777_216).optional(),
+    chatStreamSseLineCarryMaxChars: z.coerce.number().int().min(4096).max(2_097_152).optional(),
   });
 
   app.post("/api/settings/advanced", async (req, reply) => {
@@ -490,22 +481,14 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       return {
         ok: true,
         liveActivityParseStride: effectiveLiveActivityParseStride(),
-        proxyNonSseRecordMaxBytes: effectiveProxyNonSseRecordMaxBytes(),
-        proxySseLineCarryMaxChars: effectiveProxySseLineCarryMaxChars(),
-        proxySseDataJsonMaxBytes: effectiveProxySseDataJsonMaxBytes(),
+        chatStreamSseLineCarryMaxChars: effectiveChatStreamSseLineCarryMaxChars(),
         advancedPrefKeys: advancedPrefOverrideKeys(),
       };
     }
     const patch: Partial<AdvancedPrefs> = {};
     if (d.liveActivityParseStride !== undefined) patch.liveActivityParseStride = d.liveActivityParseStride;
-    if (d.proxyNonSseRecordMaxBytes !== undefined) {
-      patch.proxyNonSseRecordMaxBytes = d.proxyNonSseRecordMaxBytes;
-    }
-    if (d.proxySseLineCarryMaxChars !== undefined) {
-      patch.proxySseLineCarryMaxChars = d.proxySseLineCarryMaxChars;
-    }
-    if (d.proxySseDataJsonMaxBytes !== undefined) {
-      patch.proxySseDataJsonMaxBytes = d.proxySseDataJsonMaxBytes;
+    if (d.chatStreamSseLineCarryMaxChars !== undefined) {
+      patch.chatStreamSseLineCarryMaxChars = d.chatStreamSseLineCarryMaxChars;
     }
     if (d.clearAdvancedKeys?.length) {
       for (const k of d.clearAdvancedKeys) {
@@ -521,9 +504,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     return {
       ok: true,
       liveActivityParseStride: effectiveLiveActivityParseStride(),
-      proxyNonSseRecordMaxBytes: effectiveProxyNonSseRecordMaxBytes(),
-      proxySseLineCarryMaxChars: effectiveProxySseLineCarryMaxChars(),
-      proxySseDataJsonMaxBytes: effectiveProxySseDataJsonMaxBytes(),
+      chatStreamSseLineCarryMaxChars: effectiveChatStreamSseLineCarryMaxChars(),
       advancedPrefKeys: advancedPrefOverrideKeys(),
     };
   });
@@ -918,7 +899,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
            COALESCE(AVG(tps), 0) AS avg_tps,
            COALESCE(MAX(tps), 0) AS max_tps
          FROM completion_observations
-         WHERE ts >= ? AND ts <= ?
+         WHERE ts >= ? AND ts <= ? AND ingest_channel = 'lms_log'
          GROUP BY bucket_ts
          ORDER BY bucket_ts ASC`
       )
@@ -933,6 +914,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
            COUNT(*) AS n
          FROM completion_observations
          WHERE ts >= ? AND ts <= ? AND model IS NOT NULL AND TRIM(model) != ''
+           AND ingest_channel = 'lms_log'
          GROUP BY model
          ORDER BY completion_tokens DESC
          LIMIT 12`
@@ -958,8 +940,8 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     const db = getDb();
     const rows = db
       .prepare(
-        `SELECT id, ts, model, prompt_tokens, completion_tokens, total_tokens, tps, via_proxy, status_code, path
-         FROM completion_observations WHERE ts >= ? AND ts <= ? ORDER BY ts DESC LIMIT ?`
+        `SELECT id, ts, model, prompt_tokens, completion_tokens, total_tokens, tps, via_proxy, status_code, path, ingest_channel
+         FROM completion_observations WHERE ts >= ? AND ts <= ? AND ingest_channel = 'lms_log' ORDER BY ts DESC LIMIT ?`
       )
       .all(from, to, limit);
     return { rows };
@@ -986,7 +968,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
            COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
            COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
            COALESCE(AVG(tps), 0) AS avg_tps
-         FROM completion_observations WHERE ts >= ? AND ts <= ?`
+         FROM completion_observations WHERE ts >= ? AND ts <= ? AND ingest_channel = 'lms_log'`
       )
       .get(from, to) as {
       n: number;
@@ -1159,28 +1141,6 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       } catch {
         json = null;
       }
-      const usage = (json?.usage ?? {}) as Record<string, unknown>;
-      const stats = (json?.stats ?? {}) as Record<string, unknown>;
-      const pt = typeof usage.prompt_tokens === "number" ? usage.prompt_tokens : undefined;
-      const ct =
-        typeof usage.completion_tokens === "number" ? usage.completion_tokens : undefined;
-      const tt = typeof usage.total_tokens === "number" ? usage.total_tokens : undefined;
-      const tps =
-        typeof stats.tokens_per_second === "number" ? stats.tokens_per_second : undefined;
-      const lmSid = json ? pickLmStudioSessionId(json) : null;
-      const promptCached = json ? extractPromptCachedTokensFromUsage(usage) : null;
-      insertCompletion(getDb(), {
-        model: body.data.model,
-        prompt_tokens: pt,
-        completion_tokens: ct,
-        total_tokens: tt,
-        tps,
-        via_proxy: false,
-        status_code: res.status,
-        path: "/api/v0/chat/completions",
-        lm_studio_session_id: lmSid ?? undefined,
-        prompt_cached_tokens: promptCached,
-      });
       if (!res.ok) {
         insertEvent(getDb(), "http_error", {
           path: "chat-test",
@@ -1234,6 +1194,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
            COUNT(*) AS turn_count,
            (SELECT model FROM completion_observations o2
             WHERE TRIM(o2.lm_studio_session_id) = TRIM(o.lm_studio_session_id)
+              AND o2.ingest_channel = 'lms_log'
               AND (
                 o2.conversation_id IS NULL
                 OR TRIM(o2.conversation_id) = ''
@@ -1241,7 +1202,8 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
               )
             ORDER BY o2.ts DESC LIMIT 1) AS model
          FROM completion_observations o
-         WHERE o.lm_studio_session_id IS NOT NULL AND TRIM(o.lm_studio_session_id) != ''
+         WHERE o.ingest_channel = 'lms_log'
+           AND o.lm_studio_session_id IS NOT NULL AND TRIM(o.lm_studio_session_id) != ''
            AND (
              o.conversation_id IS NULL
              OR TRIM(o.conversation_id) = ''
@@ -1265,9 +1227,11 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
            COUNT(*) AS turn_count,
            (SELECT model FROM completion_observations o2
             WHERE TRIM(o2.conversation_id) = TRIM(o.conversation_id)
+              AND o2.ingest_channel = 'lms_log'
             ORDER BY o2.ts DESC LIMIT 1) AS model
          FROM completion_observations o
-         WHERE o.conversation_id IS NOT NULL
+         WHERE o.ingest_channel = 'lms_log'
+           AND o.conversation_id IS NOT NULL
            AND TRIM(o.conversation_id) != ''
            AND TRIM(o.conversation_id) != TRIM(COALESCE(o.lm_studio_session_id, ''))
            AND NOT EXISTS (
@@ -1319,25 +1283,17 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
         completion_tokens: number | null;
         tps: number | null;
       }[];
-      const completions = db
-        .prepare(
-          `SELECT id, ts, model, prompt_tokens, completion_tokens, tps, path, lm_studio_session_id,
-                  stream_elapsed_ms, time_to_first_token_ms, prompt_cached_tokens
-           FROM completion_observations
-           WHERE conversation_id = ? AND path = '/dashboard/chat'
-           ORDER BY ts ASC`
-        )
-        .all(id.trim());
-      return { kind, id: id.trim(), turns, completions };
+      return { kind, id: id.trim(), turns, completions: [] };
     }
     if (kind === "proxy") {
       const completions = db
         .prepare(
           `SELECT id, ts, model, prompt_tokens, completion_tokens, tps, path, conversation_id, lm_studio_session_id,
-                  stream_elapsed_ms, time_to_first_token_ms, prompt_cached_tokens
-           FROM completion_observations
-           WHERE TRIM(conversation_id) = ?
-           ORDER BY ts ASC`
+                  stream_elapsed_ms, time_to_first_token_ms, prompt_cached_tokens, ingest_channel
+         FROM completion_observations
+         WHERE TRIM(conversation_id) = ?
+           AND ingest_channel = 'lms_log'
+         ORDER BY ts ASC`
         )
         .all(id.trim());
       return { kind, id: id.trim(), turns: [] as unknown[], completions };
@@ -1345,9 +1301,10 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     const completions = db
       .prepare(
         `SELECT id, ts, model, prompt_tokens, completion_tokens, tps, path, conversation_id, lm_studio_session_id,
-                stream_elapsed_ms, time_to_first_token_ms, prompt_cached_tokens
+                stream_elapsed_ms, time_to_first_token_ms, prompt_cached_tokens, ingest_channel
          FROM completion_observations
          WHERE TRIM(lm_studio_session_id) = ?
+           AND ingest_channel = 'lms_log'
            AND (
              conversation_id IS NULL
              OR TRIM(conversation_id) = ''
@@ -1392,7 +1349,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       model,
       messages,
       stream: true,
-      /** OpenAI-compatible: ask LM Studio to emit a final SSE chunk with `usage` (needed for stats + DB). */
+      /** OpenAI-compatible: ask LM Studio to emit a final SSE chunk with `usage` (for transcript snapshot token fields). */
       stream_options: { include_usage: true },
       temperature: temperature ?? 0.7,
       max_tokens: max_tokens ?? 512,
@@ -1439,23 +1396,17 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     const ttftCarry: SseLineCarry = { buf: "" };
     let firstTokenRelMs: number | null = null;
     const rollup = emptySseRollupState();
-    let sseLineCarry = "";
+    const sseBuf: SseUtf8LineBuffer = { carry: "" };
     const nodeIn = Readable.fromWeb(
       upstream.body as import("stream/web").ReadableStream<Uint8Array>
     );
     const flushSseLines = (chunkUtf8: string): void => {
-      sseLineCarry += chunkUtf8;
-      const maxCarry = env.PROXY_SSE_LINE_CARRY_MAX_CHARS;
-      if (sseLineCarry.length > maxCarry) {
-        sseLineCarry = sseLineCarry.slice(-maxCarry);
-      }
-      const parts = sseLineCarry.split("\n");
-      sseLineCarry = parts.pop() ?? "";
-      for (const line of parts) {
+      const maxCarry = effectiveChatStreamSseLineCarryMaxChars();
+      appendUtf8ChunkEmitCompleteLines(sseBuf, chunkUtf8, maxCarry, (line) => {
         if (line.startsWith("data: ")) {
           ingestSseDataLineIntoRollup(line, rollup, { collectAssistant: true });
         }
-      }
+      });
     };
     nodeIn.on("data", (c: Buffer) => {
       pass.write(c);
@@ -1469,54 +1420,42 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       flushSseLines(chunkUtf8);
     });
     nodeIn.on("end", () => {
-      if (sseLineCarry.startsWith("data: ")) {
-        ingestSseDataLineIntoRollup(sseLineCarry, rollup, { collectAssistant: true });
+      if (sseBuf.carry.startsWith("data: ")) {
+        ingestSseDataLineIntoRollup(sseBuf.carry, rollup, { collectAssistant: true });
       }
       const elapsed = Date.now() - streamT0;
       pass.end();
       const cid = conversation_id?.trim();
-      enqueueCompletionWrite(() => {
-        recordCompletionFromSseRollup(
-          rollup,
-          "/dashboard/chat",
-          status,
-          false,
-          conversation_id ?? null,
-          elapsed,
-          firstTokenRelMs,
-          { queueInsert: false }
-        );
-        if (cid && status >= 200 && status < 300) {
-          try {
-            const assistantText = rollup.assistantParts.join("");
-            const mj = JSON.stringify(messages);
-            const capped =
-              mj.length > 400_000 ? `${mj.slice(0, 400_000)}\n\n/*…truncated…*/` : mj;
-            const capA =
-              assistantText.length > 500_000
-                ? `${assistantText.slice(0, 500_000)}\n\n/*…truncated…*/`
-                : assistantText;
-            const pu = parsedUsageFromRollup(rollup);
-            const merged = pu ? withFallbackStreamTps(pu, elapsed) : null;
-            insertChatTurnSnapshot(getDb(), {
-              ts: Date.now(),
-              conversation_id: cid,
-              model,
-              messages_json: capped,
-              assistant_text: capA,
-              prompt_tokens: merged?.prompt_tokens ?? null,
-              completion_tokens: merged?.completion_tokens ?? null,
-              tps:
-                merged?.tps != null && Number.isFinite(merged.tps) ? merged.tps : null,
-            });
-          } catch (e) {
-            insertEvent(getDb(), "chat_turn_snapshot_failed", {
-              conversation_id: cid,
-              message: toErrMessage(e),
-            });
-          }
+      if (cid && status >= 200 && status < 300) {
+        try {
+          const assistantText = rollup.assistantParts.join("");
+          const mj = JSON.stringify(messages);
+          const capped =
+            mj.length > 400_000 ? `${mj.slice(0, 400_000)}\n\n/*…truncated…*/` : mj;
+          const capA =
+            assistantText.length > 500_000
+              ? `${assistantText.slice(0, 500_000)}\n\n/*…truncated…*/`
+              : assistantText;
+          const pu = parsedUsageFromRollup(rollup);
+          const merged = pu ? withFallbackStreamTps(pu, elapsed) : null;
+          insertChatTurnSnapshot(getDb(), {
+            ts: Date.now(),
+            conversation_id: cid,
+            model,
+            messages_json: capped,
+            assistant_text: capA,
+            prompt_tokens: merged?.prompt_tokens ?? null,
+            completion_tokens: merged?.completion_tokens ?? null,
+            tps:
+              merged?.tps != null && Number.isFinite(merged.tps) ? merged.tps : null,
+          });
+        } catch (e) {
+          insertEvent(getDb(), "chat_turn_snapshot_failed", {
+            conversation_id: cid,
+            message: toErrMessage(e),
+          });
         }
-      });
+      }
     });
     nodeIn.on("error", (err: Error) => {
       insertEvent(getDb(), "http_error", {

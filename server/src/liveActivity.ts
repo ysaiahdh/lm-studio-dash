@@ -45,7 +45,7 @@ function redact(s: string): string {
 }
 
 /**
- * Live preview from an already-parsed SSE JSON chunk (proxy shares one parse with rollup).
+ * Live preview from an already-parsed SSE JSON chunk (no longer called from the HTTP proxy; reserved for other feeds).
  * @param ordinal 0-based index of completion `data:` lines for this stream (used with `LIVE_ACTIVITY_PARSE_STRIDE`).
  */
 export function noteSseDataLineFromChunk(
@@ -81,27 +81,6 @@ export function noteSseDataLineFromChunk(
   const mode = getLivePreviewMode();
   if (mode === "metadata") upsert(m, mode);
   else upsert(m, mode, deltaText || undefined);
-}
-
-/**
- * @param ordinal 0-based index of completion `data:` lines for this stream (used with `LIVE_ACTIVITY_PARSE_STRIDE`).
- */
-export function noteSseDataLine(path: string, line: string, ordinal?: number): void {
-  if (!line.startsWith("data: ")) return;
-  if (!isLmCompletionPath(path)) return;
-  if (getLivePreviewMode() === "off") return;
-  const stride = effectiveLiveActivityParseStride();
-  if (stride > 1 && ordinal != null && ordinal > 0 && ordinal % stride !== 0) {
-    return;
-  }
-  const payload = line.slice(6).trim();
-  if (!payload || payload === "[DONE]") return;
-  try {
-    const j = JSON.parse(payload) as Record<string, unknown>;
-    noteSseDataLineFromChunk(path, j, ordinal);
-  } catch {
-    /* ignore */
-  }
 }
 
 export function getLiveActivitySnapshot(): LiveEntry[] {

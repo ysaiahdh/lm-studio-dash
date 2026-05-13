@@ -18,6 +18,9 @@ export type TelemetryEnvDefaults = {
   lmDashPowermetrics: TriMode;
   lmDashPowermetricsIntervalMs: number;
   lmDashPowermetricsFan: TriMode;
+  lmDashIsmc: TriMode;
+  lmDashIsmcIntervalMs: number;
+  lmDashIsmcPath: string | null;
   lmDashMacmon: TriMode;
   lmDashMacmonIntervalMs: number;
   lmDashMacmonUrl: string | null;
@@ -27,7 +30,10 @@ export type TelemetryEnvDefaults = {
   cacheLogIngest: boolean;
 };
 
-export type TelemetryPrefKey = keyof TelemetryEnvDefaults;
+export type TelemetryPrefKey = Exclude<
+  keyof TelemetryEnvDefaults,
+  "lmDashIsmc" | "lmDashIsmcIntervalMs" | "lmDashIsmcPath"
+>;
 
 export type TelemetryFormConfig = {
   sampleIntervalMs: number;
@@ -331,7 +337,7 @@ export function TelemetrySettingsPanel({
             }
             helpContent={help.telemetryFieldLmPoll}
             helpLabel="About LM poll interval"
-            hint="How often the sampler checks LM Studio (`lms ps` + `/api/v0/models`). If `LM_POLL_INTERVAL_MS` is unset in .env, the server uses at least max(sample interval, 30s) so LM is not hit every hardware tick."
+            hint="How often the sampler runs `lms ps` (loaded models). `GET /api/v0/models` for the catalog blob runs at most once per 5 minutes when LM HTTP last succeeded. If `LM_POLL_INTERVAL_MS` is unset, `lms ps` uses at least max(sample interval, 30s)."
           >
             <EnvLine name="LM_POLL_INTERVAL_MS" def={cfg.telemetryEnvDefaults.lmPollIntervalMs} />
             <input
@@ -528,7 +534,7 @@ export function TelemetrySettingsPanel({
             }
             helpContent={help.telemetryFieldPowermetricsFan}
             helpLabel="About powermetrics fan sample"
-            hint="Extra SMC read for fan RPM when macmon JSON does not include fans."
+            hint="Legacy powermetrics SMC pass; prefer iSMC below on current macOS."
           >
             <EnvLine name="LM_DASH_POWERMETRICS_FAN" def={cfg.telemetryEnvDefaults.lmDashPowermetricsFan} />
             <SegmentedTri
@@ -536,6 +542,17 @@ export function TelemetrySettingsPanel({
               value={tel.lmDashPowermetricsFan}
               onChange={(v) => setTel((t) => ({ ...t, lmDashPowermetricsFan: v }))}
             />
+          </TelemetryField>
+          <Separator />
+          <TelemetryField
+            label="iSMC fan RPM (.env only)"
+            helpContent={help.telemetryFieldIsmcEnv}
+            helpLabel="About iSMC fan sampling"
+            hint="Install ismc (brew install ismc). Not stored in server-prefs — edit .env and restart."
+          >
+            <EnvLine name="LM_DASH_ISMC" def={cfg.telemetryEnvDefaults.lmDashIsmc} />
+            <EnvLine name="LM_DASH_ISMC_INTERVAL_MS" def={cfg.telemetryEnvDefaults.lmDashIsmcIntervalMs} />
+            <EnvLine name="LM_DASH_ISMC_PATH" def={cfg.telemetryEnvDefaults.lmDashIsmcPath} />
           </TelemetryField>
           <Button type="button" className="font-semibold" onClick={() => void applySection(SECTION_POWER, "powermetrics")}>
             Save powermetrics

@@ -47,7 +47,7 @@ export default function StatusBar() {
       : null;
   const hwShort =
     m != null && !stripHidden
-      ? `CPU ${fmtPct(m.cpuPct, 0)}% · GPU ${fmtPct(m.gpuPct, 0)}% · RAM ${m.memUsedGiB ?? "—"}/${m.memTotalGiB ?? "—"}G`
+      ? `CPU ${fmtPct(m.cpuPct, 0)}% · GPU ${fmtPct(m.gpuPct, 0)}% · VRAM ${m.vramUsedGiB ?? "—"}/${m.vramTotalGiB ?? "—"}G`
       : null;
 
   return (
@@ -108,7 +108,8 @@ export default function StatusBar() {
                   </NavLink>
                 </TooltipTrigger>
                 <TooltipContent side="top" className="max-w-xs text-xs">
-                  Latest host snapshot. Open Hardware for history and charts.
+                  Latest host snapshot (GPU VRAM from the sampler’s unified-memory probe when available). Open
+                  Hardware for RAM, history, and charts.
                 </TooltipContent>
               </Tooltip>
               <Separator orientation="vertical" className="h-3" />

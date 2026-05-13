@@ -7,7 +7,7 @@ export const help: Record<string, PanelHelpContent> = {
     dataSource:
       "Latest `metric_samples.lm_api_ok` row plus `GET /api/overview/dashboard`.",
     underTheHood: [
-      "Sampler polls LM on its own cadence (≥30s when `LM_POLL_INTERVAL_MS` is unset) with `lms ps` and `{LM_BASE_URL}/api/v0/models`.",
+      "Sampler runs `lms ps` on `LM_POLL_INTERVAL_MS` (≥30s when unset in env vs sample interval). `GET {LM_BASE_URL}/api/v0/models` for stored catalog JSON runs at most once per 5 minutes when the last LM HTTP check succeeded.",
       "Reachability is a point-in-time check, not continuous monitoring.",
     ],
     caveats:
@@ -115,9 +115,15 @@ export const help: Record<string, PanelHelpContent> = {
       "Install `macmon` (`brew install macmon`) for stable Apple Silicon GPU load; Intel / discrete GPUs may still use driver metrics when macmon is unavailable.",
   },
   hardwareMem: {
-    purpose: "Physical memory used by the host during each bucket.",
-    dataSource: "AVG(`mem_used_bytes`) from `metric_samples`.",
-    underTheHood: ["Node: systeminformation memory stats."],
+    purpose:
+      "Physical RAM used plus GPU framebuffer / VRAM used when the graphics driver reports it, in one GiB scale.",
+    dataSource:
+      "AVG(`mem_used_bytes`), AVG(`gpu_mem_used_bytes`), AVG(`gpu_mem_total_bytes`) from `metric_samples`.",
+    underTheHood: [
+      "RAM: `mem_used_bytes` from `systeminformation.mem()` — prefers **total − free**, then **`used`**, then **`active`** (we do not prefer `active` first on macOS; it only counts a subset of pages and can read far below Activity Monitor while much memory is wired or compressed).",
+      "VRAM (discrete): primary `graphics.controllers[]` — `memoryUsed` / `memoryTotal` (MiB from `nvidia-smi`) or `vram` (MB) for capacity-only rows.",
+      "VRAM (Apple Silicon): `systeminformation` often leaves `vram` null; sampler fills from IORegistry `IOAccelerator` → `PerformanceStatistics` (`Alloc system memory`, `In use system memory`) via `/usr/sbin/ioreg -a` (no sudo).",
+    ],
   },
   hardwareNet: {
     purpose:
@@ -143,7 +149,7 @@ export const help: Record<string, PanelHelpContent> = {
       "AVG(`power_platform_watts`, `power_cpu_watts`, `power_gpu_watts`), AVG(`batt_power_in_w`, `batt_power_out_w`), AVG(`gpu_fan_speed`) from `metric_samples`.",
     underTheHood: [
       "Apple Silicon: primary source is [`macmon`](https://github.com/vladkens/macmon) (`cpu_power`, `gpu_power`, `sys_power` / `all_power`) — sudo-less IOReport, same class as Stats (mac-stats.com). Optional root `powermetrics` fills gaps when macmon is disabled.",
-      "**Fan line:** `gpu_fan_speed` is the **maximum RPM** parsed from root `powermetrics -s smc` (`Fan: … rpm` lines) when `LM_DASH_POWERMETRICS_FAN` is not `off` — system SMC fans, not a GPU-only die sensor. macmon JSON does not include fans; `si.graphics` fan is not used on Apple Silicon to avoid PWM % masquerading as RPM.",
+      "**Fan line:** `gpu_fan_speed` is the **maximum RPM** across SMC fans: preferred path is [`iSMC`](https://github.com/dkorunic/iSMC) `ismc fans -o json` when `LM_DASH_ISMC` is not `off` (install e.g. `brew install ismc`). Optional root `powermetrics -s smc` text parsing remains when `LM_DASH_POWERMETRICS_FAN` is not `off`, but many macOS versions no longer expose that sampler. macmon JSON does not include fans; `si.graphics` fan is not used on Apple Silicon to avoid PWM % masquerading as RPM.",
       "When macmon reports `sys_power` as 0 (SMC PSTR missing) but `all_power` is non-zero, the sampler stores `all_power` as `power_platform_watts`.",
       "Battery pack flow is **only** from `ioreg` (voltage × current). It is not merged into `power_platform_watts` so the two lines stay comparable without silent double-counting.",
     ],
@@ -244,16 +250,18 @@ export const help: Record<string, PanelHelpContent> = {
   },
   activityConversations: {
     purpose:
-      "Per **dashboard thread** (`conversation_id`): one row groups every completion that reused the same client-supplied id (multi-turn Chat, or proxy callers that forward `conversation_id`).",
+      "Per **conversation thread** (`conversation_id`): one row groups completions that share the same thread key (dashboard Chat, proxy header/body field, or proxy fallback to LM completion id).",
     dataSource:
       "`GET /api/analytics/conversations` (same `from` / `to` / `models` / `viaProxy` / `pathPrefix` as other Activity analytics; optional `limit`, default 150).",
     underTheHood: [
       "Rows are `GROUP BY TRIM(conversation_id)` over `completion_observations` where `conversation_id` is non-empty.",
       "`n_lm_sessions` = COUNT(DISTINCT `lm_studio_session_id`) in the group — usually one LM completion id per user turn.",
       "Token sums, TPS, TTFT, stream, and API cache columns use the same definitions as the per-LM-session table.",
+      "Standalone LM HTTP proxy: optional `X-LM-Dash-Conversation-Id` header (8–128 chars, stripped before upstream) or JSON `dash_conversation_id` / `_lmDashConversationId` (stripped from the forwarded body). Header wins over body when both are set.",
+      "When `via_proxy` is true and no explicit thread id was supplied, the server stores `conversation_id = lm_studio_session_id` so bare proxy traffic still appears here (one row per completion id unless the client reuses a thread key).",
     ],
     caveats:
-      "Traffic without `conversation_id` (e.g. bare LM Studio UI through the proxy) does not appear here — use the per-LM-session table or add `conversation_id` on the client.",
+      "For true multi-turn grouping through the proxy, reuse the same header or `dash_conversation_id` on every request in the thread.",
   },
   activityModelsTable: {
     purpose:
@@ -296,7 +304,7 @@ export const help: Record<string, PanelHelpContent> = {
       "Distinct conversation threads (non-empty `conversation_id`) active in each slot — not a separate LM Studio “session” UUID.",
     dataSource: "`GET /api/analytics/calendar` field `uniq_conversations`.",
     underTheHood: [
-      "Populated when clients send `conversation_id` (dashboard Chat, proxy metadata).",
+      "Populated when `conversation_id` is set (dashboard Chat, proxy `X-LM-Dash-Conversation-Id` / `dash_conversation_id`, or proxy fallback to LM completion id per request).",
     ],
   },
   activityCalModels: {
@@ -431,7 +439,7 @@ export const help: Record<string, PanelHelpContent> = {
     dataSource:
       "`POST /api/settings/live-preview` → `server-prefs.json`; enforced in HTTP proxy.",
     underTheHood: [
-      "Modes: metadata, redacted snippets, opt-in full stream buffer.",
+      "Modes: off (no in-memory live strip), metadata, redacted snippets, opt-in full stream buffer.",
     ],
   },
   settingsModelDefaults: {
@@ -476,12 +484,13 @@ export const help: Record<string, PanelHelpContent> = {
   },
   telemetryFieldLmPoll: {
     purpose:
-      "Minimum time between LM Studio reachability checks and fresh `lms ps --json` runs inside the sampler.",
+      "Minimum time between fresh `lms ps --json` runs inside the sampler (loaded model keys + `active_models_json`).",
     dataSource:
-      "`LM_POLL_INTERVAL_MS` in `.env` (optional); merged with prefs. If unset in env, the server still enforces at least max(sample interval, 30s) for LM traffic.",
+      "`LM_POLL_INTERVAL_MS` in `.env` (optional); merged with prefs. If unset in env, at least max(sample interval, 30s) for `lms ps`.",
     underTheHood: [
       "Must be greater than or equal to the effective sample interval.",
-      "Between polls, the last LM payloads are reused so hardware can still sample every tick without hammering LM Studio.",
+      "Between polls, the last `lms ps` + last catalog JSON are reused so hardware can still sample every tick.",
+      "`GET /api/v0/models` runs at most once per 5 minutes when LM HTTP last succeeded (faster retry while `lm_api_ok` is false).",
     ],
   },
   telemetryFieldLmsPsCache: {
@@ -544,13 +553,25 @@ export const help: Record<string, PanelHelpContent> = {
   },
   telemetryFieldPowermetricsFan: {
     purpose:
-      "Whether to run an extra powermetrics SMC pass aimed at fan RPM when other sources omit fans.",
+      "Whether to run an optional powermetrics SMC text pass aimed at fan RPM (legacy; often unavailable on current macOS).",
     dataSource:
       "`LM_DASH_POWERMETRICS_FAN` (`off` | `on` | `auto`); optional prefs override.",
     underTheHood: [
-      "`auto` enables the extra SMC read when powermetrics is already in use.",
+      "When not `off`, the sampler may spawn an extra privileged powermetrics invocation independent of the main power pass.",
+      "Prefer `LM_DASH_ISMC` + `brew install ismc` because `-s smc` is unrecognized on many Sequoia+ builds.",
     ],
-    caveats: "Adds another privileged powermetrics invocation when enabled.",
+    caveats: "Adds another privileged powermetrics invocation when enabled; may yield no RPM even as root.",
+  },
+  telemetryFieldIsmcEnv: {
+    purpose:
+      "Read SMC fan RPM via the `ismc` CLI (`fans -o json`) without depending on powermetrics SMC sampler support.",
+    dataSource:
+      "`LM_DASH_ISMC`, `LM_DASH_ISMC_INTERVAL_MS`, `LM_DASH_ISMC_PATH` in `.env` only (not overridden by server-prefs telemetry).",
+    underTheHood: [
+      "Default `LM_DASH_ISMC=auto` tries `ismc` on PATH (or `LM_DASH_ISMC_PATH`) on Apple Silicon; missing binary is skipped quietly after the first ENOENT.",
+      "Throttle uses `LM_DASH_ISMC_INTERVAL_MS` (defaults align with powermetrics spacing).",
+    ],
+    caveats: "SMC access may still require running the dashboard process with sufficient privileges on some machines.",
   },
   telemetryFieldMacmon: {
     purpose:
@@ -618,11 +639,12 @@ export const help: Record<string, PanelHelpContent> = {
   },
   bottomBar: {
     purpose:
-      "Left: tokens/s, latest host sample (CPU/GPU/RAM link), loaded models link; on small screens also sample age, bind, LM URL, reachability. Right: proxy, sampler interval, API key posture. **LMS** process status is in the header.",
+      "Left: tokens/s, latest host sample (CPU/GPU/VRAM link), loaded models link; on small screens also sample age, bind, LM URL, reachability. Right: proxy, sampler interval, API key posture. **LMS** process status is in the header.",
     dataSource:
       "`GET /api/overview/dashboard`; `GET /api/health` and `GET /api/config` for bind, LM URL, proxy, sampler, API lock.",
     underTheHood: [
       "TPS is an arithmetic mean over completion rows in each window (not token-weighted).",
+      "VRAM pair is `gpu_mem_used_bytes` / `gpu_mem_total_bytes` from the latest `metric_samples` row (Apple Silicon often uses IORegistry-backed totals; may be null if the probe has nothing to read).",
     ],
   },
 };

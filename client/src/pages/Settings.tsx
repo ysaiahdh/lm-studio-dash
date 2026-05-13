@@ -17,6 +17,10 @@ import { useTheme } from "../context/ThemeContext";
 import { useUiPrefs } from "../context/UiPrefsContext";
 import type { ThemePreference } from "../theme";
 import type { ShellStripMode, UiDensity, UiScale } from "../lib/uiPrefs";
+import {
+  ACTIVITY_TABLE_MAX_ROWS,
+  ACTIVITY_TABLE_VISIBLE_ROWS,
+} from "../lib/uiPrefs";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -31,6 +35,7 @@ import { toErrMessage } from "../lib/errors";
 import {
   TelemetrySettingsPanel,
   type TelemetryEnvDefaults,
+  type TelemetryPrefKey,
   type TriMode,
 } from "../components/TelemetrySettingsPanel";
 
@@ -38,6 +43,7 @@ type AdvancedEnvDefaults = {
   liveActivityParseStride: number;
   proxyNonSseRecordMaxBytes: number;
   proxySseLineCarryMaxChars: number;
+  proxySseDataJsonMaxBytes: number;
 };
 
 type AdvancedPrefKey = keyof AdvancedEnvDefaults;
@@ -53,6 +59,8 @@ type Config = {
   lmDashPowermetrics: TriMode;
   lmDashPowermetricsIntervalMs: number;
   lmDashPowermetricsFan: TriMode;
+  lmDashIsmc: TriMode;
+  lmDashIsmcIntervalMs: number;
   lmDashMacmon: TriMode;
   lmDashMacmonIntervalMs: number;
   lmDashMacmonUrl: string | null;
@@ -61,7 +69,7 @@ type Config = {
   retentionDays: number;
   cacheLogIngest: boolean;
   telemetryEnvDefaults: TelemetryEnvDefaults;
-  telemetryPrefKeys: (keyof TelemetryEnvDefaults)[];
+  telemetryPrefKeys: TelemetryPrefKey[];
   proxyEnabled: boolean;
   proxyPort: number | null;
   proxyLocalUrl: string | null;
@@ -82,7 +90,7 @@ type Config = {
   networkRestartPending: boolean;
   themeMode: "system" | "light" | "dark";
   resolvedLmsBinary: string;
-  livePreviewMode: "metadata" | "redacted" | "full";
+  livePreviewMode: "off" | "metadata" | "redacted" | "full";
   defaultLoadOptions: {
     gpu?: string;
     contextLength?: number;
@@ -99,10 +107,12 @@ type Config = {
   diskCheckPath: string | null;
   powermetricsPath: string | null;
   macmonPath: string | null;
+  ismcPath: string | null;
   lmsPath: string | null;
   liveActivityParseStride: number;
   proxyNonSseRecordMaxBytes: number;
   proxySseLineCarryMaxChars: number;
+  proxySseDataJsonMaxBytes: number;
   advancedEnvDefaults: AdvancedEnvDefaults;
   advancedPrefKeys: AdvancedPrefKey[];
   logLevel: string;
@@ -199,6 +209,7 @@ export function SettingsPanel() {
   const [advStrideDraft, setAdvStrideDraft] = useState("");
   const [advNonSseDraft, setAdvNonSseDraft] = useState("");
   const [advSseCarryDraft, setAdvSseCarryDraft] = useState("");
+  const [advSseJsonDraft, setAdvSseJsonDraft] = useState("");
 
   useEffect(() => {
     setKeyInput(getApiKey());
@@ -231,6 +242,7 @@ export function SettingsPanel() {
     setAdvStrideDraft(String(cfg.liveActivityParseStride));
     setAdvNonSseDraft(String(cfg.proxyNonSseRecordMaxBytes));
     setAdvSseCarryDraft(String(cfg.proxySseLineCarryMaxChars));
+    setAdvSseJsonDraft(String(cfg.proxySseDataJsonMaxBytes));
   }, [cfg]);
 
   const saveKey = () => {
@@ -394,6 +406,7 @@ export function SettingsPanel() {
     const stride = Number(advStrideDraft);
     const nonSse = Number(advNonSseDraft);
     const sseCarry = Number(advSseCarryDraft);
+    const sseJson = Number(advSseJsonDraft);
     if (!Number.isFinite(stride) || stride < 1 || stride > 32) {
       reportError("LIVE_ACTIVITY_PARSE_STRIDE must be 1–32.", { title: "Settings" });
       return;
@@ -410,6 +423,12 @@ export function SettingsPanel() {
       });
       return;
     }
+    if (!Number.isFinite(sseJson) || sseJson < 256 || sseJson > 16_777_216) {
+      reportError("PROXY_SSE_DATA_JSON_MAX_BYTES must be 256–16777216.", {
+        title: "Settings",
+      });
+      return;
+    }
     try {
       await apiFetch("/api/settings/advanced", {
         method: "POST",
@@ -417,6 +436,7 @@ export function SettingsPanel() {
           liveActivityParseStride: stride,
           proxyNonSseRecordMaxBytes: nonSse,
           proxySseLineCarryMaxChars: sseCarry,
+          proxySseDataJsonMaxBytes: sseJson,
         },
       });
       setNote("Saved advanced proxy / live-activity settings to server preferences.");
@@ -661,6 +681,40 @@ export function SettingsPanel() {
                     ))}
                   </select>
                 </Field>
+                <Field
+                  label="Activity table row cap"
+                  hint="Max rows for Models plus sessions / conversations API queries (10–500). Tables scroll when longer than the visible row budget below."
+                >
+                  <input
+                    type="number"
+                    min={ACTIVITY_TABLE_MAX_ROWS.min}
+                    max={ACTIVITY_TABLE_MAX_ROWS.max}
+                    step={5}
+                    className={inputClass}
+                    value={prefs.activityTableMaxRows}
+                    onChange={(e) => {
+                      const n = Number(e.target.value);
+                      setPrefs({ activityTableMaxRows: n });
+                    }}
+                  />
+                </Field>
+                <Field
+                  label="Activity table visible rows"
+                  hint="Approximate number of data rows visible before vertical scroll (3–30). Capped by the row cap."
+                >
+                  <input
+                    type="number"
+                    min={ACTIVITY_TABLE_VISIBLE_ROWS.min}
+                    max={ACTIVITY_TABLE_VISIBLE_ROWS.max}
+                    step={1}
+                    className={inputClass}
+                    value={prefs.activityTableVisibleRows}
+                    onChange={(e) => {
+                      const n = Number(e.target.value);
+                      setPrefs({ activityTableVisibleRows: n });
+                    }}
+                  />
+                </Field>
               </CardContent>
             </Card>
           </TabsContent>
@@ -721,7 +775,9 @@ export function SettingsPanel() {
                     </h2>
                     <CardDescription className="mt-1 text-xs leading-relaxed sm:text-sm">
                       How much streamed completion text is kept for the Overview live
-                      strip when traffic uses the dashboard proxy.
+                      strip when traffic uses the dashboard proxy. Choose Off to skip
+                      in-memory live strip updates only (completion usage rollup for the
+                      DB still runs on the proxy).
                     </CardDescription>
                   </div>
                   <PanelHelp
@@ -742,6 +798,7 @@ export function SettingsPanel() {
                       backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")`,
                     }}
                   >
+                    <option value="off">Off (no live strip updates)</option>
                     <option value="metadata">Metadata only (default)</option>
                     <option value="redacted">Redacted snippets</option>
                     <option value="full">Full stream (retained briefly)</option>
@@ -1075,6 +1132,10 @@ export function SettingsPanel() {
                       <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">
                         PROXY_SSE_LINE_CARRY_MAX_CHARS
                       </code>
+                      ,{" "}
+                      <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">
+                        PROXY_SSE_DATA_JSON_MAX_BYTES
+                      </code>
                       . Prefs merge over environment like telemetry.
                     </CardDescription>
                   </div>
@@ -1086,7 +1147,8 @@ export function SettingsPanel() {
                     <p className="text-xs text-muted-foreground">
                       Env defaults: stride {cfg.advancedEnvDefaults.liveActivityParseStride} ·
                       non-SSE cap {cfg.advancedEnvDefaults.proxyNonSseRecordMaxBytes} bytes · SSE
-                      carry {cfg.advancedEnvDefaults.proxySseLineCarryMaxChars} chars.
+                      carry {cfg.advancedEnvDefaults.proxySseLineCarryMaxChars} chars · SSE JSON cap{" "}
+                      {cfg.advancedEnvDefaults.proxySseDataJsonMaxBytes} bytes.
                       {cfg.advancedPrefKeys.length > 0
                         ? ` Prefs override: ${cfg.advancedPrefKeys.join(", ")}.`
                         : " No prefs override."}
@@ -1127,6 +1189,19 @@ export function SettingsPanel() {
                         max={2097152}
                         value={advSseCarryDraft}
                         onChange={(e) => setAdvSseCarryDraft(e.target.value)}
+                        className={inputClass}
+                      />
+                    </Field>
+                    <Field
+                      label="PROXY_SSE_DATA_JSON_MAX_BYTES"
+                      hint="Skip JSON.parse for a completion SSE data line when UTF-8 payload exceeds this (rollup + live strip miss that line)."
+                    >
+                      <input
+                        type="number"
+                        min={256}
+                        max={16777216}
+                        value={advSseJsonDraft}
+                        onChange={(e) => setAdvSseJsonDraft(e.target.value)}
                         className={inputClass}
                       />
                     </Field>
@@ -1262,6 +1337,12 @@ export function SettingsPanel() {
                       </span>
                     </li>
                     <li>
+                      LM_DASH_ISMC_PATH:{" "}
+                      <span className="break-all text-foreground">
+                        {cfg.ismcPath ?? "—"}
+                      </span>
+                    </li>
+                    <li>
                       Prompt cache log ingest:{" "}
                       <span className="text-foreground">
                         {cfg.cacheLogIngest ? "on" : "off"}
@@ -1290,6 +1371,10 @@ export function SettingsPanel() {
                       <span className="text-foreground">{cfg.proxySseLineCarryMaxChars}</span>
                     </li>
                     <li>
+                      PROXY_SSE_DATA_JSON_MAX_BYTES (effective):{" "}
+                      <span className="text-foreground">{cfg.proxySseDataJsonMaxBytes}</span>
+                    </li>
+                    <li>
                       LOG_LEVEL:{" "}
                       <span className="text-foreground">{cfg.logLevel}</span> (change in{" "}
                       <code className="rounded bg-muted px-1 font-mono text-[0.65rem]">.env</code>
@@ -1307,7 +1392,8 @@ export function SettingsPanel() {
                       macmon: {cfg.lmDashMacmon} ({cfg.lmDashMacmonIntervalMs}{" "}
                       ms) · powermetrics: {cfg.lmDashPowermetrics} (
                       {cfg.lmDashPowermetricsIntervalMs} ms, fan{" "}
-                      {cfg.lmDashPowermetricsFan})
+                      {cfg.lmDashPowermetricsFan}) · ismc: {cfg.lmDashIsmc} (
+                      {cfg.lmDashIsmcIntervalMs} ms)
                     </li>
                     <li>
                       Mutations require API key:{" "}

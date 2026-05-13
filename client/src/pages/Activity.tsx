@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import {
   Area,
   Bar,
@@ -20,6 +20,7 @@ import { PanelHelp } from "../components/PanelHelp";
 import type { PanelHelpContent } from "../components/PanelHelp";
 import { help } from "../lib/helpCopy";
 import { useReportError } from "../context/ErrorToastContext";
+import { useUiPrefs } from "../context/UiPrefsContext";
 import { Button } from "@/components/ui/button";
 import { TableColumnHint } from "@/components/TableColumnHint";
 import {
@@ -599,6 +600,15 @@ function ActivityLeaderboardList({
   );
 }
 
+function activityTableScrollVars(visibleRows: number): CSSProperties {
+  const v = Math.max(3, Math.min(30, Math.floor(visibleRows)));
+  return { ["--activity-vrows" as string]: String(v) } as CSSProperties;
+}
+
+function rowsHitCap(rowCount: number, cap: number): boolean {
+  return rowCount >= cap && cap > 0;
+}
+
 function rowsToChartData(rows: TsRow[]) {
   return rows.map((r) => {
     const ttftRaw = r.avg_ttft_ms;
@@ -626,8 +636,8 @@ function rowsToChartData(rows: TsRow[]) {
 
 export default function Activity() {
   const reportError = useReportError();
-  const prefs0 = readUiPrefs();
-  const [hours, setHours] = useState<number>(prefs0.activityDefaultHours);
+  const { prefs } = useUiPrefs();
+  const [hours, setHours] = useState<number>(prefs.activityDefaultHours);
   const [modelsCsv, setModelsCsv] = useState("");
   const [viaProxy, setViaProxy] = useState<"any" | "true" | "false">("any");
   const [pathPrefix, setPathPrefix] = useState("");
@@ -635,7 +645,7 @@ export default function Activity() {
   const [loadPending, setLoadPending] = useState(true);
   const [catalog, setCatalog] = useState<string[]>([]);
   const [filterPresets, setFilterPresets] = useState<ActivityFilterPreset[]>(
-    prefs0.filterPresets,
+    prefs.filterPresets,
   );
 
   const [summary, setSummary] = useState<SummaryRow | null>(null);
@@ -661,6 +671,16 @@ export default function Activity() {
   const [tsPerModel, setTsPerModel] = useState<TsRow[]>([]);
   const [tsPerModelPending, setTsPerModelPending] = useState(false);
   const [lbTab, setLbTab] = useState<LbTab>("completion");
+
+  const activityTableMaxRows = prefs.activityTableMaxRows;
+  const activityTableVisRows = Math.min(
+    prefs.activityTableVisibleRows,
+    activityTableMaxRows,
+  );
+  const modelsTableRows = useMemo(
+    () => models.slice(0, activityTableMaxRows),
+    [models, activityTableMaxRows],
+  );
 
   const range = useMemo(() => {
     const to = Date.now();
@@ -697,6 +717,10 @@ export default function Activity() {
       try {
         const tsQ = new URLSearchParams(baseQs);
         tsQ.set("maxPoints", "220");
+        const sessQ = new URLSearchParams(baseQs);
+        sessQ.set("limit", String(prefs.activityTableMaxRows));
+        const convQ = new URLSearchParams(baseQs);
+        convQ.set("limit", String(prefs.activityTableMaxRows));
         const [s, t, m, b, c, d, sess, conv] = await Promise.all([
           apiFetch<SummaryRow>(`/api/analytics/summary?${baseQs}`, { signal }),
           apiFetch<{ bucketMs: number; rows: TsRow[] }>(
@@ -714,11 +738,11 @@ export default function Activity() {
             signal,
           }),
           apiFetch<{ rows: LmSessionAggRow[] }>(
-            `/api/analytics/sessions?${baseQs}`,
+            `/api/analytics/sessions?${sessQ}`,
             { signal },
           ),
           apiFetch<{ rows: ConversationAggRow[] }>(
-            `/api/analytics/conversations?${baseQs}`,
+            `/api/analytics/conversations?${convQ}`,
             { signal },
           ),
         ]);
@@ -745,7 +769,7 @@ export default function Activity() {
         setLoadPending(false);
       }
     },
-    [baseQs, reportError],
+    [baseQs, reportError, prefs.activityTableMaxRows],
   );
 
   useEffect(() => {
@@ -1991,54 +2015,64 @@ export default function Activity() {
           {models.length === 0 ? (
             <p className="muted empty-hint">No model rows for this window.</p>
           ) : (
-            <div style={{ overflowX: "auto", marginTop: "0.75rem" }}>
-              <table className="data-table activity-models-table">
-                <thead>
-                  <tr>
-                    <th scope="col">
-                      <TableColumnHint hint={tcol.activityModelsModelHint}>
-                        Model
-                      </TableColumnHint>
-                    </th>
-                    <th scope="col">
-                      <TableColumnHint hint={tcol.activityModelsRowsHint}>
-                        Rows
-                      </TableColumnHint>
-                    </th>
-                    <th scope="col">
-                      <TableColumnHint hint={tcol.activityModelsPromptTokHint}>
-                        Prompt tok
-                      </TableColumnHint>
-                    </th>
-                    <th scope="col">
-                      <TableColumnHint hint={tcol.activityModelsOutputTokHint}>
-                        Output tok
-                      </TableColumnHint>
-                    </th>
-                    <th scope="col">
-                      <TableColumnHint hint={tcol.activityModelsShareHint}>
-                        Share
-                      </TableColumnHint>
-                    </th>
-                    <th scope="col">
-                      <TableColumnHint hint={tcol.activityModelsApiCacheHint}>
-                        API cache
-                      </TableColumnHint>
-                    </th>
-                    <th scope="col">
-                      <TableColumnHint hint={tcol.activityModelsAvgTpsHint}>
-                        Avg TPS
-                      </TableColumnHint>
-                    </th>
-                    <th scope="col">
-                      <TableColumnHint hint={tcol.activityModelsAvgTtftHint}>
-                        Avg TTFT
-                      </TableColumnHint>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {models.map((r) => {
+            <>
+              {models.length > modelsTableRows.length ? (
+                <p className="muted" style={{ fontSize: "0.78rem", margin: "0.75rem 0 0" }}>
+                  Showing {modelsTableRows.length} of {models.length} models returned for this window
+                  (cap {activityTableMaxRows} in Settings → Look &amp; feel).
+                </p>
+              ) : null}
+              <div
+                className="activity-table-scroll-wrap"
+                style={{ ...activityTableScrollVars(activityTableVisRows), marginTop: "0.75rem" }}
+              >
+                <table className="data-table activity-models-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityModelsModelHint}>
+                          Model
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityModelsRowsHint}>
+                          Rows
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityModelsPromptTokHint}>
+                          Prompt tok
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityModelsOutputTokHint}>
+                          Output tok
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityModelsShareHint}>
+                          Share
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityModelsApiCacheHint}>
+                          API cache
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityModelsAvgTpsHint}>
+                          Avg TPS
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityModelsAvgTtftHint}>
+                          Avg TTFT
+                        </TableColumnHint>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {modelsTableRows.map((r) => {
                     const share =
                       modelsOutTokTotal > 0
                         ? (
@@ -2074,9 +2108,10 @@ export default function Activity() {
                       </tr>
                     );
                   })}
-                </tbody>
-              </table>
-            </div>
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </div>
       )}
@@ -2125,7 +2160,12 @@ export default function Activity() {
                   onClick={() => setLbTab("ttft")}
                 />
               </div>
-              <ActivityLeaderboardList boards={boards} tab={lbTab} />
+              <div
+                className="activity-leader-scroll-wrap"
+                style={{ ...activityTableScrollVars(activityTableVisRows), marginTop: "0.65rem" }}
+              >
+                <ActivityLeaderboardList boards={boards} tab={lbTab} />
+              </div>
             </div>
           )}
         </>
@@ -2259,23 +2299,33 @@ export default function Activity() {
               className="muted"
               style={{ fontSize: "0.78rem", margin: "0 0 0.75rem" }}
             >
-              Rows grouped by client <code>conversation_id</code> (stable across
-              turns in dashboard Chat and proxied clients that send it).{" "}
-              <strong>LM ids</strong> counts distinct completion{" "}
-              <code>lm_studio_session_id</code> values in that thread.
+              Rows grouped by <code>conversation_id</code>: dashboard Chat threads, proxy{" "}
+              <code>X-LM-Dash-Conversation-Id</code> / JSON <code>dash_conversation_id</code>, or
+              (when unset through the proxy) the LM completion id so traffic still rolls up here.{" "}
+              <strong>LM ids</strong> counts distinct <code>lm_studio_session_id</code> values in
+              that thread.
             </p>
             {!summary && loadPending ? (
               <p className="muted">Loading…</p>
             ) : conversationRows.length === 0 ? (
               <p className="muted empty-hint">
-                No threads with <code>conversation_id</code> in this window (or
-                filters exclude them). Use dashboard Chat or pass{" "}
-                <code>conversation_id</code> through the proxy.
+                No threads in this window (or filters exclude them). Use dashboard Chat, send the
+                proxy conversation header/JSON field, or check that completions were recorded.
               </p>
             ) : (
-              <div style={{ overflowX: "auto" }}>
-                <table className="data-table dense activity-session-table">
-                  <thead>
+              <>
+                {rowsHitCap(conversationRows.length, activityTableMaxRows) ? (
+                  <p className="muted" style={{ fontSize: "0.78rem", margin: "0 0 0.5rem" }}>
+                    Showing the {activityTableMaxRows} most recent threads (by last activity).
+                    Increase the row cap in Settings → Look &amp; feel to request more from the server.
+                  </p>
+                ) : null}
+                <div
+                  className="activity-table-scroll-wrap"
+                  style={activityTableScrollVars(activityTableVisRows)}
+                >
+                  <table className="data-table dense activity-session-table">
+                    <thead>
                     <tr>
                       <th scope="col">
                         <TableColumnHint
@@ -2389,6 +2439,7 @@ export default function Activity() {
                   </tbody>
                 </table>
               </div>
+              </>
             )}
           </section>
 
@@ -2422,8 +2473,18 @@ export default function Activity() {
               LM session id.
             </p>
           ) : (
-            <div style={{ overflowX: "auto" }}>
-              <table className="data-table dense activity-session-table">
+            <>
+              {rowsHitCap(sessionRows.length, activityTableMaxRows) ? (
+                <p className="muted" style={{ fontSize: "0.78rem", margin: "0 0 0.5rem" }}>
+                  Showing the {activityTableMaxRows} most recent sessions (by last activity).
+                  Increase the row cap in Settings → Look &amp; feel to request more from the server.
+                </p>
+              ) : null}
+              <div
+                className="activity-table-scroll-wrap"
+                style={activityTableScrollVars(activityTableVisRows)}
+              >
+                <table className="data-table dense activity-session-table">
                 <thead>
                   <tr>
                     <th scope="col">
@@ -2524,6 +2585,7 @@ export default function Activity() {
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </section>
         </>

@@ -25,18 +25,23 @@ import {
   Cpu,
   Fan,
   MemoryStick,
+  Layers,
   type LucideIcon,
   Zap,
 } from "lucide-react";
 import { SampleTooltip } from "../components/charts/SampleTooltip";
 import { apiFetch } from "../lib/api";
 import { isAbortError, toErrMessage } from "../lib/errors";
-import { formatBps, formatChartAxisTime } from "../lib/format";
+import { formatBps, formatChartAxisTime, coerceNumber } from "../lib/format";
 import { dataExtent } from "../lib/chartDomain";
 import { PanelHelp } from "../components/PanelHelp";
 import { help } from "../lib/helpCopy";
 import { useReportError } from "../context/ErrorToastContext";
+import { useVisibilityIntervalPoll } from "../lib/useVisibilityIntervalPoll";
 import "./hardware-console.css";
+
+/** Match `DashboardOverviewContext` strip poll so gauges track the same snapshot cadence. */
+const HARDWARE_LIVE_POLL_MS = 12_000;
 
 type ChartRow = {
   bucket_ts: number;
@@ -45,6 +50,8 @@ type ChartRow = {
   cpu_eff_percent: number | null;
   mem_used_bytes: number | null;
   mem_total_bytes: number | null;
+  gpu_mem_used_bytes?: number | null;
+  gpu_mem_total_bytes?: number | null;
   net_rx_bps: number | null;
   net_tx_bps: number | null;
   disk_free_bytes: number | null;
@@ -76,6 +83,8 @@ type LatestRow = {
   cpu_percent: number | null;
   mem_used_bytes: number | null;
   mem_total_bytes: number | null;
+  gpu_mem_used_bytes?: number | null;
+  gpu_mem_total_bytes?: number | null;
   disk_total_bytes: number | null;
   gpu_util: number | null;
   gpu_fan_speed: number | null;
@@ -343,6 +352,19 @@ export default function Hardware() {
     return () => ac.abort();
   }, [load]);
 
+  const refreshLatestOnly = useCallback(async (signal: AbortSignal) => {
+    try {
+      const live = await apiFetch<{ row: LatestRow | null }>(`/api/metrics/latest`, {
+        signal,
+      });
+      setLatest(live.row ?? null);
+    } catch (e) {
+      if (isAbortError(e)) return;
+    }
+  }, []);
+
+  useVisibilityIntervalPoll(true, refreshLatestOnly, HARDWARE_LIVE_POLL_MS);
+
   const hardwareSeries = useMemo(
     () =>
       rows.map((r) => ({
@@ -352,6 +374,8 @@ export default function Hardware() {
         cpuPerf: r.cpu_perf_percent ?? null,
         cpuEff: r.cpu_eff_percent ?? null,
         memGiB: r.mem_used_bytes != null ? r.mem_used_bytes / 1024 ** 3 : null,
+        vramGiB:
+          r.gpu_mem_used_bytes != null ? r.gpu_mem_used_bytes / 1024 ** 3 : null,
         netDown: r.net_rx_bps != null ? r.net_rx_bps / 1024 : null,
         netUp: r.net_tx_bps != null ? r.net_tx_bps / 1024 : null,
         diskGiB:
@@ -383,6 +407,19 @@ export default function Hardware() {
     return peak > 0 ? peak * 1.06 : 8;
   }, [rows, latest, hardwareSeries]);
 
+  const vramCapGiB = useMemo(() => {
+    let cap = 0;
+    for (const r of rows) {
+      if (r.gpu_mem_total_bytes != null)
+        cap = Math.max(cap, r.gpu_mem_total_bytes / 1024 ** 3);
+    }
+    const lt = latest?.gpu_mem_total_bytes;
+    if (lt != null) cap = Math.max(cap, lt / 1024 ** 3);
+    if (cap > 0) return cap;
+    const peak = hardwareSeries.reduce((m, d) => Math.max(m, d.vramGiB ?? 0), 0);
+    return peak > 0 ? peak * 1.06 : 0;
+  }, [rows, latest, hardwareSeries]);
+
   const diskCapGiB = useMemo(() => {
     let cap = 0;
     for (const r of rows) {
@@ -406,10 +443,10 @@ export default function Hardware() {
       if (d.pCpu != null) m = Math.max(m, d.pCpu);
       if (d.pGpu != null) m = Math.max(m, d.pGpu);
     }
-    const l = latest?.power_platform_watts;
+    const l = coerceNumber(latest?.power_platform_watts);
     if (l != null) m = Math.max(m, l);
-    const lc = latest?.power_cpu_watts;
-    const lg = latest?.power_gpu_watts;
+    const lc = coerceNumber(latest?.power_cpu_watts);
+    const lg = coerceNumber(latest?.power_gpu_watts);
     if (lc != null) m = Math.max(m, lc);
     if (lg != null) m = Math.max(m, lg);
     return Math.max(24, m * 1.1, 1);
@@ -420,7 +457,7 @@ export default function Hardware() {
     for (const d of hardwareSeries) {
       if (d.gpuFan != null) m = Math.max(m, d.gpuFan);
     }
-    const lf = latest?.gpu_fan_speed;
+    const lf = coerceNumber(latest?.gpu_fan_speed);
     if (lf != null) m = Math.max(m, lf);
     return Math.max(7200, m * 1.12, 1);
   }, [hardwareSeries, latest]);
@@ -482,6 +519,11 @@ export default function Hardware() {
     [hardwareSeries],
   );
 
+  const hasVramSeries = useMemo(
+    () => hardwareSeries.some((d) => d.vramGiB != null),
+    [hardwareSeries],
+  );
+
   const cpuYDomain = useMemo((): [number, number] => {
     const keys = hasPeCpu
       ? (["cpu", "cpuPerf", "cpuEff"] as const)
@@ -525,12 +567,15 @@ export default function Hardware() {
     return [lo2, Math.max(lo2 + 1e-6, hi)];
   }, [hardwareSeries]);
 
-  const memYDomain = useMemo((): [number, number] => {
-    const ext = dataExtent(hardwareSeries, ["memGiB"], { padRatio: 0.02 });
+  const memoryChartYDomain = useMemo((): [number, number] => {
+    const ext = dataExtent(hardwareSeries, ["memGiB", "vramGiB"], {
+      padRatio: 0.02,
+    });
     const hiData = ext ? ext[1] : 0;
-    const hi = Math.max(memCapGiB * 1.01, hiData, 0.25);
+    const capFloor = Math.max(memCapGiB * 1.01, vramCapGiB * 1.01, 0.25);
+    const hi = Math.max(capFloor, hiData);
     return [0, hi];
-  }, [hardwareSeries, memCapGiB]);
+  }, [hardwareSeries, memCapGiB, vramCapGiB]);
 
   const netYDomain = useMemo((): [number, number] => {
     const ext = dataExtent(hardwareSeries, ["netDown", "netUp"], {
@@ -566,6 +611,10 @@ export default function Hardware() {
     () => windowMean(hardwareSeries.map((d) => d.memGiB)),
     [hardwareSeries],
   );
+  const avgVramGiB = useMemo(
+    () => windowMean(hardwareSeries.map((d) => d.vramGiB)),
+    [hardwareSeries],
+  );
   const avgPlatformW = useMemo(
     () => windowMean(hardwareSeries.map((d) => d.pPlatform)),
     [hardwareSeries],
@@ -583,20 +632,30 @@ export default function Hardware() {
     [hardwareSeries],
   );
 
-  const latestMemTotal = latest?.mem_total_bytes ?? null;
-  const latestMemUsed = latest?.mem_used_bytes ?? null;
+  const latestMemTotal = coerceNumber(latest?.mem_total_bytes);
+  const latestMemUsed = coerceNumber(latest?.mem_used_bytes);
+  const latestVramTotal = coerceNumber(latest?.gpu_mem_total_bytes);
+  const latestVramUsed = coerceNumber(latest?.gpu_mem_used_bytes);
   const memFrac =
     latestMemTotal != null && latestMemTotal > 0 && latestMemUsed != null
       ? Math.min(1, latestMemUsed / latestMemTotal)
       : 0;
-  const latestCpu = latest?.cpu_percent ?? null;
-  const latestGpu = latest?.gpu_util ?? null;
-  const latestFan = latest?.gpu_fan_speed ?? null;
+  const vramFrac =
+    latestVramTotal != null &&
+    latestVramTotal > 0 &&
+    latestVramUsed != null &&
+    latestVramUsed >= 0
+      ? Math.min(1, latestVramUsed / latestVramTotal)
+      : 0;
+  const latestCpu = coerceNumber(latest?.cpu_percent);
+  const latestGpu = coerceNumber(latest?.gpu_util);
+  const latestFan = coerceNumber(latest?.gpu_fan_speed);
   const latestFanUnit = latest?.gpu_fan_unit?.trim() || "";
-  const latestPlatformW = latest?.power_platform_watts ?? null;
+  const latestPlatformW = coerceNumber(latest?.power_platform_watts);
   const latestChipW =
     latest != null
-      ? (latest.power_cpu_watts ?? 0) + (latest.power_gpu_watts ?? 0)
+      ? (coerceNumber(latest.power_cpu_watts) ?? 0) +
+        (coerceNumber(latest.power_gpu_watts) ?? 0)
       : 0;
   const displayPlatformW =
     latestPlatformW != null && latestPlatformW > 0
@@ -610,8 +669,8 @@ export default function Hardware() {
       : latestChipW > 0
         ? latestChipW / powerGaugeCapW
         : 0;
-  const latestBattIn = latest?.batt_power_in_w ?? null;
-  const latestBattOut = latest?.batt_power_out_w ?? null;
+  const latestBattIn = coerceNumber(latest?.batt_power_in_w);
+  const latestBattOut = coerceNumber(latest?.batt_power_out_w);
 
   const bucketLabel =
     bucketMs >= 3600000
@@ -638,6 +697,16 @@ export default function Hardware() {
         hint: "Mean across buckets",
         accent: "var(--ok)",
         Icon: MemoryStick,
+      });
+    }
+    if (avgVramGiB != null) {
+      tiles.push({
+        id: "vram",
+        label: "VRAM used",
+        value: `${avgVramGiB.toFixed(2)} GiB`,
+        hint: "GPU framebuffer (when driver reports it)",
+        accent: "#c084fc",
+        Icon: Layers,
       });
     }
     if (avgPlatformW != null) {
@@ -685,6 +754,7 @@ export default function Hardware() {
   }, [
     avgCpu,
     avgMemGiB,
+    avgVramGiB,
     avgPlatformW,
     avgBattIn,
     avgBattOut,
@@ -728,11 +798,12 @@ export default function Hardware() {
             Gauges show the latest sample; <strong>History</strong> charts bucket the same metrics over time. Under History, use{" "}
             <strong>Window &amp; attribution</strong> for the time span and optional model filter.
             On Apple Silicon, GPU load and <strong>platform</strong> power (IOReport; not the same as battery drain) usually come from{" "}
-            <code>macmon</code>. Pack charge and discharge use <code>ioreg</code>. SMC fan RPM often needs root{" "}
-            <code>powermetrics</code>. The memory chart scales to installed RAM when totals are known.
+            <code>macmon</code>. Pack charge and discharge use <code>ioreg</code>. SMC fan RPM is sampled via{" "}
+            <code>ismc</code> when installed, or an optional root <code>powermetrics</code> SMC pass.{" "}
+            <strong>VRAM</strong> comes from the same <code>systeminformation</code> graphics probe as discrete GPU memory (often absent on Apple Silicon). The memory chart shares one GiB axis for RAM and VRAM when both appear.
           </p>
 
-          <div className="hw-gauge-grid">
+          <div className="hw-gauge-grid" aria-label="Hardware gauges">
             <SpeedometerGauge
               label="CPU"
               display={latestCpu != null ? `${latestCpu.toFixed(1)}%` : "—"}
@@ -748,17 +819,6 @@ export default function Hardware() {
               accent="#38bdf8"
             />
             <SpeedometerGauge
-              label="SMC fans"
-              display={
-                latestFan != null
-                  ? `${Math.round(latestFan)}${latestFanUnit ? ` ${latestFanUnit}` : ""}`
-                  : "—"
-              }
-              capLine={`≤ ${Math.round(fanGaugeCapRpm)}`}
-              fraction={latestFan != null ? latestFan / fanGaugeCapRpm : 0}
-              accent="#a78bfa"
-            />
-            <SpeedometerGauge
               label="Memory"
               display={
                 latestMemUsed != null && latestMemTotal != null
@@ -772,6 +832,34 @@ export default function Hardware() {
               }
               fraction={memFrac}
               accent="var(--ok)"
+            />
+            <SpeedometerGauge
+              label="VRAM"
+              display={
+                latestVramUsed != null && latestVramTotal != null
+                  ? `${(latestVramUsed / 1024 ** 3).toFixed(2)} / ${(latestVramTotal / 1024 ** 3).toFixed(1)} GiB`
+                  : latestVramTotal != null
+                    ? `— / ${(latestVramTotal / 1024 ** 3).toFixed(1)} GiB`
+                    : "—"
+              }
+              capLine={
+                latestVramTotal != null
+                  ? `cap ${(latestVramTotal / 1024 ** 3).toFixed(1)} GiB · si.graphics`
+                  : "often null on integrated Apple GPU"
+              }
+              fraction={vramFrac}
+              accent="#c084fc"
+            />
+            <SpeedometerGauge
+              label="SMC fans"
+              display={
+                latestFan != null
+                  ? `${Math.round(latestFan)}${latestFanUnit ? ` ${latestFanUnit}` : ""}`
+                  : "—"
+              }
+              capLine={`≤ ${Math.round(fanGaugeCapRpm)}`}
+              fraction={latestFan != null ? latestFan / fanGaugeCapRpm : 0}
+              accent="#a78bfa"
             />
             <SpeedometerGauge
               label="Platform power"
@@ -796,15 +884,15 @@ export default function Hardware() {
             <SpeedometerGauge
               label="CPU + GPU W"
               display={
-                latest?.power_cpu_watts != null ||
-                latest?.power_gpu_watts != null
-                  ? `${(latest.power_cpu_watts ?? 0).toFixed(1)} + ${(latest.power_gpu_watts ?? 0).toFixed(1)}`
+                coerceNumber(latest?.power_cpu_watts) != null ||
+                coerceNumber(latest?.power_gpu_watts) != null
+                  ? `${(coerceNumber(latest?.power_cpu_watts) ?? 0).toFixed(1)} + ${(coerceNumber(latest?.power_gpu_watts) ?? 0).toFixed(1)}`
                   : "—"
               }
               capLine="package split"
               fraction={(() => {
-                const c = latest?.power_cpu_watts ?? 0;
-                const g = latest?.power_gpu_watts ?? 0;
+                const c = coerceNumber(latest?.power_cpu_watts) ?? 0;
+                const g = coerceNumber(latest?.power_gpu_watts) ?? 0;
                 const t = c + g;
                 if (t <= 0) return 0;
                 return Math.min(1, t / Math.max(powerGaugeCapW, t));
@@ -876,9 +964,14 @@ export default function Hardware() {
               No platform / CPU / GPU power or SMC fan RPM samples in this window. On
               Apple Silicon install{" "}
               <a href="https://github.com/vladkens/macmon">macmon</a> (
-              <code>brew install macmon</code>) for watts without sudo; for fan
-              RPM run the sampler as root so <code>powermetrics -s smc</code>{" "}
-              can run.
+              <code>brew install macmon</code>) for watts without sudo; for fan RPM
+              install{" "}
+              <a href="https://github.com/dkorunic/iSMC">iSMC</a> (
+              <code>brew install ismc</code>) so <code>ismc fans -o json</code> can
+              run (set <code>LM_DASH_ISMC_PATH</code> if the binary is not on{" "}
+              <code>PATH</code>). Some hosts still need a privileged process for SMC
+              reads. As a fallback you can enable <code>LM_DASH_POWERMETRICS_FAN</code>{" "}
+              when root <code>powermetrics -s smc</code> exists on your OS build.
             </p>
           </div>
         )}
@@ -1087,7 +1180,7 @@ export default function Hardware() {
               <span className="chart-kicker">
                 W (left) · platform / CPU / GPU
                 {hasBattFlow ? " · battery in∕out (ioreg)" : ""}
-                {hasFanRpm ? " · SMC fan max RPM (right, root powermetrics)" : ""}
+                {hasFanRpm ? " · SMC fan max RPM (right, iSMC or powermetrics)" : ""}
               </span>
               <ResponsiveContainer width="100%" height={280}>
                 <ComposedChart
@@ -1319,15 +1412,16 @@ export default function Hardware() {
           {historyTab === "memory" && (
             <div className="chart-surface chart-card">
               <div className="chart-head">
-                <h3 style={{ margin: 0 }}>Memory used</h3>
+                <h3 style={{ margin: 0 }}>Host RAM &amp; VRAM</h3>
                 <PanelHelp
                   content={help.hardwareMem}
                   label="About memory chart"
                 />
               </div>
               <span className="chart-kicker">
-                GiB · Y-axis to ~{memCapGiB.toFixed(1)} GiB installed (from
-                samples)
+                GiB · axis spans the larger of ~{memCapGiB.toFixed(1)} GiB RAM
+                {vramCapGiB > 0 ? ` and ~${vramCapGiB.toFixed(1)} GiB VRAM` : ""}{" "}
+                (from samples)
               </span>
               <ResponsiveContainer width="100%" height={260}>
                 <AreaChart
@@ -1347,6 +1441,18 @@ export default function Hardware() {
                         stopOpacity={0}
                       />
                     </linearGradient>
+                    <linearGradient id="vramFillHw" x1="0" y1="0" x2="0" y2="1">
+                      <stop
+                        offset="0%"
+                        stopColor="#c084fc"
+                        stopOpacity={0.38}
+                      />
+                      <stop
+                        offset="100%"
+                        stopColor="#7c3aed"
+                        stopOpacity={0}
+                      />
+                    </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} />
                   <XAxis
@@ -1358,25 +1464,39 @@ export default function Hardware() {
                   <YAxis
                     tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
                     width={48}
-                    domain={memYDomain}
+                    domain={memoryChartYDomain}
                     tickFormatter={(v) => {
-                      const span = memYDomain[1] - memYDomain[0];
+                      const span = memoryChartYDomain[1] - memoryChartYDomain[0];
                       if (span < 2) return v.toFixed(2);
                       if (span < 20) return v.toFixed(1);
                       return `${Math.round(v)}`;
                     }}
                   />
                   <Tooltip content={<SampleTooltip />} />
+                  <Legend />
                   <Area
                     type="monotone"
                     dataKey="memGiB"
-                    name="Memory GiB"
+                    name="RAM GiB"
                     stroke="var(--ok)"
                     fill="url(#memFillHw)"
                     strokeWidth={2}
                     dot={false}
                     isAnimationActive={false}
                   />
+                  {hasVramSeries ? (
+                    <Area
+                      type="monotone"
+                      dataKey="vramGiB"
+                      name="VRAM GiB"
+                      stroke="#a855f7"
+                      fill="url(#vramFillHw)"
+                      strokeWidth={2}
+                      dot={false}
+                      connectNulls
+                      isAnimationActive={false}
+                    />
+                  ) : null}
                 </AreaChart>
               </ResponsiveContainer>
             </div>

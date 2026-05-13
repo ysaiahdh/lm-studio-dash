@@ -710,6 +710,23 @@ html[data-theme="light"] .card::before {
   min-width: 52rem;
 }
 
+/** Activity models / sessions: cap vertical growth; --activity-vrows set inline (≈ visible body rows). */
+.activity-table-scroll-wrap {
+  --activity-vrows: 10;
+  max-height: calc(2.85rem + var(--activity-vrows) * 2.15rem);
+  overflow: auto;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+}
+
+.activity-leader-scroll-wrap {
+  --activity-vrows: 10;
+  max-height: calc(0.35rem + var(--activity-vrows) * 3rem);
+  overflow: auto;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+
 .activity-session-table th {
   white-space: nowrap;
 }

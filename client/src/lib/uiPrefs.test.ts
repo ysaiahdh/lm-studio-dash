@@ -49,6 +49,8 @@ describe("uiPrefs", () => {
     const p = readUiPrefs();
     expect(p.density).toBe("cozy");
     expect(p.activityDefaultHours).toBe(24);
+    expect(p.activityTableMaxRows).toBe(50);
+    expect(p.activityTableVisibleRows).toBe(10);
     expect(p.filterPresets).toEqual([]);
     expect(p.shellStripMode).toBe("full");
     expect(p.uiScale).toBe("standard");
@@ -71,6 +73,8 @@ describe("uiPrefs", () => {
     applyAllUiPrefsToDocument({
       density: "cozy",
       activityDefaultHours: 24,
+      activityTableMaxRows: 50,
+      activityTableVisibleRows: 10,
       filterPresets: [],
       shellStripMode: "full",
       uiScale: "large",
@@ -78,6 +82,25 @@ describe("uiPrefs", () => {
     });
     expect(document.documentElement.dataset.uiScale).toBe("large");
     expect(document.documentElement.dataset.reduceMotion).toBe("1");
+  });
+
+  it("clamps activity table prefs from storage", () => {
+    localStorage.setItem(
+      "lm-dash-ui-v1",
+      JSON.stringify({
+        density: "cozy",
+        activityDefaultHours: 24,
+        activityTableMaxRows: 9000,
+        activityTableVisibleRows: 1,
+        filterPresets: [],
+        shellStripMode: "full",
+        uiScale: "standard",
+        reduceMotion: false,
+      })
+    );
+    const p = readUiPrefs();
+    expect(p.activityTableMaxRows).toBe(500);
+    expect(p.activityTableVisibleRows).toBe(3);
   });
 
   it("round-trips filter preset", () => {

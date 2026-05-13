@@ -44,7 +44,7 @@ export const activityModelsAvgTtftHint =
   "AVG(time_to_first_token_ms) over rows where that column is non-null (SSE paths where TTFT was captured). ttft_samples in API counts those rows.";
 
 export const activityConvConversationIdHint =
-  "Client thread id: TRIM(conversation_id). One row groups every completion that sent the same id (e.g. dashboard Chat). SQL: GROUP BY conversation_id with non-empty id.";
+  "Client thread id: TRIM(conversation_id). Groups completions sharing the same id (dashboard Chat, proxy X-LM-Dash-Conversation-Id / dash_conversation_id, or proxy fallback to lm_studio_session_id). SQL: GROUP BY conversation_id where non-empty.";
 
 export const activityConvLmIdsHint =
   "COUNT(DISTINCT TRIM(lm_studio_session_id)) ignoring blanks — how many distinct LM completion ids appear in this thread (typically one per user turn).";

@@ -58,8 +58,8 @@ export type ShellMetricSnapshot = {
   sampleTs: number | null;
   cpuPct: number | null;
   gpuPct: number | null;
-  memUsedGiB: string | null;
-  memTotalGiB: string | null;
+  vramUsedGiB: string | null;
+  vramTotalGiB: string | null;
   loadedCount: number | null;
   primaryModel: string | null;
   activeModels: string[];
@@ -74,10 +74,10 @@ export function deriveShellMetrics(
   completions1h: DashboardStripPayload["completions1h"] | null,
   completions24h: DashboardStripPayload["completions24h"] | null,
 ): ShellMetricSnapshot {
-  const memU = coerceNumber(latest?.mem_used_bytes);
-  const memT = coerceNumber(latest?.mem_total_bytes);
-  const memUsedGiB = memU != null ? (memU / 1024 ** 3).toFixed(1) : null;
-  const memTotalGiB = memT != null ? (memT / 1024 ** 3).toFixed(0) : null;
+  const vramU = coerceNumber(latest?.gpu_mem_used_bytes);
+  const vramT = coerceNumber(latest?.gpu_mem_total_bytes);
+  const vramUsedGiB = vramU != null ? (vramU / 1024 ** 3).toFixed(1) : null;
+  const vramTotalGiB = vramT != null ? (vramT / 1024 ** 3).toFixed(1) : null;
   const rawLm = latest?.lm_api_ok;
   const lmApiOk = rawLm === true || rawLm === 1 ? true : rawLm === false || rawLm === 0 ? false : null;
   const avg1 = completions1h?.avg_tps;
@@ -89,8 +89,8 @@ export function deriveShellMetrics(
     sampleTs: coerceNumber(latest?.ts),
     cpuPct: coerceNumber(latest?.cpu_percent),
     gpuPct: coerceNumber(latest?.gpu_util),
-    memUsedGiB,
-    memTotalGiB,
+    vramUsedGiB,
+    vramTotalGiB,
     loadedCount: coerceNumber(latest?.loaded_model_count),
     primaryModel:
       typeof latest?.primary_loaded_model === "string" && latest.primary_loaded_model.trim()

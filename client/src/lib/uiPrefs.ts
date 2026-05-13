@@ -19,14 +19,55 @@ const STORAGE_KEY = "lm-dash-ui-v1";
 
 const HOUR_OPTIONS = [1, 6, 12, 24, 72, 168] as const;
 
+/** Cap rows rendered in Activity data tables (also sent as API `limit` for sessions / conversations). */
+export const ACTIVITY_TABLE_MAX_ROWS = {
+  min: 10,
+  max: 500,
+  default: 50,
+} as const;
+
+/** Approximate body rows visible before vertical scroll (header stays in scroll for simplicity). */
+export const ACTIVITY_TABLE_VISIBLE_ROWS = {
+  min: 3,
+  max: 30,
+  default: 10,
+} as const;
+
 export type UiPrefsState = {
   density: UiDensity;
   activityDefaultHours: number;
+  /** Max rows shown in Activity models / sessions tables; bounds API `limit` for session aggregates. */
+  activityTableMaxRows: number;
+  /** Viewport height shows about this many table rows before scrolling. */
+  activityTableVisibleRows: number;
   filterPresets: ActivityFilterPreset[];
   shellStripMode: ShellStripMode;
   uiScale: UiScale;
   reduceMotion: boolean;
 };
+
+function clampInt(n: number, min: number, max: number, fallback: number): number {
+  if (typeof n !== "number" || !Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(n)));
+}
+
+function parseActivityTableMaxRows(raw: unknown): number {
+  return clampInt(
+    typeof raw === "number" ? raw : Number(raw),
+    ACTIVITY_TABLE_MAX_ROWS.min,
+    ACTIVITY_TABLE_MAX_ROWS.max,
+    ACTIVITY_TABLE_MAX_ROWS.default
+  );
+}
+
+function parseActivityTableVisibleRows(raw: unknown): number {
+  return clampInt(
+    typeof raw === "number" ? raw : Number(raw),
+    ACTIVITY_TABLE_VISIBLE_ROWS.min,
+    ACTIVITY_TABLE_VISIBLE_ROWS.max,
+    ACTIVITY_TABLE_VISIBLE_ROWS.default
+  );
+}
 
 function parsePresets(raw: unknown): ActivityFilterPreset[] {
   if (!Array.isArray(raw)) return [];
@@ -56,6 +97,8 @@ export function readUiPrefs(): UiPrefsState {
       return {
         density: "cozy",
         activityDefaultHours: 24,
+        activityTableMaxRows: ACTIVITY_TABLE_MAX_ROWS.default,
+        activityTableVisibleRows: ACTIVITY_TABLE_VISIBLE_ROWS.default,
         filterPresets: [],
         shellStripMode: "full",
         uiScale: "standard",
@@ -77,6 +120,8 @@ export function readUiPrefs(): UiPrefsState {
     return {
       density,
       activityDefaultHours,
+      activityTableMaxRows: parseActivityTableMaxRows(j.activityTableMaxRows),
+      activityTableVisibleRows: parseActivityTableVisibleRows(j.activityTableVisibleRows),
       filterPresets: parsePresets(j.filterPresets),
       shellStripMode,
       uiScale,
@@ -86,6 +131,8 @@ export function readUiPrefs(): UiPrefsState {
     return {
       density: "cozy",
       activityDefaultHours: 24,
+      activityTableMaxRows: ACTIVITY_TABLE_MAX_ROWS.default,
+      activityTableVisibleRows: ACTIVITY_TABLE_VISIBLE_ROWS.default,
       filterPresets: [],
       shellStripMode: "full",
       uiScale: "standard",
@@ -101,9 +148,30 @@ export function writeUiPrefs(next: Partial<UiPrefsState>): UiPrefsState {
     HOUR_OPTIONS.includes(next.activityDefaultHours as (typeof HOUR_OPTIONS)[number])
       ? next.activityDefaultHours
       : cur.activityDefaultHours;
+  const nextMaxRows =
+    typeof next.activityTableMaxRows === "number" && Number.isFinite(next.activityTableMaxRows)
+      ? next.activityTableMaxRows
+      : cur.activityTableMaxRows;
+  const nextVisRows =
+    typeof next.activityTableVisibleRows === "number" &&
+    Number.isFinite(next.activityTableVisibleRows)
+      ? next.activityTableVisibleRows
+      : cur.activityTableVisibleRows;
   const merged: UiPrefsState = {
     density: next.density ?? cur.density,
     activityDefaultHours: nextHours,
+    activityTableMaxRows: clampInt(
+      nextMaxRows,
+      ACTIVITY_TABLE_MAX_ROWS.min,
+      ACTIVITY_TABLE_MAX_ROWS.max,
+      ACTIVITY_TABLE_MAX_ROWS.default
+    ),
+    activityTableVisibleRows: clampInt(
+      nextVisRows,
+      ACTIVITY_TABLE_VISIBLE_ROWS.min,
+      ACTIVITY_TABLE_VISIBLE_ROWS.max,
+      ACTIVITY_TABLE_VISIBLE_ROWS.default
+    ),
     filterPresets: next.filterPresets ?? cur.filterPresets,
     shellStripMode: next.shellStripMode ?? cur.shellStripMode,
     uiScale: next.uiScale ?? cur.uiScale,
@@ -114,6 +182,8 @@ export function writeUiPrefs(next: Partial<UiPrefsState>): UiPrefsState {
     JSON.stringify({
       density: merged.density,
       activityDefaultHours: merged.activityDefaultHours,
+      activityTableMaxRows: merged.activityTableMaxRows,
+      activityTableVisibleRows: merged.activityTableVisibleRows,
       filterPresets: merged.filterPresets,
       shellStripMode: merged.shellStripMode,
       uiScale: merged.uiScale,

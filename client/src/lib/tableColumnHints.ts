@@ -11,7 +11,7 @@ export const activityCalendarDowHint =
   "Weekday label (Sun–Sat). Row cells aggregate the selected metric for that weekday × hour from GET /api/analytics/calendar (same filters as Activity). Bucketing uses SQLite strftime('%w','%H', unixepoch) in UTC.";
 
 export const activitySummaryMetricHint =
-  "Human-readable name of one aggregate in the Activity window (same scope as summary cards: time range, models, viaProxy, pathPrefix when applicable).";
+  "Human-readable name of one aggregate in the Activity window (same scope as summary cards: time range, models, ingestChannel, pathPrefix when applicable).";
 
 export const activitySummaryValueHint =
   "Numeric value for that metric: either a direct SQL aggregate on completion_observations / events in the window, or a derived percentage shown in the Notes column.";

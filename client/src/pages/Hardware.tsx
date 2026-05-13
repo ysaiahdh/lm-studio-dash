@@ -43,6 +43,14 @@ import "./hardware-console.css";
 /** Match `DashboardOverviewContext` strip poll so gauges track the same snapshot cadence. */
 const HARDWARE_LIVE_POLL_MS = 12_000;
 
+function hardwareAnalyticsModelsQuery(from: number, to: number): URLSearchParams {
+  return new URLSearchParams({
+    from: String(from),
+    to: String(to),
+    ingestChannel: "any",
+  });
+}
+
 type ChartRow = {
   bucket_ts: number;
   cpu_percent: number | null;
@@ -280,11 +288,7 @@ export default function Hardware() {
   useEffect(() => {
     const ac = new AbortController();
     const from = Date.now() - 30 * 24 * 3600000;
-    const qs = new URLSearchParams({
-      from: String(from),
-      to: String(Date.now()),
-      viaProxy: "any",
-    });
+    const qs = hardwareAnalyticsModelsQuery(from, Date.now());
     void apiFetch<{ rows: { model: string }[] }>(
       `/api/analytics/models?${qs}`,
       { signal: ac.signal },
@@ -311,10 +315,7 @@ export default function Hardware() {
 
   const load = useCallback(
     async (signal: AbortSignal) => {
-      const rangeQ = new URLSearchParams({
-        from: String(range.from),
-        to: String(range.to),
-      });
+      const rangeQ = hardwareAnalyticsModelsQuery(range.from, range.to);
       const hwQ = new URLSearchParams(rangeQ);
       hwQ.set("maxPoints", "520");
       if (modelKey.trim()) hwQ.set("modelKey", modelKey.trim());

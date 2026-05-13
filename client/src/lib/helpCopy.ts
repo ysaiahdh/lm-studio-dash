@@ -18,7 +18,7 @@ export const help: Record<string, PanelHelpContent> = {
       "Hourly completion-token sparkline for the last 24 hours (same window as the pulse strip).",
     dataSource: "SQLite `completion_observations` via `GET /api/overview/dashboard`.",
     underTheHood: [
-      "Recorded when traffic uses the dashboard HTTP proxy or built-in chat test.",
+      "Rows come from `lms log` diagnostics (`ingest_channel=lms_log`) plus any older SQLite rows still in the DB — not from dashboard HTTP or the current HTTP proxy.",
       "Buckets are one hour wide; values are summed completion tokens per hour.",
     ],
   },
@@ -48,19 +48,19 @@ export const help: Record<string, PanelHelpContent> = {
   },
   overviewLive: {
     purpose:
-      "Live completion activity seen through the dashboard proxy, privacy-filtered.",
+      "Live completion activity (privacy-filtered). The buffer is populated only when code calls `noteSseDataLineFromChunk` on parsed SSE chunks (dashboard chat-stream does not wire this today).",
     dataSource:
-      "In-memory ring buffer fed by `noteSseDataLine` in the proxy stream parser.",
+      "In-memory ring buffer from `GET /api/live/activity`.",
     underTheHood: [
-      "HTTP proxy parses SSE `data:` lines on chat/completions paths.",
+      "When entries exist, they reflect parsed SSE `data:` chunks keyed by model / item id.",
       "`GET /api/live/activity` returns the latest snapshot.",
     ],
     caveats:
-      "Respects live preview mode from Settings (metadata / redacted / full).",
+      "Respects live preview mode from Settings (metadata / redacted / full). With no feeding path, expect few or no live rows.",
   },
   overviewTopModels: {
     purpose:
-      "Which models drove the most completion-token volume through the proxy in the last 24 hours.",
+      "Which models drove the most completion-token volume in the last 24 hours (all ingest channels in the aggregate).",
     dataSource:
       "SQLite `completion_observations` grouped by `model`, top 5 by completion tokens.",
     underTheHood: [
@@ -78,10 +78,11 @@ export const help: Record<string, PanelHelpContent> = {
   },
   activityFilters: {
     purpose:
-      "Time range, models, proxy path, and HTTP prefix. Summary and every tab use the same filtered history.",
+      "Time range, models, completion source (`ingestChannel`), and HTTP path prefix. Summary and every tab use the same filtered history.",
     dataSource: "`GET /api/analytics/*` with your scope params.",
     underTheHood: [
-      "Token and TPS aggregates read `completion_observations` with your model / `via_proxy` / `pathPrefix` clauses.",
+      "Token and TPS aggregates read `completion_observations` with your model / `ingest_channel` / `pathPrefix` clauses.",
+      "**LM diagnostics log** (`ingest_channel=lms_log`) comes from `lms log stream --source model --json --stats` (LM defaults to both `llm.prediction.input` and `llm.prediction.output`; the dashboard ingests completions from output lines and correlates session/thread keys from matching input lines when needed). It captures LM Studio UI, LM Link, and other clients that hit LM directly.",
       "`http_errors` in the summary response counts `events` rows in the wall-clock window only — those counts intentionally ignore model/path filters so infra failures stay visible.",
     ],
   },
@@ -170,7 +171,7 @@ export const help: Record<string, PanelHelpContent> = {
       "Headline counts for **completion_observations** rows in the filter window: tokens, TPS, thread/session aggregates, plus HTTP error events from a separate log.",
     dataSource: "`GET /api/analytics/summary`.",
     underTheHood: [
-      "Each row is one successful completion the proxy or chat path recorded (HTTP 2xx with parsable usage), not every LM Studio interaction.",
+      "Each row is one recorded completion (dashboard chat/test, LM diagnostics ingest, or legacy proxy-era data), not every LM Studio interaction.",
       "`avg_tps` is SQLite `AVG(tps)` — null TPS values are skipped, so the mean is over runs that carried a speed sample unless every row is null.",
       "`http_errors` counts `events` rows with `type = 'http_error'` in the same **wall-clock** window only; it does **not** apply the Activity model / path / `via_proxy` filters used on completion rows.",
       "`unique_conversations`, `n_with_thread_id`, and `avg_completion_tokens_per_thread` derive from `conversation_id`.",
@@ -216,7 +217,7 @@ export const help: Record<string, PanelHelpContent> = {
     purpose:
       "Per-calendar-day prompt and completion token totals that respect Activity filters.",
     dataSource:
-      "`GET /api/analytics/daily` (same `from` / `to` / `models` / `viaProxy` / `pathPrefix` as summary).",
+      "`GET /api/analytics/daily` (same `from` / `to` / `models` / `ingestChannel` / `pathPrefix` as summary).",
     underTheHood: [
       "SQLite `strftime('%Y-%m-%d', datetime(ts/1000, 'unixepoch'))` groups rows into UTC days.",
     ],
@@ -236,11 +237,13 @@ export const help: Record<string, PanelHelpContent> = {
   },
   activitySessions: {
     purpose:
-      "Per **LM Studio session id** (`lm_studio_session_id`): summed prompt/output tokens, mean TPS, observation span, and streaming timing when the proxy or dashboard chat path recorded it.",
+      "Per **LM Studio session id** (`lm_studio_session_id`): summed prompt/output tokens, mean TPS, observation span, and streaming timing when present on completion rows (LM diagnostics ingest or legacy SQLite rows).",
     dataSource:
-      "`GET /api/analytics/sessions` (same `from` / `to` / `models` / `viaProxy` / `pathPrefix` as other Activity analytics; optional `limit`, default 150).",
+      "`GET /api/analytics/sessions` (same `from` / `to` / `models` / `ingestChannel` / `pathPrefix` as other Activity analytics; optional `limit`, default 150).",
     underTheHood: [
       "Sessions are `GROUP BY TRIM(lm_studio_session_id)` over `completion_observations` in the window.",
+      "LM diagnostics copies `response_id` / root `id` into `lm_studio_session_id` when present (`metadata` + fallbacks).",
+      "If LM omits ids: **`LM_DASH_SYNTHETIC_DIAGNOSTICS_IDS`** + **`LM_DASH_DIAGNOSTICS_CONV_GAP_MS`** (defaults on / 3 min) assign shared **`lms_ses_*`** keys per model burst so multi-turn chats aggregate.",
       "`avg_ttft_ms` = mean of `time_to_first_token_ms` (first streamed output chunk vs stream start) on SSE completions where detection ran.",
       "`avg_stream_ms` = mean of `stream_elapsed_ms` (wall time for the full SSE response).",
       "`wall_span_ms` = `MAX(ts) - MIN(ts)` across rows in the group (telemetry write times, not model runtime).",
@@ -250,18 +253,18 @@ export const help: Record<string, PanelHelpContent> = {
   },
   activityConversations: {
     purpose:
-      "Per **conversation thread** (`conversation_id`): one row groups completions that share the same thread key (dashboard Chat, proxy header/body field, or proxy fallback to LM completion id).",
+      "Per **conversation thread**: one aggregated row per trimmed **`COALESCE(conversation_id, lm_studio_session_id)`** (LM diagnostics or legacy SQLite).",
     dataSource:
-      "`GET /api/analytics/conversations` (same `from` / `to` / `models` / `viaProxy` / `pathPrefix` as other Activity analytics; optional `limit`, default 150).",
+      "`GET /api/analytics/conversations` (same `from` / `to` / `models` / `ingestChannel` / `pathPrefix` as other Activity analytics; optional `limit`, default 150).",
     underTheHood: [
-      "Rows are `GROUP BY TRIM(conversation_id)` over `completion_observations` where `conversation_id` is non-empty.",
+      "Rows group by **`COALESCE(conversation_id, lm_studio_session_id)`** (trimmed). Synthetic **`lms_ses_*`** burst keys follow the same rules as the LM sessions tab (see env vars there).",
       "`n_lm_sessions` = COUNT(DISTINCT `lm_studio_session_id`) in the group — usually one LM completion id per user turn.",
       "Token sums, TPS, TTFT, stream, and API cache columns use the same definitions as the per-LM-session table.",
-      "Standalone LM HTTP proxy: optional `X-LM-Dash-Conversation-Id` header (8–128 chars, stripped before upstream) or JSON `dash_conversation_id` / `_lmDashConversationId` (stripped from the forwarded body). Header wins over body when both are set.",
-      "When `via_proxy` is true and no explicit thread id was supplied, the server stores `conversation_id = lm_studio_session_id` so bare proxy traffic still appears here (one row per completion id unless the client reuses a thread key).",
+      "Standalone LM HTTP proxy: optional `X-LM-Dash-Conversation-Id` header (8–128 chars, stripped before upstream) or JSON `dash_conversation_id` / `_lmDashConversationId` (stripped from the forwarded body). Header wins over body when both are set. Completion stats for new traffic still come from LM diagnostics log ingest, not from the proxy.",
+      "Older SQLite rows may have populated `conversation_id` from legacy proxy behaviour; `lms log` rows use fields on `llm.prediction.output` plus `metadata` when LM provides them.",
     ],
     caveats:
-      "For true multi-turn grouping through the proxy, reuse the same header or `dash_conversation_id` on every request in the thread.",
+      "For multi-turn grouping on traffic that still writes completion rows, reuse the same thread key on every request (dashboard Chat id, or LM ingest when that field is populated).",
   },
   activityModelsTable: {
     purpose:
@@ -276,10 +279,10 @@ export const help: Record<string, PanelHelpContent> = {
     purpose:
       "Heatmap grid (Sun–Sat × hour) for a selectable metric: completion tokens, runs, LM session ids, threads, or model diversity.",
     dataSource:
-      "`GET /api/analytics/calendar` (same `from` / `to` / `models` / `viaProxy` / `pathPrefix` filters as summary).",
+      "`GET /api/analytics/calendar` (same `from` / `to` / `models` / `ingestChannel` / `pathPrefix` filters as summary).",
     underTheHood: [
       "SQLite `strftime('%H')` and `strftime('%w')` on `completion_observations.ts` (UTC wall via `unixepoch`).",
-      "`n` = row count; `uniq_conversations` = COUNT(DISTINCT) of non-empty `conversation_id`; `uniq_models` = COUNT(DISTINCT) of non-empty `model`.",
+      "`uniq_conversations` = COUNT(DISTINCT) of non-empty **`COALESCE(conversation_id, lm_studio_session_id)`** (trimmed); `uniq_models` = COUNT(DISTINCT) of non-empty `model`.",
       "`uniq_lm_studio_sessions` = COUNT(DISTINCT) of non-empty `lm_studio_session_id` (from LM `response_id` or root `id` in JSON/SSE).",
     ],
   },
@@ -290,7 +293,7 @@ export const help: Record<string, PanelHelpContent> = {
       "`GET /api/analytics/calendar` field `uniq_lm_studio_sessions`.",
     underTheHood: [
       "Parsed from streamed or JSON responses: prefers `response_id` (e.g. stateful `resp_…`), else OpenAI-compat root `id` (e.g. `chatcmpl-…`).",
-      "Stored on each completion row as `lm_studio_session_id` when the dashboard proxy or chat-stream path records telemetry.",
+      "Stored on each completion row as `lm_studio_session_id` when LM diagnostics ingest captured it (or on legacy SQLite rows).",
     ],
   },
   activityCalRuns: {
@@ -304,7 +307,7 @@ export const help: Record<string, PanelHelpContent> = {
       "Distinct conversation threads (non-empty `conversation_id`) active in each slot — not a separate LM Studio “session” UUID.",
     dataSource: "`GET /api/analytics/calendar` field `uniq_conversations`.",
     underTheHood: [
-      "Populated when `conversation_id` is set (dashboard Chat, proxy `X-LM-Dash-Conversation-Id` / `dash_conversation_id`, or proxy fallback to LM completion id per request).",
+      "Populated when `conversation_id` is set (dashboard Chat, LM ingest when present, legacy proxy `X-LM-Dash-Conversation-Id` / `dash_conversation_id`, or legacy proxy fallback to LM completion id per request).",
     ],
   },
   activityCalModels: {
@@ -340,7 +343,7 @@ export const help: Record<string, PanelHelpContent> = {
     dataSource:
       "SQLite path from `DB_PATH`; retention from `METRICS_RETENTION_DAYS`.",
     underTheHood: [
-      "Sampler + proxy writers call `insertMetricSample` / `insertCompletion`.",
+      "Sampler and completion writers (dashboard chat, LM log ingest, legacy data) call `insertMetricSample` / `insertCompletion`.",
     ],
   },
   infoMeta: {
@@ -435,11 +438,12 @@ export const help: Record<string, PanelHelpContent> = {
   },
   settingsLivePreview: {
     purpose:
-      "How much live completion detail is retained for the Overview strip.",
+      "How much live completion detail is retained for the Overview strip when a feed provides parsed SSE chunks.",
     dataSource:
-      "`POST /api/settings/live-preview` → `server-prefs.json`; enforced in HTTP proxy.",
+      "`POST /api/settings/live-preview` → `server-prefs.json`; honored by `noteSseDataLineFromChunk`.",
     underTheHood: [
       "Modes: off (no in-memory live strip), metadata, redacted snippets, opt-in full stream buffer.",
+      "The HTTP proxy is pass-through and no longer feeds live activity; the strip is often empty unless another path emits chunks.",
     ],
   },
   settingsModelDefaults: {
@@ -504,12 +508,13 @@ export const help: Record<string, PanelHelpContent> = {
   },
   telemetryFieldCacheLogIngest: {
     purpose:
-      "Record MLX / LM Studio prompt-cache reuse lines from `lms log stream` into `cache_log_events` for Activity when HTTP usage omits `cached_tokens`.",
+      "Run background `lms log stream` ingest: server JSON lines into `cache_log_events` (prompt cache text), and model output JSON into `completion_observations` with `ingest_channel=lms_log` (stats from `llm.prediction.output` — LM UI, LM Link, direct clients).",
     dataSource:
       "`LM_DASH_CACHE_LOG_INGEST` in `.env` (default on); optional `cacheLogIngest` in `server-prefs.json` overrides.",
     underTheHood: [
-      "Parses NDJSON `server.log` lines for `Prompt cache: using X/Y tokens from cache`.",
-      "Disabling kills the long-running `lms` subprocess immediately.",
+      "Server stream: parses NDJSON `server.log` lines for `Prompt cache: using X/Y tokens from cache`.",
+      "Model stream: `llm.prediction.output` + `stats` object → token/TPS rows in `completion_observations` (`ingest_channel=lms_log`).",
+      "Disabling kills both long-running `lms` subprocesses immediately.",
     ],
     caveats: "Log-derived cache totals are approximate and not filtered by model/path like completion rows.",
   },
@@ -630,11 +635,11 @@ export const help: Record<string, PanelHelpContent> = {
   },
   settingsProxyDoc: {
     purpose:
-      "How LAN access, LM base URL, and the optional accounting proxy relate.",
+      "How LAN access, LM base URL, and the optional HTTP forward proxy relate.",
     dataSource: "Static guidance; live values from `GET /api/config`.",
     underTheHood: [
       "`LM_BASE_URL` is where the dashboard calls LM Studio REST.",
-      "`PROXY_ENABLED` + `PROXY_PORT` expose a forward proxy that records completions.",
+      "`PROXY_ENABLED` + `PROXY_PORT` expose a forward proxy to LM (optional `stream_options` / usage injection on eligible requests). The proxy does **not** write completion rows to SQLite — analytics use `lms log stream` ingest and dashboard chat paths.",
     ],
   },
   bottomBar: {

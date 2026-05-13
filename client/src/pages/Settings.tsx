@@ -41,9 +41,7 @@ import {
 
 type AdvancedEnvDefaults = {
   liveActivityParseStride: number;
-  proxyNonSseRecordMaxBytes: number;
-  proxySseLineCarryMaxChars: number;
-  proxySseDataJsonMaxBytes: number;
+  chatStreamSseLineCarryMaxChars: number;
 };
 
 type AdvancedPrefKey = keyof AdvancedEnvDefaults;
@@ -110,9 +108,7 @@ type Config = {
   ismcPath: string | null;
   lmsPath: string | null;
   liveActivityParseStride: number;
-  proxyNonSseRecordMaxBytes: number;
-  proxySseLineCarryMaxChars: number;
-  proxySseDataJsonMaxBytes: number;
+  chatStreamSseLineCarryMaxChars: number;
   advancedEnvDefaults: AdvancedEnvDefaults;
   advancedPrefKeys: AdvancedPrefKey[];
   logLevel: string;
@@ -207,9 +203,7 @@ export function SettingsPanel() {
   const [proxyPortDraft, setProxyPortDraft] = useState("");
   const [lmTokenDraft, setLmTokenDraft] = useState("");
   const [advStrideDraft, setAdvStrideDraft] = useState("");
-  const [advNonSseDraft, setAdvNonSseDraft] = useState("");
-  const [advSseCarryDraft, setAdvSseCarryDraft] = useState("");
-  const [advSseJsonDraft, setAdvSseJsonDraft] = useState("");
+  const [advChatStreamCarryDraft, setAdvChatStreamCarryDraft] = useState("");
 
   useEffect(() => {
     setKeyInput(getApiKey());
@@ -240,9 +234,7 @@ export function SettingsPanel() {
           : "",
     );
     setAdvStrideDraft(String(cfg.liveActivityParseStride));
-    setAdvNonSseDraft(String(cfg.proxyNonSseRecordMaxBytes));
-    setAdvSseCarryDraft(String(cfg.proxySseLineCarryMaxChars));
-    setAdvSseJsonDraft(String(cfg.proxySseDataJsonMaxBytes));
+    setAdvChatStreamCarryDraft(String(cfg.chatStreamSseLineCarryMaxChars));
   }, [cfg]);
 
   const saveKey = () => {
@@ -404,27 +396,13 @@ export function SettingsPanel() {
   const saveAdvancedSettings = async () => {
     setNote(null);
     const stride = Number(advStrideDraft);
-    const nonSse = Number(advNonSseDraft);
-    const sseCarry = Number(advSseCarryDraft);
-    const sseJson = Number(advSseJsonDraft);
+    const carry = Number(advChatStreamCarryDraft);
     if (!Number.isFinite(stride) || stride < 1 || stride > 32) {
       reportError("LIVE_ACTIVITY_PARSE_STRIDE must be 1–32.", { title: "Settings" });
       return;
     }
-    if (!Number.isFinite(nonSse) || nonSse < 4096 || nonSse > 16_777_216) {
-      reportError("PROXY_NON_SSE_RECORD_MAX_BYTES must be 4096–16777216.", {
-        title: "Settings",
-      });
-      return;
-    }
-    if (!Number.isFinite(sseCarry) || sseCarry < 4096 || sseCarry > 2_097_152) {
-      reportError("PROXY_SSE_LINE_CARRY_MAX_CHARS must be 4096–2097152.", {
-        title: "Settings",
-      });
-      return;
-    }
-    if (!Number.isFinite(sseJson) || sseJson < 256 || sseJson > 16_777_216) {
-      reportError("PROXY_SSE_DATA_JSON_MAX_BYTES must be 256–16777216.", {
+    if (!Number.isFinite(carry) || carry < 4096 || carry > 2_097_152) {
+      reportError("CHAT_STREAM_SSE_LINE_CARRY_MAX_CHARS must be 4096–2097152.", {
         title: "Settings",
       });
       return;
@@ -434,12 +412,10 @@ export function SettingsPanel() {
         method: "POST",
         json: {
           liveActivityParseStride: stride,
-          proxyNonSseRecordMaxBytes: nonSse,
-          proxySseLineCarryMaxChars: sseCarry,
-          proxySseDataJsonMaxBytes: sseJson,
+          chatStreamSseLineCarryMaxChars: carry,
         },
       });
-      setNote("Saved advanced proxy / live-activity settings to server preferences.");
+      setNote("Saved advanced live-activity / chat-stream settings to server preferences.");
       await loadCfg();
     } catch (e) {
       reportSettingsError(e);
@@ -475,9 +451,6 @@ export function SettingsPanel() {
       reportError(toErrMessage(e), { title: "Chat test" });
     }
   };
-
-  const hostHint =
-    typeof window !== "undefined" ? window.location.hostname : "this-mac";
 
   return (
     <div className="relative mx-auto w-full max-w-[1320px] px-3 pb-10 pt-2 md:px-6 md:pb-12 md:pt-4">
@@ -775,9 +748,9 @@ export function SettingsPanel() {
                     </h2>
                     <CardDescription className="mt-1 text-xs leading-relaxed sm:text-sm">
                       How much streamed completion text is kept for the Overview live
-                      strip when traffic uses the dashboard proxy. Choose Off to skip
-                      in-memory live strip updates only (completion usage rollup for the
-                      DB still runs on the proxy).
+                      strip when a feed provides parsed SSE chunks. The HTTP proxy is
+                      pass-through and does not populate this buffer. Choose Off to skip
+                      in-memory live strip updates.
                     </CardDescription>
                   </div>
                   <PanelHelp
@@ -1025,26 +998,28 @@ export function SettingsPanel() {
                       label="LM Studio HTTP proxy"
                       hint={`Environment default is ${cfg.envProxyEnabled ? "on" : "off"} on port ${cfg.envProxyPort}. Prefs override active: ${cfg.proxyEnabledOverriddenByPrefs ? "yes" : "no"}.`}
                     >
-                      <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-border/50 bg-muted/10 p-3 hover:bg-muted/20">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg border border-border/50 bg-muted/10 p-3 hover:bg-muted/20">
+                          <input
+                            type="checkbox"
+                            checked={proxyToggle}
+                            onChange={(e) => setProxyToggle(e.target.checked)}
+                            className="h-4 w-4 shrink-0 rounded border-border"
+                          />
+                          <span className="text-sm font-medium text-foreground">
+                            Enable forward proxy to LM Studio
+                          </span>
+                        </label>
                         <input
-                          type="checkbox"
-                          checked={proxyToggle}
-                          onChange={(e) => setProxyToggle(e.target.checked)}
-                          className="h-4 w-4 rounded border-border"
+                          type="number"
+                          min={1024}
+                          max={65535}
+                          placeholder="Proxy port"
+                          value={proxyPortDraft}
+                          onChange={(e) => setProxyPortDraft(e.target.value)}
+                          className={cn(inputClass, "w-32 shrink-0")}
                         />
-                        <span className="text-sm font-medium text-foreground">
-                          Enable forward proxy to LM Studio
-                        </span>
-                      </label>
-                      <input
-                        type="number"
-                        min={1024}
-                        max={65535}
-                        placeholder="Proxy port"
-                        value={proxyPortDraft}
-                        onChange={(e) => setProxyPortDraft(e.target.value)}
-                        className={cn(inputClass, "mt-2 max-w-[200px]")}
-                      />
+                      </div>
                       <div className="mt-3 flex flex-wrap gap-2">
                         <Button
                           type="button"
@@ -1117,26 +1092,22 @@ export function SettingsPanel() {
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">
-                      Proxy buffers &amp; live activity parse
+                      Live activity &amp; dashboard chat SSE
                     </h2>
                     <CardDescription className="mt-1 text-xs leading-relaxed sm:text-sm">
                       Maps to{" "}
                       <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">
                         LIVE_ACTIVITY_PARSE_STRIDE
-                      </code>
-                      ,{" "}
+                      </code>{" "}
+                      and{" "}
                       <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">
-                        PROXY_NON_SSE_RECORD_MAX_BYTES
-                      </code>
-                      ,{" "}
+                        CHAT_STREAM_SSE_LINE_CARRY_MAX_CHARS
+                      </code>{" "}
+                      (legacy env alias{" "}
                       <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">
                         PROXY_SSE_LINE_CARRY_MAX_CHARS
                       </code>
-                      ,{" "}
-                      <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">
-                        PROXY_SSE_DATA_JSON_MAX_BYTES
-                      </code>
-                      . Prefs merge over environment like telemetry.
+                      ). Prefs merge over environment like telemetry.
                     </CardDescription>
                   </div>
                 </div>
@@ -1145,17 +1116,15 @@ export function SettingsPanel() {
                 {cfg ? (
                   <>
                     <p className="text-xs text-muted-foreground">
-                      Env defaults: stride {cfg.advancedEnvDefaults.liveActivityParseStride} ·
-                      non-SSE cap {cfg.advancedEnvDefaults.proxyNonSseRecordMaxBytes} bytes · SSE
-                      carry {cfg.advancedEnvDefaults.proxySseLineCarryMaxChars} chars · SSE JSON cap{" "}
-                      {cfg.advancedEnvDefaults.proxySseDataJsonMaxBytes} bytes.
+                      Env defaults: stride {cfg.advancedEnvDefaults.liveActivityParseStride} · chat
+                      SSE line carry {cfg.advancedEnvDefaults.chatStreamSseLineCarryMaxChars} chars.
                       {cfg.advancedPrefKeys.length > 0
                         ? ` Prefs override: ${cfg.advancedPrefKeys.join(", ")}.`
                         : " No prefs override."}
                     </p>
                     <Field
                       label="LIVE_ACTIVITY_PARSE_STRIDE"
-                      hint="Parse every Nth completion SSE data line for Overview live strip (1 = all)."
+                      hint="Parse every Nth completion SSE data line when a feed supplies chunks (1 = all). HTTP proxy does not use this."
                     >
                       <input
                         type="number"
@@ -1167,41 +1136,15 @@ export function SettingsPanel() {
                       />
                     </Field>
                     <Field
-                      label="PROXY_NON_SSE_RECORD_MAX_BYTES"
-                      hint="Max bytes buffered when recording non-SSE completion JSON via proxy."
-                    >
-                      <input
-                        type="number"
-                        min={4096}
-                        max={16777216}
-                        value={advNonSseDraft}
-                        onChange={(e) => setAdvNonSseDraft(e.target.value)}
-                        className={inputClass}
-                      />
-                    </Field>
-                    <Field
-                      label="PROXY_SSE_LINE_CARRY_MAX_CHARS"
-                      hint="Max UTF-8 carry when an SSE line has no newline yet."
+                      label="CHAT_STREAM_SSE_LINE_CARRY_MAX_CHARS"
+                      hint="Max UTF-8 characters held while splitting `/api/lm/chat-stream` upstream SSE before a newline (not used by the pass-through HTTP proxy)."
                     >
                       <input
                         type="number"
                         min={4096}
                         max={2097152}
-                        value={advSseCarryDraft}
-                        onChange={(e) => setAdvSseCarryDraft(e.target.value)}
-                        className={inputClass}
-                      />
-                    </Field>
-                    <Field
-                      label="PROXY_SSE_DATA_JSON_MAX_BYTES"
-                      hint="Skip JSON.parse for a completion SSE data line when UTF-8 payload exceeds this (rollup + live strip miss that line)."
-                    >
-                      <input
-                        type="number"
-                        min={256}
-                        max={16777216}
-                        value={advSseJsonDraft}
-                        onChange={(e) => setAdvSseJsonDraft(e.target.value)}
+                        value={advChatStreamCarryDraft}
+                        onChange={(e) => setAdvChatStreamCarryDraft(e.target.value)}
                         className={inputClass}
                       />
                     </Field>
@@ -1268,8 +1211,9 @@ export function SettingsPanel() {
                     <strong className="text-foreground/90">
                       Optional proxy
                     </strong>{" "}
-                    — forwards to LM Studio and records completions for
-                    analytics.
+                    — forwards OpenAI-compatible HTTP to LM Studio (optional streaming
+                    usage rewrite). Does not record completions to SQLite; use Telemetry
+                    LM log ingest for analytics.
                   </li>
                 </ul>
                 {cfg ? (
@@ -1363,16 +1307,8 @@ export function SettingsPanel() {
                       <span className="text-foreground">{cfg.liveActivityParseStride}</span>
                     </li>
                     <li>
-                      PROXY_NON_SSE_RECORD_MAX_BYTES (effective):{" "}
-                      <span className="text-foreground">{cfg.proxyNonSseRecordMaxBytes}</span>
-                    </li>
-                    <li>
-                      PROXY_SSE_LINE_CARRY_MAX_CHARS (effective):{" "}
-                      <span className="text-foreground">{cfg.proxySseLineCarryMaxChars}</span>
-                    </li>
-                    <li>
-                      PROXY_SSE_DATA_JSON_MAX_BYTES (effective):{" "}
-                      <span className="text-foreground">{cfg.proxySseDataJsonMaxBytes}</span>
+                      CHAT_STREAM_SSE_LINE_CARRY_MAX_CHARS (effective):{" "}
+                      <span className="text-foreground">{cfg.chatStreamSseLineCarryMaxChars}</span>
                     </li>
                     <li>
                       LOG_LEVEL:{" "}
@@ -1450,17 +1386,6 @@ export function SettingsPanel() {
                       {cfg.envProxyPort})
                     </li>
                   </ul>
-                ) : null}
-                {cfg ? (
-                  <div className="rounded-lg border border-dashed border-border/60 bg-background/50 p-3">
-                    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                      Proxy base (hint)
-                    </p>
-                    <pre className="mt-2 overflow-x-auto font-mono text-[0.72rem] text-foreground">
-                      {cfg.proxyLocalUrl ??
-                        `http://${hostHint}:${cfg.proxyPort ?? "<PROXY_PORT>"}`}
-                    </pre>
-                  </div>
                 ) : null}
               </CardContent>
             </Card>

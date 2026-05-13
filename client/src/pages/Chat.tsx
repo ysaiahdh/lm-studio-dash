@@ -12,12 +12,17 @@ import { toErrMessage } from "../lib/errors";
 import { formatChartAxisTime } from "../lib/format";
 import { fetchLmsCatalogAndPs, loadedKeysFromLsPs } from "../lib/lmsLsPs";
 import { canonicalLoadedKey } from "../lib/resolveLmsModelKey";
+import {
+  extractPromptCachedTokensFromUsage,
+  extractTpsFromOpenAiStyleChunk,
+  readOpenAiNumericField,
+} from "../lib/openAiStreamMetrics";
+import { appendUtf8ChunkEmitCompleteLines, type SseUtf8LineBuffer } from "../lib/sseUtf8LineAccumulator";
 import { PanelHelp } from "../components/PanelHelp";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
-
-type ChatLine = { role: "user" | "assistant" | "system"; content: string };
+import { transcriptFromTurnSnapshots, type ChatLine } from "../lib/chatTranscriptFromSnapshots.js";
 
 type TurnMetric = {
   prompt_tokens: number;
@@ -51,58 +56,6 @@ function parseDeltaContent(payload: string): string | null {
   }
 }
 
-function readUsageNum(v: unknown): number | null {
-  if (typeof v === "number" && Number.isFinite(v)) return v;
-  if (typeof v === "string" && v.trim()) {
-    const n = Number(v);
-    return Number.isFinite(n) ? n : null;
-  }
-  return null;
-}
-
-function extractPromptCachedTokensFromUsage(
-  usageRaw: Record<string, unknown>,
-): number | null {
-  const details =
-    usageRaw.prompt_tokens_details ?? usageRaw.promptTokensDetails;
-  if (!details || typeof details !== "object") return null;
-  const d = details as Record<string, unknown>;
-  const v =
-    (typeof d.cached_tokens === "number" ? d.cached_tokens : null) ??
-    (typeof d.cachedTokens === "number" ? d.cachedTokens : null);
-  if (typeof v !== "number" || !Number.isFinite(v) || v < 0) return null;
-  return Math.floor(v);
-}
-
-function extractTpsFromOpenAiStyleChunk(
-  chunk: Record<string, unknown>,
-): number | null {
-  const tryRec = (rec: Record<string, unknown>): number | null => {
-    const keys = [
-      "tokens_per_second",
-      "tokensPerSecond",
-      "predicted_tokens_per_second",
-      "predictedTokensPerSecond",
-      "generation_tokens_per_second",
-      "throughput_tokens_per_second",
-      "tps",
-    ];
-    for (const k of keys) {
-      const v = readUsageNum(rec[k]);
-      if (v != null && v >= 0) return v;
-    }
-    return null;
-  };
-  const fromStats = tryRec((chunk.stats ?? {}) as Record<string, unknown>);
-  if (fromStats != null) return fromStats;
-  const usage = chunk.usage;
-  if (usage && typeof usage === "object") {
-    const u = tryRec(usage as Record<string, unknown>);
-    if (u != null) return u;
-  }
-  return null;
-}
-
 function parseUsage(payload: string): TurnMetric | null {
   if (!payload || payload === "[DONE]") return null;
   try {
@@ -111,7 +64,7 @@ function parseUsage(payload: string): TurnMetric | null {
     if (!usage || typeof usage !== "object") return null;
 
     const pick = (snake: string, camel: string) =>
-      readUsageNum(usage[snake]) ?? readUsageNum(usage[camel]);
+      readOpenAiNumericField(usage[snake]) ?? readOpenAiNumericField(usage[camel]);
 
     const pt = pick("prompt_tokens", "promptTokens") ?? 0;
     let ct = pick("completion_tokens", "completionTokens");
@@ -124,8 +77,8 @@ function parseUsage(payload: string): TurnMetric | null {
     const tps = extractTpsFromOpenAiStyleChunk(j);
     const prompt_cached_tokens =
       extractPromptCachedTokensFromUsage(usage) ??
-      readUsageNum(usage.prompt_cached_tokens) ??
-      readUsageNum(usage.promptCachedTokens);
+      readOpenAiNumericField(usage.prompt_cached_tokens) ??
+      readOpenAiNumericField(usage.promptCachedTokens);
 
     return {
       prompt_tokens: pt,
@@ -148,23 +101,24 @@ function formatMsDur(ms: number | null | undefined): string {
   return `${(ms / 60_000).toFixed(1)} min`;
 }
 
+/** Match default server `CHAT_STREAM_SSE_LINE_CARRY_MAX_CHARS` to bound browser memory. */
+const CHAT_CLIENT_SSE_LINE_CARRY_MAX = 262_144;
+
 async function consumeSseDataLines(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   onPayload: (payload: string) => void,
 ): Promise<void> {
   const dec = new TextDecoder();
-  let carry = "";
+  const buf: SseUtf8LineBuffer = { carry: "" };
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    carry += dec.decode(value, { stream: true });
-    const parts = carry.split("\n");
-    carry = parts.pop() ?? "";
-    for (const line of parts) {
+    const chunkUtf8 = dec.decode(value, { stream: true });
+    appendUtf8ChunkEmitCompleteLines(buf, chunkUtf8, CHAT_CLIENT_SSE_LINE_CARRY_MAX, (line) => {
       if (line.startsWith("data: ")) onPayload(line.slice(6).trim());
-    }
+    });
   }
-  if (carry.startsWith("data: ")) onPayload(carry.slice(6).trim());
+  if (buf.carry.startsWith("data: ")) onPayload(buf.carry.slice(6).trim());
 }
 
 function StatRow({ label, value }: { label: string; value: ReactNode }) {
@@ -218,35 +172,6 @@ type ChatSessionDetail = {
   turns: ChatTurnSnapshot[];
   completions: ChatCompletionRow[];
 };
-
-/** Each snapshot stores the full `messages` array sent for that turn; use the latest row only to avoid duplicates. */
-function transcriptFromTurnSnapshots(turns: ChatTurnSnapshot[]): ChatLine[] {
-  if (!turns.length) return [];
-  const last = turns[turns.length - 1];
-  const out: ChatLine[] = [];
-  try {
-    const raw = JSON.parse(last.messages_json) as unknown;
-    if (Array.isArray(raw)) {
-      for (const item of raw) {
-        if (!item || typeof item !== "object") continue;
-        const o = item as { role?: unknown; content?: unknown };
-        const role = o.role;
-        const content = typeof o.content === "string" ? o.content : "";
-        if (role === "user" || role === "assistant" || role === "system") {
-          out.push({ role, content });
-        }
-      }
-    }
-  } catch {
-    /* skip malformed */
-  }
-  out.push({
-    role: "assistant",
-    content:
-      typeof last.assistant_text === "string" ? last.assistant_text : "",
-  });
-  return out;
-}
 
 function messageBubbleClass(role: ChatLine["role"]) {
   return cn(
@@ -410,13 +335,13 @@ export default function Chat() {
     setConversationId(selectedSession.id);
     setLines(transcriptFromTurnSnapshots(sessionDetail.turns));
     setTurns(
-      sessionDetail.completions.map((c) => ({
-        prompt_tokens: c.prompt_tokens ?? 0,
-        completion_tokens: c.completion_tokens ?? 0,
-        tps: c.tps ?? null,
-        prompt_cached_tokens: c.prompt_cached_tokens ?? null,
-        time_to_first_token_ms: c.time_to_first_token_ms ?? null,
-        stream_elapsed_ms: c.stream_elapsed_ms ?? null,
+      sessionDetail.turns.map((t) => ({
+        prompt_tokens: t.prompt_tokens ?? 0,
+        completion_tokens: t.completion_tokens ?? 0,
+        tps: t.tps ?? null,
+        prompt_cached_tokens: null,
+        time_to_first_token_ms: null,
+        stream_elapsed_ms: null,
       })),
     );
     const lastModel =
@@ -636,16 +561,16 @@ export default function Chat() {
             label="About chat"
             content={{
               purpose:
-                "Proxy to a loaded model with streaming replies. Metrics here are per conversation thread: tokens, TPS, prompt-cache hits when reported, and TTFT / stream wall time.",
+                "Chat with a loaded model over streaming SSE. Per-turn metrics (tokens, TPS, cache, timing) are shown from the live stream; Activity completion stats use LM diagnostics log ingest.",
               dataSource:
                 "OpenAI-compatible SSE from LM Studio; usage on the final chunk when present. TTFT is measured client-side to the first assistant token.",
               underTheHood: [
                 "`POST /api/lm/chat-stream` forwards to LM with `stream_options.include_usage` when supported.",
-                "Rows use path `/dashboard/chat` and this thread’s `conversation_id`.",
-                "Time-to-first-token is measured in the browser (first non-empty assistant delta vs stream start); Activity uses the same value persisted from the server.",
+                "Transcript rows are stored in `chat_turn_snapshots` when you pass `conversation_id` (token fields come from the same SSE rollup).",
+                "Time-to-first-token is measured in the browser (first non-empty assistant delta vs stream start).",
                 "`prompt_tokens_details.cached_tokens` is shown when the final usage chunk includes it (often absent in LM Studio).",
-                "`GET /api/chat/sessions` lists dashboard transcript threads, LM `lm_studio_session_id` groups (including proxy fallback ids), and proxy-only `conversation_id` threads.",
-                "`GET /api/chat/session` returns transcript turns (dashboard) or completion rows (proxy / external clients).",
+                "`GET /api/chat/sessions` lists dashboard transcript threads plus LM `lm_studio_session_id` groups and external `conversation_id` threads from `lms log` completion rows.",
+                "`GET /api/chat/session` returns transcript turns for app threads, or `completion_observations` rows (`ingest_channel=lms_log`) for LM / external sessions.",
               ],
             }}
           />

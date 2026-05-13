@@ -442,9 +442,13 @@ export function TelemetrySettingsPanel({
         <CardHeader className="border-b border-border/35 bg-transparent pb-3">
           <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">Prompt cache (LM logs)</h2>
           <CardDescription className="text-xs leading-relaxed sm:text-sm">
-            Subscribes to <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">lms log stream --source server --json</code> and
-            records MLX / LM Studio cache lines into SQLite for Activity analytics when JSON usage omits{" "}
-            <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">cached_tokens</code>.
+            When enabled, runs two background streams:{" "}
+            <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">lms log stream --source server --json</code>{" "}
+            (prompt-cache lines into <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">cache_log_events</code>) and{" "}
+            <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">lms log stream --source model --json --stats</code>{" "}
+            (<code className="rounded bg-muted px-1 font-mono text-[0.7rem]">llm.prediction.output</code> stats into{" "}
+            <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">completion_observations</code> with{" "}
+            <code className="rounded bg-muted px-1 font-mono text-[0.7rem]">ingest_channel=lms_log</code> — LM UI, LM Link, direct HTTP).
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6 p-5 pt-6 sm:p-6">

@@ -474,7 +474,7 @@ export default function Overview() {
           <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.72rem]">
             {live?.mode ?? dash?.livePreviewMode ?? "—"}
           </code>{" "}
-          · from proxy stream buffer
+          · from in-memory live activity buffer
         </p>
         <div className="mt-3">
           <ActivityFeed entries={live?.entries.slice(0, 12) ?? []} />

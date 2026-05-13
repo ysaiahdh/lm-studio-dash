@@ -10,7 +10,8 @@ export type ActivityFilterPreset = {
   id: string;
   name: string;
   hours: number;
-  viaProxy: "any" | "true" | "false";
+  /** `any` (default) vs LM diagnostics-only (`lms_log`). */
+  ingestChannel?: "any" | "lms_log";
   modelsCsv: string;
   pathPrefix: string;
 };
@@ -78,13 +79,16 @@ function parsePresets(raw: unknown): ActivityFilterPreset[] {
     const id = typeof o.id === "string" ? o.id : "";
     const name = typeof o.name === "string" ? o.name : "";
     const hours = typeof o.hours === "number" ? o.hours : 24;
-    const vp = o.viaProxy;
-    const viaProxy = vp === "true" || vp === "false" ? vp : "any";
+    const ic = o.ingestChannel;
+    let ingestChannel: "any" | "lms_log" = "any";
+    if (ic === "any") ingestChannel = "any";
+    else if (ic === "lms_log") ingestChannel = "lms_log";
+    else if (ic === "proxy" || ic === "dashboard") ingestChannel = "any";
     const modelsCsv = typeof o.modelsCsv === "string" ? o.modelsCsv : "";
     const pathPrefix = typeof o.pathPrefix === "string" ? o.pathPrefix : "";
     if (!id || !name) continue;
     if (!HOUR_OPTIONS.includes(hours as (typeof HOUR_OPTIONS)[number])) continue;
-    out.push({ id, name, hours, viaProxy, modelsCsv, pathPrefix });
+    out.push({ id, name, hours, ingestChannel, modelsCsv, pathPrefix });
     if (out.length >= 12) break;
   }
   return out;

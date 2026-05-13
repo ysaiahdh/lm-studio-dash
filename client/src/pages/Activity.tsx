@@ -35,6 +35,7 @@ const PATH_PREFIX_QUICK = [
   "/v1/chat/completions",
   "/api/v0/chat/completions",
   "/v1/embeddings",
+  "lms_diagnostics/llm.prediction.output",
 ];
 
 type Tab =
@@ -44,7 +45,8 @@ type Tab =
   | "models"
   | "leaderboards"
   | "patterns"
-  | "sessions";
+  | "threads"
+  | "lm_sessions";
 
 type SummaryRow = {
   n: number;
@@ -531,8 +533,8 @@ function ActivityLeaderboardList({
     if (rows.length === 0) {
       return (
         <p className="muted empty-hint" style={{ marginTop: "0.65rem" }}>
-          No models with at least three TTFT samples in this window. TTFT is
-          recorded on SSE completions when the first output delta is detected.
+          No models with at least three TTFT samples in this window. TTFT is populated when LM
+          diagnostics log lines include stream timing for SSE-style runs.
         </p>
       );
     }
@@ -639,7 +641,7 @@ export default function Activity() {
   const { prefs } = useUiPrefs();
   const [hours, setHours] = useState<number>(prefs.activityDefaultHours);
   const [modelsCsv, setModelsCsv] = useState("");
-  const [viaProxy, setViaProxy] = useState<"any" | "true" | "false">("any");
+  const [ingestChannel, setIngestChannel] = useState<"any" | "lms_log">("any");
   const [pathPrefix, setPathPrefix] = useState("");
   const [tab, setTab] = useState<Tab>("summary");
   const [loadPending, setLoadPending] = useState(true);
@@ -704,12 +706,12 @@ export default function Activity() {
     const q = new URLSearchParams({
       from: String(range.from),
       to: String(range.to),
-      viaProxy,
+      ingestChannel,
     });
     if (modelsCsv.trim()) q.set("models", modelsCsv.trim());
     if (pathPrefix.trim()) q.set("pathPrefix", pathPrefix.trim());
     return q;
-  }, [range.from, range.to, viaProxy, modelsCsv, pathPrefix]);
+  }, [range.from, range.to, ingestChannel, modelsCsv, pathPrefix]);
 
   const load = useCallback(
     async (signal: AbortSignal) => {
@@ -960,7 +962,7 @@ export default function Activity() {
     const qs = new URLSearchParams({
       from: String(from),
       to: String(Date.now()),
-      viaProxy: "any",
+      ingestChannel: "any",
     });
     void apiFetch<{ rows: { model: string }[] }>(
       `/api/analytics/models?${qs}`,
@@ -990,7 +992,7 @@ export default function Activity() {
 
   const applyPreset = useCallback((p: ActivityFilterPreset) => {
     setHours(p.hours);
-    setViaProxy(p.viaProxy);
+    setIngestChannel(p.ingestChannel ?? "any");
     setModelsCsv(p.modelsCsv);
     setPathPrefix(p.pathPrefix);
   }, []);
@@ -1035,11 +1037,8 @@ export default function Activity() {
           <p className="activity-hero-kicker">Analytics</p>
           <h1 className="activity-hero-title">Activity</h1>
           <p className="activity-hero-sub">
-            Token traffic and model mix from completion rows this dashboard records
-            (HTTP 2xx with parsed usage).{" "}
-            <strong>At a glance</strong> and the filters below share one time window.
-            Set scope there, then open tabs for summary, throughput, trends, models,
-            leaderboards, patterns, and per-session stats.
+            Completions from LM <code className="text-xs">lms log</code> ingest (UI, LM Link, direct HTTP).
+            The window and filters below apply to every tab.
           </p>
           <span className="activity-hero-window">
             {formatActivityWindow(range.from, range.to)}
@@ -1055,8 +1054,7 @@ export default function Activity() {
             <span className="activity-glance-meta">Live roll-up</span>
           </div>
           <p className="activity-glance-lede">
-            Same roll-up as <strong>Window summary</strong> and every chart tab.
-            Tune the filters above to reslice history.
+            Same numbers as <strong>Window summary</strong>; change filters to reslice.
           </p>
         </header>
         {loadPending && !activityDerived ? (
@@ -1130,7 +1128,7 @@ export default function Activity() {
         aria-label="Chart scope and filters"
       >
         <div className="activity-scope-kicker-row">
-          <p className="activity-scope-kicker">Window & attribution</p>
+          <p className="activity-scope-kicker">Window & filters</p>
           <PanelHelp
             content={help.activityFilters}
             label="About analytics filters"
@@ -1152,18 +1150,17 @@ export default function Activity() {
                 ))}
               </select>
             </div>
-            <div className="activity-field activity-field--scope activity-field--via">
-              <label htmlFor="activity-via">Traffic path</label>
+            <div className="activity-field activity-field--scope activity-field--ingest">
+              <label htmlFor="activity-ingest">Completion source</label>
               <select
-                id="activity-via"
-                value={viaProxy}
+                id="activity-ingest"
+                value={ingestChannel}
                 onChange={(e) =>
-                  setViaProxy(e.target.value as typeof viaProxy)
+                  setIngestChannel(e.target.value as typeof ingestChannel)
                 }
               >
-                <option value="any">Any</option>
-                <option value="true">Proxy only</option>
-                <option value="false">Direct only</option>
+                <option value="any">All completion rows</option>
+                <option value="lms_log">LM diagnostics log only</option>
               </select>
             </div>
             <div className="activity-field activity-field--scope activity-field--path">
@@ -1291,7 +1288,7 @@ export default function Activity() {
                 appendFilterPreset({
                   name: name.trim(),
                   hours,
-                  viaProxy,
+                  ingestChannel,
                   modelsCsv,
                   pathPrefix,
                 });
@@ -1558,9 +1555,14 @@ export default function Activity() {
             onClick={setTabTo("patterns")}
           />
           <TabButton
-            active={tab === "sessions"}
-            label="Sessions"
-            onClick={setTabTo("sessions")}
+            active={tab === "threads"}
+            label="Threads"
+            onClick={setTabTo("threads")}
+          />
+          <TabButton
+            active={tab === "lm_sessions"}
+            label="LM sessions"
+            onClick={setTabTo("lm_sessions")}
           />
         </div>
       </div>
@@ -1645,13 +1647,13 @@ export default function Activity() {
                   purpose:
                     "Compare prompt-cache reuse from HTTP usage vs LM Studio log lines.",
                   dataSource:
-                    "`completion_observations.prompt_cached_tokens` and SQLite `cache_log_events` (from `lms log stream --json`).",
+                    "`completion_observations.prompt_cached_tokens` and SQLite `cache_log_events` (from `lms log stream --source server --json`).",
                   underTheHood: [
                     "API hit rate uses sums on rows where `prompt_cached_tokens` IS NOT NULL.",
                     "Log path uses regex on `server.log` JSON `data.content` lines only.",
                   ],
                   caveats:
-                    "Log aggregates ignore model/path/viaProxy filters. LM Studio often omits `cached_tokens` in JSON usage.",
+                    "Log aggregates ignore model/path/ingestChannel filters. LM Studio often omits `cached_tokens` in JSON usage.",
                 }}
                 label="About prompt cache metrics"
               />
@@ -1719,13 +1721,12 @@ export default function Activity() {
                 label="About daily token history"
               />
             </div>
-            <p
-              className="muted"
-              style={{ fontSize: "0.78rem", margin: "0 0 0.5rem" }}
-            >
-              UTC calendar days from observation timestamps; respects filters.
-              Label shows MM-DD (full date in tooltip).
-            </p>
+              <p
+                className="muted"
+                style={{ fontSize: "0.78rem", margin: "0 0 0.5rem" }}
+              >
+                UTC days from observation timestamps; MM-DD on axis, full date in tooltip.
+              </p>
             {dailyBars.length === 0 ? (
               <p className="muted empty-hint">
                 No observation rows in this window for the current filters.
@@ -1803,11 +1804,9 @@ export default function Activity() {
                 className="muted"
                 style={{ fontSize: "0.78rem", margin: "0.25rem 0 0" }}
               >
-                Aggregate uses the filter bar (including multi-model CSV).
-                Choosing one model issues a second request with{" "}
-                <code style={{ fontSize: "0.75rem" }}>throughputModel</code> so
-                the series is unambiguous. Avg TTFT (right axis, ms) appears when
-                buckets include streamed completions with timing.
+                Filter bar applies here; pick one model for a single-series request (
+                <code style={{ fontSize: "0.75rem" }}>throughputModel</code>). Right axis:
+                avg TTFT (ms) when buckets include SSE timing.
               </p>
             </div>
             <PanelHelp
@@ -2282,12 +2281,11 @@ export default function Activity() {
         </div>
       )}
 
-      {tab === "sessions" && (
-        <>
-          <section
-            className="surface-quiet activity-sessions-section"
-            aria-label="Per-conversation activity"
-          >
+      {tab === "threads" && (
+        <section
+          className="surface-quiet activity-sessions-section"
+          aria-label="Per-conversation activity"
+        >
             <div className="chart-title-row">
               <h3 className="activity-card-title">Per-conversation activity</h3>
               <PanelHelp
@@ -2299,18 +2297,16 @@ export default function Activity() {
               className="muted"
               style={{ fontSize: "0.78rem", margin: "0 0 0.75rem" }}
             >
-              Rows grouped by <code>conversation_id</code>: dashboard Chat threads, proxy{" "}
-              <code>X-LM-Dash-Conversation-Id</code> / JSON <code>dash_conversation_id</code>, or
-              (when unset through the proxy) the LM completion id so traffic still rolls up here.{" "}
-              <strong>LM ids</strong> counts distinct <code>lm_studio_session_id</code> values in
-              that thread.
+              By trimmed <code>conversation_id</code> when set, else <code>lm_studio_session_id</code>{" "}
+              (burst synthetic keys when LM omits ids — see help). <strong>LM ids</strong> counts
+              distinct <code>lm_studio_session_id</code> in the thread.
             </p>
             {!summary && loadPending ? (
               <p className="muted">Loading…</p>
             ) : conversationRows.length === 0 ? (
               <p className="muted empty-hint">
-                No threads in this window (or filters exclude them). Use dashboard Chat, send the
-                proxy conversation header/JSON field, or check that completions were recorded.
+                No threads match this window or your filters. Widen the range, clear filters, or
+                check telemetry ingest in Settings.
               </p>
             ) : (
               <>
@@ -2441,13 +2437,14 @@ export default function Activity() {
               </div>
               </>
             )}
-          </section>
+        </section>
+      )}
 
-          <section
-            className="surface-quiet activity-sessions-section"
-            style={{ marginTop: "1.35rem" }}
-            aria-label="LM session statistics"
-          >
+      {tab === "lm_sessions" && (
+        <section
+          className="surface-quiet activity-sessions-section"
+          aria-label="LM session statistics"
+        >
           <div className="chart-title-row">
             <h3 className="activity-card-title">Per-session activity</h3>
             <PanelHelp
@@ -2459,18 +2456,16 @@ export default function Activity() {
             className="muted"
             style={{ fontSize: "0.78rem", margin: "0 0 0.75rem" }}
           >
-            Rows grouped by LM <code>response_id</code> / root <code>id</code>{" "}
-            stored as <code>lm_studio_session_id</code>. Respects the same scope
-            filters as other charts. TTFT and stream time come from SSE paths
-            when captured; otherwise shown as —.
+            By <code>lm_studio_session_id</code> (LM ids or burst synthetics — see help). API cache
+            uses row tallies plus server cache log when stats omit them. TTFT/stream columns reflect
+            SSE timing when captured.
           </p>
           {!summary && loadPending ? (
             <p className="muted">Loading…</p>
           ) : sessionRows.length === 0 ? (
             <p className="muted empty-hint">
-              No session ids in this window (or filters exclude every row). Use
-              the dashboard proxy or Chat with streaming so completions carry an
-              LM session id.
+              No sessions match this window or your filters. Widen the range, clear filters, or
+              check that model log ingest is enabled.
             </p>
           ) : (
             <>
@@ -2485,110 +2480,109 @@ export default function Activity() {
                 style={activityTableScrollVars(activityTableVisRows)}
               >
                 <table className="data-table dense activity-session-table">
-                <thead>
-                  <tr>
-                    <th scope="col">
-                      <TableColumnHint hint={tcol.activityLmSessionIdHint}>
-                        Session id
-                      </TableColumnHint>
-                    </th>
-                    <th scope="col">
-                      <TableColumnHint hint={tcol.activityLmRowsHint}>
-                        Rows
-                      </TableColumnHint>
-                    </th>
-                    <th scope="col">
-                      <TableColumnHint hint={tcol.activityLmPromptTokHint}>
-                        Prompt tok
-                      </TableColumnHint>
-                    </th>
-                    <th scope="col">
-                      <TableColumnHint hint={tcol.activityLmOutputTokHint}>
-                        Output tok
-                      </TableColumnHint>
-                    </th>
-                    <th scope="col">
-                      <TableColumnHint hint={tcol.activityLmAvgTpsHint}>
-                        Avg TPS
-                      </TableColumnHint>
-                    </th>
-                    <th scope="col">
-                      <TableColumnHint hint={tcol.activityLmLastActivityHint}>
-                        Last activity
-                      </TableColumnHint>
-                    </th>
-                    <th scope="col">
-                      <TableColumnHint hint={tcol.activityLmWallSpanHint}>
-                        Wall span
-                      </TableColumnHint>
-                    </th>
-                    <th scope="col">
-                      <TableColumnHint hint={tcol.activityLmAvgTtftHint}>
-                        Avg TTFT
-                      </TableColumnHint>
-                    </th>
-                    <th scope="col">
-                      <TableColumnHint hint={tcol.activityLmAvgStreamHint}>
-                        Avg stream
-                      </TableColumnHint>
-                    </th>
-                    <th scope="col">
-                      <TableColumnHint hint={tcol.activityLmApiCachedHint}>
-                        API cached
-                      </TableColumnHint>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sessionRows.map((r) => {
-                    const sid = r.lm_studio_session_id;
-                    const sidShort =
-                      sid.length > 40
-                        ? `${sid.slice(0, 22)}…${sid.slice(-12)}`
-                        : sid;
-                    const avgTps = r.avg_tps;
-                    const nCached = Number(r.n_with_api_cached) || 0;
-                    const sumCached = Number(r.sum_api_cached_tokens) || 0;
-                    const cacheCell =
-                      nCached > 0
-                        ? `${sumCached.toLocaleString()} / ${Number(r.prompt_tokens).toLocaleString()} prompt (${nCached} rows)`
-                        : "—";
-                    return (
-                      <tr key={sid}>
-                        <td>
-                          <code
-                            className="activity-session-id"
-                            title={sid}
-                            style={{ fontSize: "0.72rem" }}
-                          >
-                            {sidShort}
-                          </code>
-                        </td>
-                        <td>{Number(r.n).toLocaleString()}</td>
-                        <td>{Number(r.prompt_tokens).toLocaleString()}</td>
-                        <td>{Number(r.completion_tokens).toLocaleString()}</td>
-                        <td>
-                          {avgTps != null && Number.isFinite(Number(avgTps))
-                            ? Number(avgTps).toFixed(2)
-                            : "—"}
-                        </td>
-                        <td>{formatChartAxisTime(Number(r.last_ts))}</td>
-                        <td>{formatMsDur(Number(r.wall_span_ms))}</td>
-                        <td>{formatMsDur(r.avg_ttft_ms)}</td>
-                        <td>{formatMsDur(r.avg_stream_ms)}</td>
-                        <td title="Sum of cached prompt tokens where LM reported them">
-                          {cacheCell}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                  <thead>
+                    <tr>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityLmSessionIdHint}>
+                          Session id
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityLmRowsHint}>
+                          Rows
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityLmPromptTokHint}>
+                          Prompt tok
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityLmOutputTokHint}>
+                          Output tok
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityLmAvgTpsHint}>
+                          Avg TPS
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityLmLastActivityHint}>
+                          Last activity
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityLmWallSpanHint}>
+                          Wall span
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityLmAvgTtftHint}>
+                          Avg TTFT
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityLmAvgStreamHint}>
+                          Avg stream
+                        </TableColumnHint>
+                      </th>
+                      <th scope="col">
+                        <TableColumnHint hint={tcol.activityLmApiCachedHint}>
+                          API cached
+                        </TableColumnHint>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sessionRows.map((r) => {
+                      const sid = r.lm_studio_session_id;
+                      const sidShort =
+                        sid.length > 40
+                          ? `${sid.slice(0, 22)}…${sid.slice(-12)}`
+                          : sid;
+                      const avgTps = r.avg_tps;
+                      const nCached = Number(r.n_with_api_cached) || 0;
+                      const sumCached = Number(r.sum_api_cached_tokens) || 0;
+                      const cacheCell =
+                        nCached > 0
+                          ? `${sumCached.toLocaleString()} / ${Number(r.prompt_tokens).toLocaleString()} prompt (${nCached} rows)`
+                          : "—";
+                      return (
+                        <tr key={sid}>
+                          <td>
+                            <code
+                              className="activity-session-id"
+                              title={sid}
+                              style={{ fontSize: "0.72rem" }}
+                            >
+                              {sidShort}
+                            </code>
+                          </td>
+                          <td>{Number(r.n).toLocaleString()}</td>
+                          <td>{Number(r.prompt_tokens).toLocaleString()}</td>
+                          <td>{Number(r.completion_tokens).toLocaleString()}</td>
+                          <td>
+                            {avgTps != null && Number.isFinite(Number(avgTps))
+                              ? Number(avgTps).toFixed(2)
+                              : "—"}
+                          </td>
+                          <td>{formatChartAxisTime(Number(r.last_ts))}</td>
+                          <td>{formatMsDur(Number(r.wall_span_ms))}</td>
+                          <td>{formatMsDur(r.avg_ttft_ms)}</td>
+                          <td>{formatMsDur(r.avg_stream_ms)}</td>
+                          <td title="Sum of cached prompt tokens where LM reported them">
+                            {cacheCell}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </>
           )}
         </section>
-        </>
       )}
     </div>
   );

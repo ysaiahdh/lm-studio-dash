@@ -107,7 +107,7 @@ describe("uiPrefs", () => {
     appendFilterPreset({
       name: "Test",
       hours: 6,
-      viaProxy: "any",
+      ingestChannel: "lms_log",
       modelsCsv: "a,b",
       pathPrefix: "/v1",
     });

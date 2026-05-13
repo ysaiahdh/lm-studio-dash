@@ -145,8 +145,9 @@ export default function StatusBar() {
                   </>
                 ) : (
                   <>
-                    Mean completion tokens per second from proxy-recorded runs,
-                    over <strong>1h</strong> and <strong>24h</strong> rolling
+                    Mean completion tokens per second from recorded runs in
+                    `completion_observations`, over <strong>1h</strong> and{" "}
+                    <strong>24h</strong> rolling
                     windows. When both numbers are close, recent load matches the
                     longer-window average.
                   </>

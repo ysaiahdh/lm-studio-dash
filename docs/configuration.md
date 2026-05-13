@@ -68,7 +68,7 @@ Loaded with **`dotenv`** from **`.env`** at the repo root. Schema and defaults l
 | `LM_DASH_ISMC_INTERVAL_MS` | Throttle between `ismc` fan subprocess runs (default **25000**). |
 | `LM_DASH_ISMC_PATH` | Binary override when `ismc` is not on `PATH`. |
 
-Hardware values come from subprocess stdout or HTTP JSON as implemented in **`server/src/metricsSampler.ts`** and related modules — there is no JSON sidecar for hardware.
+Hardware values come from subprocess stdout or HTTP JSON as implemented in **`server/src/metricsSampler.ts`** and related modules — there is no JSON sidecar for hardware. On **Apple Silicon**, reported **VRAM total** is the host’s **unified RAM** ceiling (stable); **VRAM used** prefers IORegistry in-use counters so the gauge does not collapse when GPU allocations shrink after unloading models.
 
 ### Minimal host and UI load
 

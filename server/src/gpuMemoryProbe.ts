@@ -116,7 +116,7 @@ export function mergeAgxGpuMemoryFromIoregPlist(root: unknown): {
   return { usedBytes, totalBytes };
 }
 
-/** Apple Silicon unified GPU memory from IORegistry (`PerformanceStatistics`, no sudo). */
+/** Apple Silicon unified GPU memory from IORegistry (`PerformanceStatistics`, no sudo). Used bytes are summed from counters; **total** is not a stable machine cap (alloc shrinks when GPU clients exit) — the sampler prefers `mem.total` for total VRAM on AS. */
 export async function sampleDarwinAgxGpuMemoryFromIoreg(): Promise<{
   usedBytes: number | null;
   totalBytes: number | null;

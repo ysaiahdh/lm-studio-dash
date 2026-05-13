@@ -67,6 +67,23 @@ describe("GET /api/dashboard/logs", () => {
   });
 });
 
+describe("GET /api/dashboard/log-storage", () => {
+  it("returns byte counts", async () => {
+    const res = await app.inject({ method: "GET", url: "/api/dashboard/log-storage" });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body) as {
+      bufferBytes: number;
+      fileBytes: number | null;
+      totalBytes: number;
+      logFileConfigured: boolean;
+    };
+    expect(Number.isFinite(body.bufferBytes)).toBe(true);
+    expect(body.bufferBytes).toBeGreaterThanOrEqual(0);
+    expect(body.totalBytes).toBe(body.bufferBytes + (body.fileBytes ?? 0));
+    expect(typeof body.logFileConfigured).toBe("boolean");
+  });
+});
+
 describe("GET /api/settings/appearance", () => {
   it("returns themeMode", async () => {
     const res = await app.inject({ method: "GET", url: "/api/settings/appearance" });

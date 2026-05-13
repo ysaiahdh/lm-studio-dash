@@ -71,6 +71,7 @@ import { getSamplerLmHealth } from "../metricsSampler.js";
 import { resolveHfModelIds } from "../hfModelCache.js";
 import { resolveHfContextBounds } from "../hfContextBounds.js";
 import { getDashboardLogsSnapshot } from "../dashboardLogBuffer.js";
+import { getDashboardLogStorageStats } from "../logStorageStats.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -117,6 +118,11 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/dashboard/logs", async (req) => {
     assertReadAuth(req);
     return { lines: getDashboardLogsSnapshot() };
+  });
+
+  app.get("/api/dashboard/log-storage", async (req) => {
+    assertReadAuth(req);
+    return getDashboardLogStorageStats();
   });
 
   app.get("/api/meta", async (req) => {
@@ -1228,11 +1234,19 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
            COUNT(*) AS turn_count,
            (SELECT model FROM completion_observations o2
             WHERE TRIM(o2.lm_studio_session_id) = TRIM(o.lm_studio_session_id)
-              AND (o2.conversation_id IS NULL OR TRIM(o2.conversation_id) = '')
+              AND (
+                o2.conversation_id IS NULL
+                OR TRIM(o2.conversation_id) = ''
+                OR TRIM(o2.conversation_id) = TRIM(o2.lm_studio_session_id)
+              )
             ORDER BY o2.ts DESC LIMIT 1) AS model
          FROM completion_observations o
-         WHERE (o.conversation_id IS NULL OR TRIM(o.conversation_id) = '')
-           AND o.lm_studio_session_id IS NOT NULL AND TRIM(o.lm_studio_session_id) != ''
+         WHERE o.lm_studio_session_id IS NOT NULL AND TRIM(o.lm_studio_session_id) != ''
+           AND (
+             o.conversation_id IS NULL
+             OR TRIM(o.conversation_id) = ''
+             OR TRIM(o.conversation_id) = TRIM(o.lm_studio_session_id)
+           )
          GROUP BY TRIM(lm_studio_session_id)`
       )
       .all() as {
@@ -1242,14 +1256,41 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       turn_count: number;
       model: string | null;
     }[];
-    const sessions = [...threads, ...lm]
+    const proxyThreads = db
+      .prepare(
+        `SELECT
+           'proxy' AS kind,
+           TRIM(conversation_id) AS id,
+           MAX(ts) AS last_ts,
+           COUNT(*) AS turn_count,
+           (SELECT model FROM completion_observations o2
+            WHERE TRIM(o2.conversation_id) = TRIM(o.conversation_id)
+            ORDER BY o2.ts DESC LIMIT 1) AS model
+         FROM completion_observations o
+         WHERE o.conversation_id IS NOT NULL
+           AND TRIM(o.conversation_id) != ''
+           AND TRIM(o.conversation_id) != TRIM(COALESCE(o.lm_studio_session_id, ''))
+           AND NOT EXISTS (
+             SELECT 1 FROM chat_turn_snapshots s
+             WHERE TRIM(s.conversation_id) = TRIM(o.conversation_id)
+           )
+         GROUP BY TRIM(conversation_id)`
+      )
+      .all() as {
+      kind: string;
+      id: string;
+      last_ts: number;
+      turn_count: number;
+      model: string | null;
+    }[];
+    const sessions = [...threads, ...lm, ...proxyThreads]
       .sort((a, b) => Number(b.last_ts) - Number(a.last_ts))
       .slice(0, limit);
     return { sessions };
   });
 
   const chatSessionDetailQuery = z.object({
-    kind: z.enum(["thread", "lm"]),
+    kind: z.enum(["thread", "lm", "proxy"]),
     id: z.string().min(1).max(2048),
   });
 
@@ -1289,13 +1330,29 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
         .all(id.trim());
       return { kind, id: id.trim(), turns, completions };
     }
+    if (kind === "proxy") {
+      const completions = db
+        .prepare(
+          `SELECT id, ts, model, prompt_tokens, completion_tokens, tps, path, conversation_id, lm_studio_session_id,
+                  stream_elapsed_ms, time_to_first_token_ms, prompt_cached_tokens
+           FROM completion_observations
+           WHERE TRIM(conversation_id) = ?
+           ORDER BY ts ASC`
+        )
+        .all(id.trim());
+      return { kind, id: id.trim(), turns: [] as unknown[], completions };
+    }
     const completions = db
       .prepare(
         `SELECT id, ts, model, prompt_tokens, completion_tokens, tps, path, conversation_id, lm_studio_session_id,
-                stream_elapsed_ms, time_to_first_token_ms
+                stream_elapsed_ms, time_to_first_token_ms, prompt_cached_tokens
          FROM completion_observations
          WHERE TRIM(lm_studio_session_id) = ?
-           AND (conversation_id IS NULL OR TRIM(conversation_id) = '')
+           AND (
+             conversation_id IS NULL
+             OR TRIM(conversation_id) = ''
+             OR TRIM(conversation_id) = TRIM(lm_studio_session_id)
+           )
          ORDER BY ts ASC`
       )
       .all(id.trim());

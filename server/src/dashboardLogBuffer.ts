@@ -23,3 +23,12 @@ export function appendDashboardLogChunk(chunk: string): void {
 export function getDashboardLogsSnapshot(): string[] {
   return lines.slice();
 }
+
+/** UTF-8 byte size of the in-memory tail (lines + partial line carry). */
+export function getDashboardLogsBufferByteLength(): number {
+  let n = Buffer.byteLength(pending, "utf8");
+  for (const line of lines) {
+    n += Buffer.byteLength(line, "utf8") + 1;
+  }
+  return n;
+}

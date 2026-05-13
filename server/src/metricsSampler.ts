@@ -385,9 +385,23 @@ export async function collectSample(): Promise<void> {
 
   if (process.platform === "darwin" && isAppleSiliconHost()) {
     const agx = await sampleDarwinAgxGpuMemoryFromIoreg();
-    if (agx.totalBytes != null && agx.totalBytes > 0) {
+    /** Unified memory: IORegistry "Alloc system memory" shrinks when apps release GPU memory; total VRAM cap should stay the physical pool (system RAM). */
+    const unifiedRamBytes =
+      typeof mem.total === "number" && Number.isFinite(mem.total) && mem.total > 0
+        ? Math.round(mem.total)
+        : null;
+    if (agx.usedBytes != null) gpuMemUsedBytes = agx.usedBytes;
+    if (unifiedRamBytes != null) {
+      gpuMemTotalBytes = unifiedRamBytes;
+    } else if (agx.totalBytes != null && agx.totalBytes > 0) {
       gpuMemTotalBytes = agx.totalBytes;
-      if (agx.usedBytes != null) gpuMemUsedBytes = agx.usedBytes;
+    }
+    if (
+      gpuMemUsedBytes != null &&
+      gpuMemTotalBytes != null &&
+      gpuMemUsedBytes > gpuMemTotalBytes
+    ) {
+      gpuMemUsedBytes = gpuMemTotalBytes;
     }
   }
 

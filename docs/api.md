@@ -1,61 +1,61 @@
 # HTTP API
 
-Ground truth for path names, query shapes, and Zod bodies is the Fastify registration in:
+Authoritative route registration lives in:
 
-- `server/src/routes/api.ts`
-- `server/src/analyticsApi.ts`
+- **`server/src/routes/api.ts`**
+- **`server/src/analyticsApi.ts`**
 
-The [openapi.yaml](openapi.yaml) file mirrors that surface for tools (codegen, Postman import, contract tests). If they disagree, **the TypeScript sources win** until the spec is corrected.
+**[openapi.yaml](openapi.yaml)** mirrors that surface for codegen, Postman, and contract tests. If spec and code disagree, **treat the TypeScript handlers as authoritative** and update **openapi.yaml** to match.
 
-## Base URL and transport
+## Base URL
 
-- Same origin as the UI when using the production layout (static + API on one port).
-- Development: Vite dev server proxies `/api` to the backend port from `.env` / `vite.config.ts`.
+- **Production-style** (static + API on one port): same origin as the UI.
+- **Development**: Vite proxies **`/api`** to the backend port from **`.env`** / **`client/vite.config.ts`**.
 
-All non-streaming JSON endpoints use **`Content-Type: application/json`** on responses unless noted.
+Non-streaming JSON responses use **`Content-Type: application/json`** unless noted.
 
 ## Authentication
 
-Two independent switches in `server/src/env.ts`:
+Two switches in **`server/src/env.ts`**:
 
 | Variable | Effect |
 |----------|--------|
-| `API_KEY` (non-empty) | Enables **`assertWriteAuth`**: mutating routes require a matching key. |
-| `REQUIRE_API_KEY_FOR_READS=true` | Enables **`assertReadAuth`**: read routes that call it require a matching key. |
+| **`API_KEY`** (non-empty) | Enables **`assertWriteAuth`**: mutating routes need a matching key. |
+| **`REQUIRE_API_KEY_FOR_READS=true`** | Enables **`assertReadAuth`** on routes that call it. |
 
-Clients may send the key as:
+Clients may send the secret as:
 
 - Header **`X-API-Key: <value>`**, or  
 - Header **`Authorization: Bearer <value>`**
 
 ### Trusted local injection
 
-For `/api` routes only, hook **`maybeInjectTrustedLocalApiKey`** (`server/src/auth.ts`) may set `X-API-Key` from the server’s `API_KEY` when the client sent none, **only if**:
+For **`/api`** only, **`maybeInjectTrustedLocalApiKey`** (`server/src/auth.ts`) may set **`X-API-Key`** from the server’s configured key when the client sent none, **only if**:
 
-- `API_KEY` is configured, and  
+- **`API_KEY`** is set, and  
 - **`X-Forwarded-For`** is absent, and  
-- TCP peer is loopback, or (if `LM_DASH_TRUST_PRIVATE_NETWORK_FOR_API_KEY=true`) a private/LAN address.
+- the TCP peer is loopback, or (when **`LM_DASH_TRUST_PRIVATE_NETWORK_FOR_API_KEY=true`**) a private/LAN address.
 
-So: **do not** put this server on the public Internet without TLS and a reverse proxy that sets `X-Forwarded-For` if you rely on that gate.
+Do **not** expose this server on the public Internet without TLS and a reverse proxy that sets **`X-Forwarded-For`** when you rely on that gate.
 
 ### Routes without read/write guards
 
 | Method | Path | Notes |
 |--------|------|--------|
-| `GET` | `/api/health` | No auth; used for liveness. |
-| `GET` | `/api/settings/appearance` | No auth; returns `{ themeMode }` for first paint. |
+| `GET` | `/api/health` | Liveness; no auth. |
+| `GET` | `/api/settings/appearance` | **`{ themeMode }`** for first paint; no auth. |
 
-All other routes in the OpenAPI document use **`assertReadAuth`** and/or **`assertWriteAuth`** as marked per operation.
+All other operations in OpenAPI use **`assertReadAuth`** and/or **`assertWriteAuth`** as marked per operation.
 
 ## Errors
 
-The Fastify error handler (`server/src/index.ts`) responds with JSON:
+The Fastify error handler (`server/src/index.ts`) returns JSON shaped like:
 
 ```json
 { "error": "<message>" }
 ```
 
-HTTP status is **`401`** for bad/missing API key, **`400`** for validation failures (often `{ "error": { … zod flatten … } }` — check the handler), **`500`** for unclassified server errors, or the upstream status for some LM proxy paths.
+Typical status codes: **`401`** missing/bad API key, **`400`** validation failures (some handlers return nested detail — inspect the response body), **`500`** unhandled server errors, or upstream status for certain LM proxy paths.
 
 ## Server-Sent Events (SSE)
 
@@ -71,8 +71,8 @@ Download and log streams use **`event:`** + **`data:`** frames. The chat stream 
 
 ## CORS
 
-Configured in `server/src/index.ts` from **`CORS_ORIGIN`** (comma-separated list or `*`).
+Configured in **`server/src/index.ts`** from **`CORS_ORIGIN`** (comma-separated list or **`*`**).
 
 ## Version metadata
 
-`GET /api/meta` returns server package version, Node version, and `process.platform` (requires read auth when `REQUIRE_API_KEY_FOR_READS` is on).
+**`GET /api/meta`** returns server package version, Node version, and **`process.platform`** (subject to read auth when **`REQUIRE_API_KEY_FOR_READS`** is on).

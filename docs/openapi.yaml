@@ -4,10 +4,12 @@ info:
   description: >-
     REST and SSE surface exposed by the Fastify server
     (server/src/routes/api.ts, server/src/analyticsApi.ts).
-    This file is maintained alongside the code; handlers are authoritative for edge cases.
+    Maintained next to the code; handlers win on edge cases until this spec is updated.
+    Human-oriented narrative: docs/api.md.
   version: 1.0.0
   license:
-    name: License terms in repository root (if present)
+    name: MIT
+    url: https://opensource.org/licenses/MIT
 
 servers:
   - url: http://127.0.0.1:8787
@@ -829,7 +831,7 @@ paths:
   /api/analytics/leaderboards:
     get:
       tags: [Analytics]
-      summary: Top-N boards by tokens and TPS
+      summary: Top-N boards by tokens, TPS, and TTFT
       parameters:
         - name: from
           in: query
@@ -922,6 +924,46 @@ paths:
         - name: pathPrefix
           in: query
           schema: { type: string }
+      responses:
+        "200":
+          description: Successful JSON response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rows:
+                    type: array
+                    items: { type: object }
+
+  /api/analytics/sessions:
+    get:
+      tags: [Analytics]
+      summary: Per LM Studio session id aggregates in a time window
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: to
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: model
+          in: query
+          schema: { type: string }
+        - name: models
+          in: query
+          schema: { type: string }
+        - name: viaProxy
+          in: query
+          schema: { type: string, enum: ["true", "false", "any"], default: any }
+        - name: pathPrefix
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 150 }
       responses:
         "200":
           description: Successful JSON response

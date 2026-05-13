@@ -16,7 +16,7 @@ endif
 PIDFILE := .lm-dash.pid
 LOGFILE := .lm-dash.log
 
-.PHONY: help env-check install build-native dev typecheck test ci up up-start logs down restart status health health-pretty clean-logs
+.PHONY: help env-check install rebuild-sqlite build-native dev typecheck test ci up up-start logs down restart status health health-pretty clean-logs
 
 .DEFAULT_GOAL := help
 
@@ -27,9 +27,8 @@ help: ## List targets
 	@echo ""
 	@echo "Vars: PORT=$(PORT)  NET_PORT=$(NET_PORT)  PIDFILE=$(PIDFILE)  LOGFILE=$(LOGFILE)"
 	@echo ""
-	@echo "Apple Silicon hardware (GPU / power / temps): install macmon —  brew install macmon"
-	@echo "  See README \"Hardware metrics (Apple Silicon)\" and .env.example (LM_DASH_MACMON_*)."
-	@echo "Fan RPM: usually needs root powermetrics SMC; see README \"Hardware metrics (Apple Silicon)\" and .env.example (LM_DASH_POWERMETRICS_*)."
+	@echo "Apple Silicon (GPU / power / temps): brew install macmon — see docs/configuration.md and .env.example (LM_DASH_MACMON_*)."
+	@echo "Fan RPM: often needs root powermetrics SMC — docs/configuration.md and .env.example (LM_DASH_POWERMETRICS_*)."
 
 env-check: ## Require .env (see .env.example)
 	@test -f .env || (echo "Missing .env — cp .env.example .env  (set API_KEY)"; exit 1)
@@ -37,6 +36,9 @@ env-check: ## Require .env (see .env.example)
 
 install: ## npm ci at repo root
 	npm ci
+
+rebuild-sqlite: ## Rebuild better-sqlite3 for current Node (use after Node upgrade if server crashes at startup)
+	npm rebuild better-sqlite3 -w server
 
 build-native: ## Build static client + server bundle
 	npm run build

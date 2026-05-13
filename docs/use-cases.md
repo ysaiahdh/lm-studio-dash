@@ -1,6 +1,6 @@
 # Use cases
 
-Each row: primary actor, goal, main touchpoints (UI route or API), persistence or side effects.
+Each row: **actor**, **goal**, **touchpoints** (UI or API), **outcome** or persistence.
 
 ```mermaid
 flowchart TB
@@ -21,22 +21,22 @@ flowchart TB
 ```
 
 | ID | Actor | Goal | Touchpoints | Outcome |
-|----|-------|------|-------------|---------|
-| UC-1 | Operator | Confirm dashboard and LM Studio are reachable | `/` (Overview), `GET /api/health` | Latest sample timestamp and LM HTTP probe status shown. |
-| UC-2 | Operator | Inspect loaded models and run `lms` load/unload | `/models`, `GET/POST /api/lms/*` | Subprocess exit codes; events in `events`. |
-| UC-3 | Operator | Pull a model from Hugging Face via `lms get` | Models → Pull, `GET /api/downloads/stream` (SSE) | Streamed stdout/stderr events; `download_finished` event. |
-| UC-4 | Analyst | View completion throughput and filters | `/activity`, `GET /api/analytics/*` | Read-only aggregates from `completion_observations`. |
-| UC-5 | Analyst | Correlate hardware with model activity | `/hardware`, `GET /api/metrics/hardware`, `GET /api/analytics/models` | Bucketed `metric_samples` joined in UI with optional `modelKey`. |
-| UC-6 | Operator | Stream LM Studio logs | `/logs`, `GET /api/lms/logs/stream` | SSE `stdout` / `stderr` events. |
-| UC-7 | Integrator | Record client completions for analytics | Optional proxy + clients pointed at proxy port | Rows in `completion_observations`; sampler unchanged. |
-| UC-8 | Operator | Lock down reads on untrusted networks | `.env` `API_KEY`, `REQUIRE_API_KEY_FOR_READS=true`, browser Settings | `X-API-Key` or `Authorization: Bearer` required on guarded routes. |
-| UC-9 | Operator | Tune sampling without redeploying env | Settings → Telemetry, `POST /api/settings/telemetry` | Patches `server-prefs.json`; sampler reads effective config. |
+|----|-------|------|---------------|---------|
+| UC-1 | Operator | Confirm dashboard and LM Studio are reachable | `/`, `GET /api/health` | Latest sample time and LM HTTP probe status visible. |
+| UC-2 | Operator | Inspect loaded models; run **`lms`** load/unload | `/models`, `GET/POST /api/lms/*` | Subprocess results; rows in **`events`**. |
+| UC-3 | Operator | Pull a model from Hugging Face via **`lms get`** | Models → Pull, `GET /api/downloads/stream` | SSE stdout/stderr; **`download_finished`** style completion. |
+| UC-4 | Analyst | Inspect completion throughput with filters | `/activity`, `GET /api/analytics/*` | Aggregates from **`completion_observations`**. |
+| UC-5 | Analyst | Correlate hardware load with model activity | `/hardware`, `GET /api/metrics/hardware`, `GET /api/analytics/models` | Bucketed **`metric_samples`** joined in UI (optional **`modelKey`**). |
+| UC-6 | Operator | Stream LM Studio logs | `/logs`, `GET /api/lms/logs/stream` | SSE **`stdout`** / **`stderr`** events. |
+| UC-7 | Integrator | Record client completions for analytics | Optional proxy; clients use proxy base URL | Rows in **`completion_observations`**; sampler unchanged. |
+| UC-8 | Operator | Require credentials on untrusted networks | `.env` **`API_KEY`**, **`REQUIRE_API_KEY_FOR_READS=true`**, Settings in UI | **`X-API-Key`** or **`Authorization: Bearer`** on guarded routes. |
+| UC-9 | Operator | Tune sampling without editing **`.env`** | Settings → Telemetry, `POST /api/settings/telemetry` | Updates **`server-prefs.json`**; sampler reads effective config. |
 
-## Preconditions common to UC-2–UC-6
+## Preconditions (UC-2–UC-6)
 
-- **`lms`** resolvable (see [configuration.md](configuration.md) `LMS_PATH`).
-- LM Studio HTTP API up if routes call LM (sampler, chat proxy, health-derived fields).
+- **`lms`** on PATH or **`LMS_PATH`** (see [configuration.md](configuration.md)).
+- LM Studio HTTP API reachable when routes call LM (sampler, chat proxy, health-adjacent fields).
 
-## Extension: UC-7 detail
+## UC-7 detail
 
-Traffic must hit the in-process proxy listener (`PROXY_ENABLED`, `PROXY_PORT`). The proxy forwards to `LM_BASE_URL` and records completions; direct LM Studio calls from clients bypass this dashboard unless they go through the proxy URL.
+Traffic must reach the in-process proxy listener (**`PROXY_ENABLED`**, **`PROXY_PORT`**). The proxy forwards to **`LM_BASE_URL`** and records completions. Clients that call LM Studio directly bypass this dashboard unless they target the proxy URL.

@@ -4,13 +4,13 @@
 
 LM Studio Dash is a **Node.js** service (**Fastify**) that:
 
-1. Serves the built **React** SPA from `client/dist` when present.
-2. Exposes **REST + SSE** under `/api/*`.
+1. Serves the built **React** SPA from **`client/dist`** when present.
+2. Exposes **REST + SSE** under **`/api/*`**.
 3. Persists time-series and completion telemetry in **SQLite** (`better-sqlite3`).
-4. Samples host and LM Studio state on a timer, optionally merges **Apple Silicon** metrics via subprocesses or HTTP (`macmon`, `powermetrics`).
+4. Samples host and LM Studio state on a timer; optionally merges **Apple Silicon** metrics via subprocesses or HTTP (`macmon`, `powermetrics`).
 5. Optionally runs an **HTTP proxy** in-process so clients can send OpenAI-compatible traffic through this host for analytics.
 
-The LM Studio application itself (GUI + local HTTP API) is an external dependency; this dashboard calls its URL (`LM_BASE_URL`, default `http://127.0.0.1:1234`) and shells out to **`lms`**.
+The LM Studio application (GUI + local HTTP API) is **external**; the dashboard calls **`LM_BASE_URL`** (default **`http://127.0.0.1:1234`**) and shells out to **`lms`**.
 
 ## High-level structure
 
@@ -64,9 +64,9 @@ sequenceDiagram
 ```
 
 - **`/api/health`** and **`GET /api/settings/appearance`** skip read/write guards (see [api.md](api.md)).
-- All other documented routes go through **`assertReadAuth`** and/or **`assertWriteAuth`** as implemented in the source.
+- Other documented routes use **`assertReadAuth`** / **`assertWriteAuth`** as implemented in source.
 
-## Persistence
+## Persistence (conceptual)
 
 ```mermaid
 erDiagram
@@ -97,18 +97,18 @@ erDiagram
   }
 ```
 
-Exact columns are defined in `server/src/db/` migrations; the diagram names the tables the UI and analytics queries assume.
+Exact columns are defined in **`server/src/db/`** migrations; the diagram names tables the UI and analytics code assume.
 
 ## Build and delivery
 
-- **Development:** Vite dev server proxies `/api` to the Fastify port (`client/vite.config.ts`).
-- **Production:** `npm run build` emits static assets into `client/dist`; Fastify registers `@fastify/static` so non-API GETs return files or `index.html` for SPA routing.
+- **Development:** Vite dev server proxies **`/api`** to the Fastify port (`client/vite.config.ts`).
+- **Production:** **`npm run build`** emits static assets into **`client/dist`**; Fastify registers **`@fastify/static`** so non-API `GET`s return files or **`index.html`** for SPA routing.
 
-## Related files (ground truth)
+## Source map
 
 | Area | Path |
 |------|------|
-| HTTP bootstrap, static, shutdown | `server/src/index.ts` |
+| HTTP bootstrap, static files, shutdown | `server/src/index.ts` |
 | Route registration | `server/src/routes/api.ts`, `server/src/analyticsApi.ts` |
 | Auth | `server/src/auth.ts` |
 | Env schema | `server/src/env.ts` |

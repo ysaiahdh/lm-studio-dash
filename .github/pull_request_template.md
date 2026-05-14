@@ -16,7 +16,7 @@
 ## Checklist
 
 - [ ] I have read [CONTRIBUTING.md](../CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md).
-- [ ] `make ci` passes locally (`typecheck` + `tests`), or the CI **Test** job is green.
+- [ ] `make ci` and `npm run build` pass locally, or the CI **Test** and **Production build** jobs are green.
 - [ ] The CI **Lint** job is green (pre-commit: file hygiene + typecheck), or `make lint` passes locally.
 - [ ] If I changed HTTP routes or API behavior, I updated **`docs/openapi.yaml`** and **`docs/api.md`** when relevant.
 - [ ] For UI changes, I verified in the browser (light/dark if applicable) and attached screenshots when layout changed.

@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Documentation: renamed `docs/BROWSER_QA.md` to `docs/manual-ui-qa.md`, trimmed duplicate screenshots from `docs/ui-overview.md`, and tightened copy across `docs/README.md` and related pages.
+
 ### Fixed
 
 ### Removed
+
+- `docs/BROWSER_QA.md` (superseded by `docs/manual-ui-qa.md`).

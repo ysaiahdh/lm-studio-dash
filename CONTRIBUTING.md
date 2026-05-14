@@ -43,14 +43,15 @@ LM Studio Dash is an **unofficial** companion around LM Studio. Changes should r
    npm start
    ```
 
-4. **Quality gates** (run before opening a PR):
+4. **Quality gates** (align with CI before you open a PR):
 
    ```bash
-   make typecheck
-   make test
+   npm run typecheck
+   npm test
+   npm run build
    ```
 
-   Fix any failures in the workspaces you touched (`server/`, `client/`).
+   If you use pre-commit locally, also run **`make lint`**. Fix failures in the workspaces you changed (`server/`, `client/`).
 
 ## Pre-commit (recommended)
 

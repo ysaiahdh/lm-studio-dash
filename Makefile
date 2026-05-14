@@ -16,7 +16,7 @@ endif
 PIDFILE := .lm-dash.pid
 LOGFILE := .lm-dash.log
 
-.PHONY: help env-check install rebuild-sqlite build-native dev typecheck test ci lint pre-commit up up-start logs down restart status health health-pretty clean-logs
+.PHONY: help env-check install rebuild-sqlite build-native dev typecheck test ci lint pre-commit up up-start run-start logs down restart status health health-pretty clean-logs
 
 .DEFAULT_GOAL := help
 
@@ -61,7 +61,6 @@ lint: ## File hygiene + typecheck via pre-commit (requires: python3 -m pip insta
 pre-commit: lint ## Alias for `make lint`
 
 up-start: env-check install build-native ## Build, install, start production server in background
-	@command -v npm >/dev/null || (echo "npm not found"; exit 1)
 	@if [ -f $(PIDFILE) ] && kill -0 $$(cat $(PIDFILE)) 2>/dev/null; then \
 	  echo "Already running (PID $$(cat $(PIDFILE))). Run: make down"; exit 1; \
 	fi
@@ -76,9 +75,16 @@ up-start: env-check install build-native ## Build, install, start production ser
 	@rm -f $(LOGFILE); touch $(LOGFILE)
 	@echo "Starting dashboard → $(LOGFILE) (NET_PORT=$(NET_PORT); override with PORT=...)"
 	@sh -c 'nohup npm start >> "$(LOGFILE)" 2>&1 & echo $$! > "$(PIDFILE)"'
-	@sleep 0.6
-	@curl -sfS "http://127.0.0.1:$(NET_PORT)/api/health" >/dev/null && echo "Health OK (port $(NET_PORT))" || \
-	  echo "Note: server may still be starting; check $(LOGFILE) or set PORT=... / .env PORT"
+	@for i in $$(seq 1 50); do \
+	  if curl -sfS "http://127.0.0.1:$(NET_PORT)/api/health" >/dev/null 2>&1; then \
+	    echo "Health OK (port $(NET_PORT))"; \
+	    exit 0; \
+	  fi; \
+	  sleep 0.2; \
+	done; \
+	echo "Note: server did not become healthy in time; check $(LOGFILE) or set PORT=... / .env PORT"
+
+run-start: up-start ## Alias for up-start
 
 up: up-start logs ## Same as up-start then follow logs (Ctrl+C stops tail only; use make down to stop server)
 

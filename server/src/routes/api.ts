@@ -2,7 +2,7 @@ import { PassThrough, Readable } from "node:stream";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { env } from "../env.js";
-import { toErrMessage } from "../errorMessage.js";
+import { toErrMessage, upstreamLmConnectionHint } from "../errorMessage.js";
 import { assertReadAuth, assertWriteAuth } from "../auth.js";
 import { getDb, insertEvent, insertChatTurnSnapshot } from "../db/index.js";
 import {
@@ -80,6 +80,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { enumerateModelRemoveCandidates } from "../modelRemovePath.js";
+import {
+  extractLmStudioOpenAiModelIds,
+  fetchLmStudioV0ModelsRaw,
+} from "../lmStudioV0Models.js";
 import { appendUtf8ChunkEmitCompleteLines, type SseUtf8LineBuffer } from "../sseUtf8LineAccumulator.js";
 import { fileURLToPath } from "node:url";
 
@@ -703,6 +707,32 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     return { ok: true, removed: realTarget };
   });
 
+  app.get("/api/lm/v0/models", async (req, reply) => {
+    assertReadAuth(req);
+    const raw = await fetchLmStudioV0ModelsRaw();
+    if (!raw.ok) {
+      reply.code(502);
+      return {
+        error: raw.text,
+        lmBaseUrl: env.LM_BASE_URL,
+        ids: [] as string[],
+      };
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw.text) as unknown;
+    } catch {
+      reply.code(502);
+      return {
+        error: "LM Studio returned non-JSON from /api/v0/models",
+        lmBaseUrl: env.LM_BASE_URL,
+        ids: [] as string[],
+      };
+    }
+    const ids = extractLmStudioOpenAiModelIds(parsed);
+    return { data: parsed, ids, lmBaseUrl: env.LM_BASE_URL };
+  });
+
   app.get("/api/lms/ls", async (req, reply) => {
     assertReadAuth(req);
     try {
@@ -1221,10 +1251,10 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       }
       return { status: res.status, body: json ?? text };
     } catch (e) {
-      const msg = toErrMessage(e);
-      insertEvent(getDb(), "http_error", { path: "chat-test", message: msg });
-      reply.code(500);
-      return { error: msg };
+      const raw = toErrMessage(e);
+      insertEvent(getDb(), "http_error", { path: "chat-test", message: raw });
+      reply.code(502);
+      return { error: upstreamLmConnectionHint(env.LM_BASE_URL, e) };
     }
   });
 
@@ -1340,7 +1370,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     if (kind === "thread") {
       const turns = db
         .prepare(
-          `SELECT id, ts, model, messages_json, assistant_text, prompt_tokens, completion_tokens, tps
+          `SELECT id, ts, model, messages_json, assistant_text, prompt_tokens, completion_tokens, tps, prompt_cached_tokens
            FROM chat_turn_snapshots WHERE conversation_id = ? ORDER BY ts ASC`
         )
         .all(id.trim()) as {
@@ -1352,6 +1382,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
         prompt_tokens: number | null;
         completion_tokens: number | null;
         tps: number | null;
+        prompt_cached_tokens: number | null;
       }[];
       return { kind, id: id.trim(), turns, completions: [] };
     }
@@ -1432,10 +1463,10 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
         body: JSON.stringify(payload),
       });
     } catch (e) {
-      const msg = toErrMessage(e);
-      insertEvent(getDb(), "http_error", { path: "chat-stream", message: msg });
+      const raw = toErrMessage(e);
+      insertEvent(getDb(), "http_error", { path: "chat-stream", message: raw });
       reply.code(502);
-      return { error: msg };
+      return { error: upstreamLmConnectionHint(env.LM_BASE_URL, e) };
     }
     const ct = upstream.headers.get("content-type") ?? "";
     if (!upstream.ok || !upstream.body) {
@@ -1494,7 +1525,6 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
         ingestSseDataLineIntoRollup(sseBuf.carry, rollup, { collectAssistant: true });
       }
       const elapsed = Date.now() - streamT0;
-      pass.end();
       const cid = conversation_id?.trim();
       if (cid && status >= 200 && status < 300) {
         try {
@@ -1508,6 +1538,11 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
               : assistantText;
           const pu = parsedUsageFromRollup(rollup);
           const merged = pu ? withFallbackStreamTps(pu, elapsed) : null;
+          const promptCached =
+            merged?.prompt_cached_tokens != null &&
+            Number.isFinite(merged.prompt_cached_tokens)
+              ? Math.max(0, Math.floor(merged.prompt_cached_tokens))
+              : null;
           insertChatTurnSnapshot(getDb(), {
             ts: Date.now(),
             conversation_id: cid,
@@ -1518,6 +1553,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
             completion_tokens: merged?.completion_tokens ?? null,
             tps:
               merged?.tps != null && Number.isFinite(merged.tps) ? merged.tps : null,
+            prompt_cached_tokens: promptCached,
           });
         } catch (e) {
           insertEvent(getDb(), "chat_turn_snapshot_failed", {
@@ -1526,6 +1562,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
           });
         }
       }
+      pass.end();
     });
     nodeIn.on("error", (err: Error) => {
       insertEvent(getDb(), "http_error", {

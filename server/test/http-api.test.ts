@@ -246,7 +246,7 @@ describe("POST /api/lm/chat-stream", () => {
     const chunk2 = {
       choices: [{ delta: {} }],
       usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
-      stats: { tokens_per_second: 42.25 },
+      stats: { tokens_per_second: 42.25, cached_prompt_tokens: 40 },
       model: "m-mock",
     };
     const sse =
@@ -291,7 +291,7 @@ describe("POST /api/lm/chat-stream", () => {
     const { getDb } = await import("../src/db/index.ts");
     const row = getDb()
       .prepare(
-        `SELECT model, conversation_id, completion_tokens, tps
+        `SELECT model, conversation_id, completion_tokens, tps, prompt_cached_tokens
          FROM chat_turn_snapshots WHERE conversation_id = ?`
       )
       .get("conv-test-123456") as
@@ -300,12 +300,14 @@ describe("POST /api/lm/chat-stream", () => {
           conversation_id: string | null;
           completion_tokens: number | null;
           tps: number | null;
+          prompt_cached_tokens: number | null;
         }
       | undefined;
     expect(row?.conversation_id).toBe("conv-test-123456");
     expect(row?.completion_tokens).toBe(2);
     expect(row?.tps).toBeCloseTo(42.25, 2);
     expect(row?.model).toBe("m-ext");
+    expect(row?.prompt_cached_tokens).toBe(40);
   });
 });
 

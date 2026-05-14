@@ -105,12 +105,13 @@ export function insertChatTurnSnapshot(
     prompt_tokens?: number | null;
     completion_tokens?: number | null;
     tps?: number | null;
+    prompt_cached_tokens?: number | null;
   }
 ): void {
   db.prepare(
     `INSERT INTO chat_turn_snapshots
-     (ts, conversation_id, model, messages_json, assistant_text, prompt_tokens, completion_tokens, tps)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+     (ts, conversation_id, model, messages_json, assistant_text, prompt_tokens, completion_tokens, tps, prompt_cached_tokens)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     row.ts,
     row.conversation_id.trim(),
@@ -119,7 +120,8 @@ export function insertChatTurnSnapshot(
     row.assistant_text,
     row.prompt_tokens ?? null,
     row.completion_tokens ?? null,
-    row.tps ?? null
+    row.tps ?? null,
+    row.prompt_cached_tokens ?? null
   );
 }
 

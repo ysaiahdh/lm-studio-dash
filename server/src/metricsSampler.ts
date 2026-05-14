@@ -4,7 +4,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { env } from "./env.js";
 import { toErrMessage } from "./errorMessage.js";
-import { effectiveLmApiToken } from "./runtimeSettings.js";
 import {
   effectiveLmPollIntervalMs,
   effectiveMetricsJsonMaxChars,
@@ -14,6 +13,7 @@ import {
 import { getDb, insertMetricSample, insertEvent, pruneOldSamples, rollupDay } from "./db/index.js";
 import { lmsLsJson, lmsPsJson } from "./lmsRunner.js";
 import { dedupeLoadedModelKeys } from "./lmsCatalogLoadedKeys.js";
+import { fetchLmStudioV0ModelsRaw } from "./lmStudioV0Models.js";
 import { isAppleSiliconHost, sampleAppleSiliconPowermetrics } from "./appleSiliconMetrics.js";
 import { sampleMacmonMetrics, emptyMacmonHardware } from "./macmonMetrics.js";
 import { sampleDarwinBatteryFlowFromIoreg } from "./darwinBatteryPower.js";
@@ -59,26 +59,6 @@ export function getSamplerLmHealth(): {
     lmPollIntervalMs: interval,
     lmApiOkLastPoll: lmSamplerCache.lmApiOk,
   };
-}
-
-async function fetchLmModelsJson(): Promise<{ ok: boolean; text: string }> {
-  const url = new URL("/api/v0/models", env.LM_BASE_URL).toString();
-  const headers: Record<string, string> = {};
-  const token = effectiveLmApiToken();
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-  try {
-    const res = await fetch(url, { headers });
-    const text = await res.text();
-    if (!res.ok) {
-      return { ok: false, text };
-    }
-    return { ok: true, text };
-  } catch (e) {
-    const msg = toErrMessage(e);
-    return { ok: false, text: msg };
-  }
 }
 
 function pickDiskPath(): string {
@@ -494,7 +474,7 @@ export async function collectSample(): Promise<void> {
       }));
 
     const lmPromise = shouldFetchModels
-      ? fetchLmModelsJson()
+      ? fetchLmStudioV0ModelsRaw()
       : Promise.resolve({
           ok: lmSamplerCache!.lmApiOk,
           text: lmSamplerCache!.modelsJson,

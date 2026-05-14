@@ -8,6 +8,7 @@ import {
 } from "./promptCacheLogCorrelation.js";
 import { enqueueCompletionWrite } from "./completionWriteQueue.js";
 import {
+  extractPromptCachedTokensFromOpenAiStyleChunk,
   extractPromptCachedTokensFromStats,
   extractPromptCachedTokensFromUsage,
   extractTpsFromOpenAiStyleChunk,
@@ -17,6 +18,7 @@ import {
 export {
   extractPromptCachedTokensFromStats,
   extractPromptCachedTokensFromUsage,
+  extractPromptCachedTokensFromOpenAiStyleChunk,
   extractTpsFromOpenAiStyleChunk,
 };
 
@@ -29,6 +31,16 @@ export type ParsedSseUsage = {
   /** From `usage.prompt_tokens_details.cached_tokens` when present. */
   prompt_cached_tokens?: number;
 };
+
+function firstChoiceRecord(
+  chunk: Record<string, unknown>,
+): Record<string, unknown> | null {
+  const ch = chunk.choices;
+  if (!Array.isArray(ch) || ch.length === 0) return null;
+  const c0 = ch[0];
+  if (!c0 || typeof c0 !== "object") return null;
+  return c0 as Record<string, unknown>;
+}
 
 /**
  * One `usage` object from Chat Completions (`prompt_tokens` / …) or Responses API
@@ -65,10 +77,9 @@ function usageObjectToParsed(
     (typeof chunk.model === "string" ? chunk.model : undefined);
   const totalOut = total != null ? total : pt + ct;
 
+  const pc = extractPromptCachedTokensFromOpenAiStyleChunk(chunk);
   const prompt_cached_tokens =
-    extractPromptCachedTokensFromUsage(u) ??
-    extractPromptCachedTokensFromStats(chunk.stats) ??
-    undefined;
+    pc != null && Number.isFinite(pc) ? Math.floor(pc) : undefined;
 
   return {
     model,
@@ -84,6 +95,11 @@ function usageObjectToParsed(
 export function extractUsageFromSseChunk(chunk: Record<string, unknown>): ParsedSseUsage | null {
   const fromRoot = usageObjectToParsed(chunk.usage, chunk);
   if (fromRoot) return fromRoot;
+  const c0 = firstChoiceRecord(chunk);
+  if (c0) {
+    const fromChoice = usageObjectToParsed(c0.usage, chunk);
+    if (fromChoice) return fromChoice;
+  }
   const resp = chunk.response;
   if (resp && typeof resp === "object") {
     const r = resp as Record<string, unknown>;

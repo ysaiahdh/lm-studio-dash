@@ -52,6 +52,60 @@ describe("extractUsageFromSseChunk", () => {
     });
     expect(row?.prompt_cached_tokens).toBe(9);
   });
+
+  it("reads cache_read_input_tokens when prompt_tokens_details is absent", () => {
+    const row = extractUsageFromSseChunk({
+      usage: {
+        prompt_tokens: 10,
+        completion_tokens: 1,
+        total_tokens: 11,
+        cache_read_input_tokens: 222,
+      },
+    });
+    expect(row?.prompt_cached_tokens).toBe(222);
+  });
+
+  it("reads input_tokens_details.cached_tokens (Responses-style usage)", () => {
+    const row = extractUsageFromSseChunk({
+      usage: {
+        input_tokens: 50,
+        output_tokens: 3,
+        total_tokens: 53,
+        input_tokens_details: { cached_tokens: 41 },
+      },
+    });
+    expect(row?.prompt_cached_tokens).toBe(41);
+  });
+
+  it("merges cache from choices[0].usage when root omits it", () => {
+    const row = extractUsageFromSseChunk({
+      usage: {
+        prompt_tokens: 117,
+        completion_tokens: 9,
+        total_tokens: 126,
+      },
+      choices: [
+        {
+          usage: {
+            prompt_tokens_details: { cached_tokens: 100 },
+          },
+        },
+      ],
+    });
+    expect(row?.prompt_cached_tokens).toBe(100);
+  });
+
+  it("merges cache from choices[0].stats when usage is on the choice", () => {
+    const row = extractUsageFromSseChunk({
+      choices: [
+        {
+          stats: { cached_prompt_tokens: 44 },
+          usage: { prompt_tokens: 5, completion_tokens: 1, total_tokens: 6 },
+        },
+      ],
+    });
+    expect(row?.prompt_cached_tokens).toBe(44);
+  });
 });
 
 describe("extractPromptCachedTokensFromStats", () => {

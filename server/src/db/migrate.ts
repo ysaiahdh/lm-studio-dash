@@ -74,6 +74,14 @@ export function migrate(db: Database.Database): void {
   ensureChatTurnSnapshots(db);
 }
 
+function chatTurnSnapshotColumnNames(db: Database.Database): Set<string> {
+  return new Set(
+    (
+      db.prepare(`PRAGMA table_info(chat_turn_snapshots)`).all() as { name: string }[]
+    ).map((r) => r.name),
+  );
+}
+
 function ensureChatTurnSnapshots(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS chat_turn_snapshots (
@@ -85,10 +93,19 @@ function ensureChatTurnSnapshots(db: Database.Database): void {
       assistant_text TEXT NOT NULL DEFAULT '',
       prompt_tokens INTEGER,
       completion_tokens INTEGER,
-      tps REAL
+      tps REAL,
+      prompt_cached_tokens INTEGER
     );
     CREATE INDEX IF NOT EXISTS idx_chat_turn_snapshots_conv_ts ON chat_turn_snapshots(conversation_id, ts);
   `);
+  let names = chatTurnSnapshotColumnNames(db);
+  const add = (col: string, decl: string) => {
+    if (!names.has(col)) {
+      db.exec(`ALTER TABLE chat_turn_snapshots ADD COLUMN ${col} ${decl}`);
+      names.add(col);
+    }
+  };
+  add("prompt_cached_tokens", "INTEGER");
 }
 
 function columnNames(db: Database.Database): Set<string> {

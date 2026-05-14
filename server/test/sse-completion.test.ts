@@ -86,6 +86,27 @@ describe("extractUsageFromSseChunk", () => {
       total_tokens: 7,
     });
   });
+
+  it("reads usage from choices[0] when root usage is absent", () => {
+    expect(
+      extractUsageFromSseChunk({
+        choices: [
+          {
+            finish_reason: "stop",
+            usage: {
+              prompt_tokens: 10,
+              completion_tokens: 5,
+              total_tokens: 15,
+            },
+          },
+        ],
+      }),
+    ).toMatchObject({
+      prompt_tokens: 10,
+      completion_tokens: 5,
+      total_tokens: 15,
+    });
+  });
 });
 
 describe("extractTpsFromOpenAiStyleChunk", () => {
@@ -96,6 +117,14 @@ describe("extractTpsFromOpenAiStyleChunk", () => {
         stats: { predicted_tokens_per_second: 88.5 },
       })
     ).toBe(88.5);
+  });
+
+  it("reads tokens_per_second from choices[0].stats", () => {
+    expect(
+      extractTpsFromOpenAiStyleChunk({
+        choices: [{ stats: { tokens_per_second: 120 } }],
+      }),
+    ).toBe(120);
   });
 });
 

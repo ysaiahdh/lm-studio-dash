@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { env } from "./env.js";
 import { effectiveLmsPsCacheMs } from "./effectiveTelemetry.js";
+import { formatLmsNonZeroExitMessage } from "./lmsCliErrorMessage.js";
 
 export type LmsSpawnResult = {
   code: number | null;
@@ -14,10 +15,10 @@ export type LmsSpawnResult = {
 const DEFAULT_TIMEOUT_MS = 120_000;
 const SHORT_TIMEOUT_MS = 60_000;
 
-/** Well-known install dirs (LM Studio has used more than one layout). */
+/** Well-known install dirs (prefer app bundle under ~/.lmstudio before ~/.cache). */
 const LMS_HOME_REL = [
-  [".cache", "lm-studio", "bin", "lms"],
   [".lmstudio", "bin", "lms"],
+  [".cache", "lm-studio", "bin", "lms"],
 ] as const;
 
 function resolveMaybeHome(p: string): string {
@@ -36,7 +37,7 @@ function isExistingFile(p: string): boolean {
 function spawnLmsError(bin: string, err: NodeJS.ErrnoException): Error {
   if (err.code === "ENOENT") {
     const home = os.homedir();
-    const hint = `Install LM Studio and the CLI, then set LMS_PATH to a real file (try ${path.join(home, ".cache", "lm-studio", "bin", "lms")} or ${path.join(home, ".lmstudio", "bin", "lms")}) or run "lms bootstrap" so your shell PATH includes lms. GUI launches often have a minimal PATH.`;
+    const hint = `Install LM Studio and the CLI, then set LMS_PATH to a real file (try ${path.join(home, ".lmstudio", "bin", "lms")} or ${path.join(home, ".cache", "lm-studio", "bin", "lms")}) or run "lms bootstrap" so your shell PATH includes lms. GUI launches often have a minimal PATH.`;
     return new Error(`Cannot run lms (ENOENT): nothing found at "${bin}". ${hint}`);
   }
   return err;
@@ -105,9 +106,7 @@ export function runLms(
 export async function lmsJson(args: string[]): Promise<unknown> {
   const res = await runLms(args, { timeoutMs: SHORT_TIMEOUT_MS });
   if (res.code !== 0) {
-    throw new Error(
-      `lms exited ${res.code}: ${args.join(" ")}\n${res.stderr || res.stdout}`
-    );
+    throw new Error(formatLmsNonZeroExitMessage(args, res));
   }
   const text = res.stdout.trim();
   if (!text) return null;

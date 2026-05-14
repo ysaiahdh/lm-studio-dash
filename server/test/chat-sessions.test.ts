@@ -103,6 +103,29 @@ describe("GET /api/chat/sessions", () => {
     expect(body.sessions.some((s) => s.kind === "proxy" && s.id === cid)).toBe(false);
     expect(body.sessions.some((s) => s.kind === "thread" && s.id === cid)).toBe(true);
   });
+
+  it("returns prompt_cached_tokens on thread turns when stored", async () => {
+    const { getDb, insertChatTurnSnapshot } = await import("../src/db/index.ts");
+    const cid = `thread-cache-${Date.now()}-abcdefgh`;
+    insertChatTurnSnapshot(getDb(), {
+      ts: Date.now(),
+      conversation_id: cid,
+      model: "m",
+      messages_json: "[]",
+      assistant_text: "ok",
+      prompt_tokens: 100,
+      completion_tokens: 1,
+      tps: 10,
+      prompt_cached_tokens: 50,
+    });
+    const q = new URLSearchParams({ kind: "thread", id: cid });
+    const res = await app.inject({ method: "GET", url: `/api/chat/session?${q}` });
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body) as {
+      turns: { prompt_cached_tokens: number | null }[];
+    };
+    expect(body.turns[0]?.prompt_cached_tokens).toBe(50);
+  });
 });
 
 describe("GET /api/chat/session", () => {

@@ -25,7 +25,7 @@ import { useVisibilityIntervalPoll } from "../lib/useVisibilityIntervalPoll";
 
 function MobileNavLogStorage() {
   const [label, setLabel] = useState("—");
-  const [title, setTitle] = useState("Dashboard log storage");
+  const [title, setTitle] = useState("Log storage");
   const tick = useCallback(async (signal: AbortSignal) => {
     try {
       const r = await apiFetch<{
@@ -37,13 +37,13 @@ function MobileNavLogStorage() {
       if (signal.aborted) return;
       setLabel(formatBytesShort(r.totalBytes));
       const parts = [
-        `Total ${formatBytesShort(r.totalBytes)}`,
-        `Memory tail ${formatBytesShort(r.bufferBytes)}`,
+        formatBytesShort(r.totalBytes),
+        `tail ${formatBytesShort(r.bufferBytes)}`,
         r.logFileConfigured
           ? r.fileBytes != null
-            ? `Log file ${formatBytesShort(r.fileBytes)}`
-            : "Log file not created yet"
-          : "No LOG_FILE (memory tail only)",
+            ? `file ${formatBytesShort(r.fileBytes)}`
+            : "file pending"
+          : "no LOG_FILE",
       ];
       setTitle(parts.join(" · "));
     } catch {
@@ -289,7 +289,7 @@ export default function Layout() {
         >
           <SheetTitle className="sr-only">Settings</SheetTitle>
           <SheetDescription className="sr-only">
-            Appearance, API access, server and network options, telemetry, and tools.
+            Theme, API key, server, network, telemetry, and tools.
           </SheetDescription>
           <Suspense
             fallback={

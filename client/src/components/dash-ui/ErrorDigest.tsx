@@ -69,7 +69,7 @@ function formatDetail(p: Record<string, unknown> | null): string {
 
 export function ErrorDigest({ items }: { items: ErrorDigestItem[] }) {
   if (!items.length) {
-    return <p className="text-sm text-muted-foreground">None in the last 24h.</p>;
+    return <p className="text-sm text-muted-foreground">No errors in the last 24h.</p>;
   }
   return (
     <div className="mt-2 max-h-[min(38vh,15rem)] overflow-y-auto overscroll-y-contain pr-1">
@@ -96,7 +96,7 @@ export function ErrorDigest({ items }: { items: ErrorDigestItem[] }) {
                     {detail}
                   </p>
                 ) : (
-                  <p className="text-xs italic text-muted-foreground/80">No detail recorded for this event.</p>
+                  <p className="text-xs italic text-muted-foreground/80">No extra detail on this event.</p>
                 )}
               </div>
             </li>

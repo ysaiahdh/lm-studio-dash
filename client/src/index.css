@@ -1,5 +1,10 @@
 /* LM Studio Dash — premium console (html[data-theme="light"|"dark"]) */
 
+/*
+ * Token split (globals.css loads first): semantic `--bg`, `--text`, `--chart-*`, mesh, density → theme layer + charts/SVG.
+ * JSX chrome → Tailwind utilities from shadcn tokens (`border-border`, `bg-muted`, `text-foreground`).
+ */
+
 :root {
   --font-sans: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
   --font-display:
@@ -233,14 +238,12 @@ a:hover {
   margin-left: 0.25rem;
 }
 .panel-help-btn {
-  width: 1.35rem;
-  height: 1.35rem;
+  width: 1.45rem;
+  height: 1.45rem;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--input-bg);
   color: var(--muted);
-  font-size: 0.72rem;
-  font-weight: 800;
   cursor: help;
   line-height: 1;
   padding: 0;
@@ -451,9 +454,70 @@ html[data-theme="light"] .card::before {
 }
 
 .overview-bento {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   gap: var(--density-bento-gap);
+}
+
+/* Instrument lab: faint grid + first-paint stagger on pulse tiles (respect reduce-motion on html). */
+.overview-bento::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: 1.25rem;
+  opacity: 0.55;
+  background-image:
+    linear-gradient(var(--chart-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--chart-grid) 1px, transparent 1px),
+    radial-gradient(
+      80% 55% at 50% -5%,
+      color-mix(in srgb, var(--accent) 8%, transparent),
+      transparent 62%
+    );
+  background-size:
+    22px 22px,
+    22px 22px,
+    auto;
+  mask-image: linear-gradient(to bottom, black 0%, black 55%, transparent 100%);
+}
+
+@keyframes overview-tile-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion="1"]) .overview-pulse-strip > * {
+    animation: overview-tile-in 0.44s var(--ease-out) backwards;
+  }
+  html:not([data-reduce-motion="1"]) .overview-pulse-strip > *:nth-child(1) {
+    animation-delay: 0.02s;
+  }
+  html:not([data-reduce-motion="1"]) .overview-pulse-strip > *:nth-child(2) {
+    animation-delay: 0.06s;
+  }
+  html:not([data-reduce-motion="1"]) .overview-pulse-strip > *:nth-child(3) {
+    animation-delay: 0.1s;
+  }
+  html:not([data-reduce-motion="1"]) .overview-pulse-strip > *:nth-child(4) {
+    animation-delay: 0.14s;
+  }
+  html:not([data-reduce-motion="1"]) .overview-pulse-strip > *:nth-child(5) {
+    animation-delay: 0.18s;
+  }
+  html:not([data-reduce-motion="1"]) .overview-pulse-strip > *:nth-child(6) {
+    animation-delay: 0.22s;
+  }
 }
 .bento-row {
   display: grid;
@@ -999,6 +1063,163 @@ html[data-theme="light"] .card::before {
   color: var(--muted);
 }
 
+.activity-hero-body {
+  margin-top: 1.1rem;
+  padding-top: 1.1rem;
+  border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  display: grid;
+  gap: 1rem;
+}
+
+.activity-hero-body--loading .activity-hero-stat-grid {
+  opacity: 0.72;
+}
+
+@media (min-width: 960px) {
+  .activity-hero-body {
+    grid-template-columns: 1fr minmax(200px, 34%);
+    align-items: start;
+  }
+  .activity-hero-stat-grid {
+    grid-column: 1;
+  }
+  .activity-hero-spark-host {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .activity-hero-details {
+    grid-column: 1 / -1;
+  }
+}
+
+.activity-hero-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 0.65rem 1rem;
+}
+
+.activity-hero-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.activity-hero-stat-label {
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.activity-hero-stat-value {
+  font-size: 1.06rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  line-height: 1.12;
+}
+
+.activity-hero-stat-meta {
+  font-size: 0.68rem;
+  color: var(--text-secondary);
+  line-height: 1.32;
+}
+
+.activity-hero-spark-host {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-height: 6.5rem;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  padding: 0.45rem 0.55rem 0.3rem;
+  background: color-mix(in srgb, var(--panel-solid) 88%, transparent);
+}
+
+.activity-hero-spark-label {
+  font-size: 0.7rem;
+}
+
+.activity-hero-details.activity-summary-details {
+  margin-top: 0;
+}
+
+.activity-hero-details-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.35rem;
+}
+
+.activity-overview-grid {
+  display: grid;
+  gap: 1rem;
+}
+
+@media (min-width: 1024px) {
+  .activity-overview-grid {
+    grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.35fr);
+    align-items: stretch;
+  }
+}
+
+.activity-overview-pane {
+  align-self: start;
+}
+
+.activity-overview-chart {
+  min-height: 0;
+}
+
+.activity-dek {
+  margin: 0 0 1rem;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  max-width: 72ch;
+}
+
+.activity-subtab-bar {
+  margin-bottom: 0.5rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .activity-hero-stat {
+    animation: activity-hero-in 0.45s var(--ease-out) both;
+  }
+  .activity-hero-stat:nth-child(1) {
+    animation-delay: 0.02s;
+  }
+  .activity-hero-stat:nth-child(2) {
+    animation-delay: 0.05s;
+  }
+  .activity-hero-stat:nth-child(3) {
+    animation-delay: 0.08s;
+  }
+  .activity-hero-stat:nth-child(4) {
+    animation-delay: 0.11s;
+  }
+  .activity-hero-stat:nth-child(5) {
+    animation-delay: 0.14s;
+  }
+  .activity-hero-stat:nth-child(6) {
+    animation-delay: 0.17s;
+  }
+}
+
+@keyframes activity-hero-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 .activity-kpi-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1487,8 +1708,8 @@ html[data-theme="light"] .card::before {
   border-color: color-mix(in srgb, var(--border) 88%, transparent);
   background: color-mix(in srgb, var(--panel-solid) 55%, var(--bg-soft));
   box-shadow:
-    0 1px 0 color-mix(in srgb, var(--text) 5%, transparent) inset,
-    0 12px 36px -18px color-mix(in srgb, var(--text) 14%, transparent);
+    0 1px 0 color-mix(in srgb, var(--text) 4%, transparent) inset,
+    0 10px 28px -20px color-mix(in srgb, var(--text) 12%, transparent);
 }
 
 .models-hub-row--loaded .models-hub-row-body {
@@ -1546,6 +1767,70 @@ html[data-theme="light"] .card::before {
   flex-direction: column;
   gap: 0.4rem;
 }
+
+/* Hub metadata: single scan line, no nested card */
+.models-hub-hf-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.65rem;
+  max-width: 100%;
+}
+.models-hub-hf-strip-id {
+  font-size: 0.74rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--accent);
+  text-decoration: none;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.models-hub-hf-strip-id:hover {
+  text-decoration: underline;
+}
+.models-hub-hf-strip-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.55rem;
+  font-size: 0.66rem;
+  color: var(--muted);
+}
+.models-hub-hf-strip-chip {
+  padding: 0.08rem 0.38rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.models-hub-list--library {
+  gap: 0;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  background: color-mix(in srgb, var(--panel-solid) 35%, var(--bg));
+}
+.models-hub-row--library {
+  border-radius: 0;
+  border: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+  background: transparent;
+  box-shadow: none;
+  padding: 0.6rem 0.85rem;
+}
+.models-hub-list--library .models-hub-row--library:last-child {
+  border-bottom: none;
+}
+
+.models-hub-raw-details summary {
+  border-radius: 12px 12px 0 0;
+}
+.models-hub-raw-details[open] summary {
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
+}
+
 .models-hf-card {
   border-radius: 10px;
   border: 1px solid var(--border-subtle);

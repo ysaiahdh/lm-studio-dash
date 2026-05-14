@@ -113,6 +113,48 @@ function hfCardSummary(meta: unknown): {
   return { title: id, pipeline, likes, downloads };
 }
 
+/** One Hub id + optional stats — avoids nested mini-card + duplicate Hub links */
+function HfHubMetaStrip({
+  repoFromPath,
+  hf,
+}: {
+  repoFromPath: string | null;
+  hf: unknown;
+}) {
+  const sum = hfCardSummary(hf);
+  const id = repoFromPath ?? sum?.title ?? null;
+  if (!id) return null;
+  const href = hfHubModelUrl(repoFromPath ?? sum?.title ?? id);
+  return (
+    <div className="models-hub-hf-strip">
+      <a
+        className="models-hub-hf-strip-id"
+        href={href}
+        title={id}
+        target="_blank"
+        rel="noreferrer"
+      >
+        {id}
+      </a>
+      {sum ? (
+        <span className="models-hub-hf-strip-meta">
+          {sum.pipeline ? (
+            <span className="models-hub-hf-strip-chip">{sum.pipeline}</span>
+          ) : null}
+          {sum.likes != null ? (
+            <span className="models-hub-hf-strip-chip">
+              {sum.likes.toLocaleString()} likes
+            </span>
+          ) : null}
+          {sum.downloads ? (
+            <span className="models-hub-hf-strip-chip">{sum.downloads} dl</span>
+          ) : null}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 function parseTab(raw: string | null): Tab {
   const t = (raw ?? "loaded").toLowerCase();
   if (t === "library" || t === "advanced" || t === "pull") return t;
@@ -206,7 +248,6 @@ export default function Models() {
   const [ps, setPs] = useState<unknown>(null);
   const [cfg, setCfg] = useState<ServerConfig | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
-  const [showRaw, setShowRaw] = useState(false);
   const [libQuery, setLibQuery] = useState("");
   const [hfById, setHfById] = useState<Record<string, unknown>>({});
   const [hfErr, setHfErr] = useState<string | null>(null);
@@ -497,6 +538,10 @@ export default function Models() {
   }, [tab, filteredLibrary, loadedKeys, hfRepoForLoadedKey]);
 
   const pretty = useMemo(() => JSON.stringify({ ls, ps }, null, 2), [ls, ps]);
+  const rawJsonBytes = useMemo(
+    () => new globalThis.Blob([pretty]).size,
+    [pretty],
+  );
 
   const pushRecent = async (modelKey: string) => {
     const cur = cfg?.recentModelKeys ?? [];
@@ -763,16 +808,11 @@ export default function Models() {
           <h2 className="font-display text-lg font-bold tracking-tight text-foreground md:text-xl">
             Models
           </h2>
-          <p className="mt-1 w-full text-pretty text-sm leading-relaxed text-muted-foreground">
-            Loaded models, disk inventory, Hugging Face pulls, and load helpers via{" "}
-            <code className="rounded bg-muted px-1 py-0.5 text-[0.75rem]">
-              lms ps
-            </code>
-            ,{" "}
-            <code className="rounded bg-muted px-1 py-0.5 text-[0.75rem]">
-              lms ls
-            </code>
-            , plus server-side directory scans.
+          <p className="mt-1 w-full text-pretty text-sm leading-relaxed text-foreground/70">
+            Loaded models, disk inventory, HF pulls, and <code className="rounded bg-muted px-1 py-0.5 text-[0.75rem]">lms</code> helpers (
+            <code className="rounded bg-muted px-1 py-0.5 text-[0.75rem]">ps</code>,{" "}
+            <code className="rounded bg-muted px-1 py-0.5 text-[0.75rem]">ls</code>
+            ) plus server scans.
           </p>
         </div>
         <Button
@@ -800,7 +840,7 @@ export default function Models() {
                 On disk ({diskPathsDeduped.length})
               </TabsTrigger>
               <TabsTrigger value="advanced" className="text-xs sm:text-sm">
-                Load & tools
+                Load
               </TabsTrigger>
               <TabsTrigger value="pull" className="text-xs sm:text-sm">
                 Pull model
@@ -816,7 +856,7 @@ export default function Models() {
                 heading="h3"
                 title="Loaded in LM Studio"
                 helpContent={invHelp}
-                helpLabel="About loaded models"
+                helpLabel="Loaded models"
                 actions={
                   loadedKeys.length > 0 ? (
                     <button
@@ -836,18 +876,14 @@ export default function Models() {
                     </p>
                   ) : null}
                   {loadedKeys.length > 0 ? (
-            <p className="muted m-0 text-[0.78rem]">
-                      Use <strong>Model id</strong> for tools like Codex{" "}
-                      <code>/model</code>. Context length comes from <LmsPsCmd /> when the JSON
-                      includes it; otherwise context copy actions stay disabled.
-                      The Hugging Face repo id is guessed from the model key and on-disk path.
-                      Running configuration is the matching <LmsPsCmd /> entry when found.
+            <p className="muted m-0 text-[0.78rem] text-foreground/72">
+                      Use <strong>Model id</strong> for tools like Codex <code>/model</code>. Context from{" "}
+                      <LmsPsCmd /> when present; otherwise context copy stays off. HF repo id is guessed from key/path.
                     </p>
                   ) : null}
                   {loadedKeys.length === 0 ? (
-                    <p className="muted text-sm">
-                      Nothing reported from <LmsPsCmd />. Load a model from{" "}
-                      <strong>On disk</strong> or <strong>Load &amp; tools</strong>.
+                    <p className="muted text-sm text-foreground/72">
+                      Nothing from <LmsPsCmd />. Load from <strong>On disk</strong> or <strong>Load</strong>.
                     </p>
                   ) : (
                     <ul className="models-hub-list models-hub-list--loaded-models">
@@ -855,7 +891,6 @@ export default function Models() {
                         const ctx = loadedContextByKey.get(k) ?? null;
                         const repo = hfRepoForLoadedKey(k);
                         const hf = repo ? hfById[repo] : undefined;
-                        const hfSum = hfCardSummary(hf);
                         const running = loadedRunningByKey.get(k) ?? null;
                         let runningJson = "";
                         if (running) {
@@ -876,65 +911,24 @@ export default function Models() {
                                 {k}
                               </code>
                               {ctx != null ? (
-                                <p className="muted m-0 text-[0.72rem] leading-snug">
-                                  Context (from <LmsPsCmd />):{" "}
-                                  {ctx.toLocaleString()} tokens
+                                <p className="muted m-0 text-[0.72rem] leading-snug text-foreground/72">
+                                  Context (<LmsPsCmd />): {ctx.toLocaleString()} tok
                                 </p>
                               ) : null}
-                              {repo ? (
-                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.72rem]">
-                                  <a
-                                    className="models-hf-card-link shrink-0"
-                                    href={hfHubModelUrl(repo)}
-                                    title={repo}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                  >
-                                    Hub model card
-                                  </a>
-                                </div>
-                              ) : null}
-                              {hfSum ? (
-                                <div className="models-hf-card">
-                                  <div className="models-hf-card-title">
-                                    {hfSum.title}
-                                  </div>
-                                  <div className="models-hf-card-meta">
-                                    {hfSum.pipeline && (
-                                      <span>{hfSum.pipeline}</span>
-                                    )}
-                                    {hfSum.likes != null && (
-                                      <span>
-                                        {hfSum.likes.toLocaleString()} likes
-                                      </span>
-                                    )}
-                                    {hfSum.downloads && (
-                                      <span>{hfSum.downloads} dl</span>
-                                    )}
-                                  </div>
-                                  <a
-                                    className="models-hf-card-link"
-                                    href={hfHubModelUrl(repo ?? hfSum.title)}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                  >
-                                    Open on Hugging Face
-                                  </a>
-                                </div>
+                              {repo || hf ? (
+                                <HfHubMetaStrip repoFromPath={repo} hf={hf} />
                               ) : null}
                               <details className="models-hub-details mt-1 rounded-lg border border-border/30 bg-muted/[0.05] p-2.5 text-left shadow-none">
-                                <summary className="cursor-pointer select-none text-[0.72rem] font-medium text-muted-foreground transition-colors hover:text-foreground">
-                                  Running configuration (<LmsPsCmd />)
+                                <summary className="cursor-pointer select-none text-[0.72rem] font-medium text-foreground/75 transition-colors hover:text-foreground">
+                                  Running config (<LmsPsCmd />)
                                 </summary>
                                 {running ? (
                                   <pre className="mt-2 max-h-[min(50vh,420px)] overflow-auto whitespace-pre-wrap break-all rounded-md border border-border/25 bg-background/70 p-2.5 font-mono text-[0.68rem] leading-relaxed text-foreground">
                                     {runningJson}
                                   </pre>
                                 ) : (
-                                  <p className="muted mt-2 m-0 text-[0.7rem] leading-snug">
-                                    No matching object in <LmsPsCmd /> JSON for
-                                    this model (shape varies by LM Studio
-                                    version).
+                                  <p className="muted mt-2 m-0 text-[0.7rem] leading-snug text-foreground/72">
+                                    No <LmsPsCmd /> object for this model (JSON shape varies by LM Studio version).
                                   </p>
                                 )}
                               </details>
@@ -1022,9 +1016,9 @@ export default function Models() {
             <TabsContent value="library" className="mt-0 outline-none">
               <PageSection
                 heading="h3"
-                title="On disk (from ls JSON)"
+                title="On disk"
                 helpContent={invHelp}
-                helpLabel="About library"
+                helpLabel="Disk library"
               >
                 <TonedPanel className="space-y-2">
                   <label className="block text-sm">
@@ -1037,10 +1031,8 @@ export default function Models() {
                     />
                   </label>
                 </TonedPanel>
-                <p className="muted mt-3 text-[0.78rem]">
-                  When both <code>…/name</code> and <code>…/name@4bit</code>{" "}
-                  exist, only the <code>@…</code> path is shown — that is
-                  usually what <code>lms load</code> expects.
+                <p className="muted mt-3 text-[0.78rem] text-foreground/72">
+                  If <code>…/name</code> and <code>…/name@quant</code> both exist, only the <code>@…</code> path is listed (what <code>lms load</code> usually wants).
                 </p>
                 {hfErr && (
                   <p className="muted mt-2 text-[0.82rem]">
@@ -1050,14 +1042,13 @@ export default function Models() {
                 {filteredLibrary.length === 0 ? (
                   <p className="muted mt-3 text-sm">No paths match.</p>
                 ) : (
-                  <ul className="models-hub-list mt-3">
+                  <ul className="models-hub-list models-hub-list--library mt-1">
                     {filteredLibrary.map((p) => {
                       const loaded = pathLooksLoaded(p, loadedKeys);
                       const repo = guessHfRepoIdFromPath(p);
                       const hf = repo ? hfById[repo] : undefined;
-                      const hfSum = hfCardSummary(hf);
                       return (
-                        <li key={p} className="models-hub-row">
+                        <li key={p} className="models-hub-row models-hub-row--library">
                           <div className="models-hub-row-stack">
                             <div>
                               {loaded && (
@@ -1069,47 +1060,9 @@ export default function Models() {
                                   : p}
                               </code>
                             </div>
-                            {repo && (
-                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.72rem]">
-                                <a
-                                  className="models-hf-card-link shrink-0"
-                                  href={hfHubModelUrl(repo)}
-                                  title={repo}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                >
-                                  Hub model card
-                                </a>
-                              </div>
-                            )}
-                            {hfSum && (
-                              <div className="models-hf-card">
-                                <div className="models-hf-card-title">
-                                  {hfSum.title}
-                                </div>
-                                <div className="models-hf-card-meta">
-                                  {hfSum.pipeline && (
-                                    <span>{hfSum.pipeline}</span>
-                                  )}
-                                  {hfSum.likes != null && (
-                                    <span>
-                                      {hfSum.likes.toLocaleString()} likes
-                                    </span>
-                                  )}
-                                  {hfSum.downloads && (
-                                    <span>{hfSum.downloads} dl</span>
-                                  )}
-                                </div>
-                                <a
-                                  className="models-hf-card-link"
-                                  href={hfHubModelUrl(repo ?? hfSum.title)}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                >
-                                  Open on Hugging Face
-                                </a>
-                              </div>
-                            )}
+                            {repo || hf ? (
+                              <HfHubMetaStrip repoFromPath={repo} hf={hf} />
+                            ) : null}
                           </div>
                           <div className="row flex-wrap gap-1.5">
                             <button
@@ -1145,21 +1098,29 @@ export default function Models() {
             </TabsContent>
 
             <TabsContent value="advanced" className="mt-0 outline-none">
-              <>
+              <PageSection
+                heading="h3"
+                title="Load model"
+                emphasis
+                helpContent={help.modelsLoad}
+                helpLabel="Load model"
+                description={
+                  <span className="muted text-[0.78rem] leading-relaxed text-foreground/72">
+                    Debounced <code>lms load --estimate-only</code> fills GPU + target context when parsers match. HF min/max from <code>config.json</code>; max tightens if estimate shows smaller compiled <code>n_ctx</code>. Sampling after load lives in LM Studio Inference.
+                  </span>
+                }
+              >
                 {!!cfg?.recentModelKeys?.length && (
-                  <PageSection
-                    className="mb-8"
-                    heading="h3"
-                    title="Recent model keys"
-                    helpContent={invHelp}
-                    helpLabel="About inventory"
-                  >
-                    <TonedPanel className="flex flex-wrap gap-1.5" padding="md">
+                  <div className="mb-6 min-w-0">
+                    <p className="mb-2 text-[0.62rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                      Recent keys
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
                       {cfg.recentModelKeys.map((k) => (
                         <button
                           key={k}
                           type="button"
-                          className="segment"
+                          className="segment text-[0.78rem]"
                           onClick={() =>
                             setLoadForm((f) => ({ ...f, modelKey: k }))
                           }
@@ -1169,154 +1130,95 @@ export default function Models() {
                             : k}
                         </button>
                       ))}
-                    </TonedPanel>
-                  </PageSection>
+                    </div>
+                  </div>
                 )}
 
-                <PageSection
-                  className="mb-8"
-                  heading="h3"
-                  title="Load model"
-                  helpContent={help.modelsLoad}
-                  helpLabel="About load"
-                  description={
-                    <span className="muted text-[0.78rem] leading-relaxed">
-                      After you enter a model key, an estimate runs automatically
-                      (debounced) while you stay on this tab; GPU and{" "}
-                      <strong>target</strong> context fill when{" "}
-                      <code>lms load --estimate-only</code> output matches known
-                      patterns. Hugging Face <strong>min/max</strong> come from
-                      upstream <code>config.json</code> and can exceed what a
-                      quantized GGUF compiles to — when the estimate reports a
-                      smaller <code>n_ctx</code> / load line, <strong>max</strong>{" "}
-                      is tightened to match LM Studio. Parallel defaults to{" "}
-                      <strong>1</strong> and is not overwritten by the estimate.
-                      Use &quot;Fill from estimate&quot; for an immediate refresh.
-                      If your repo id has no <code>@quant</code> suffix but{" "}
-                      <code>lms ls</code> shows exactly one matching folder with{" "}
-                      <code>@…</code> on disk, load/estimate use that full path
-                      automatically.
-                    </span>
-                  }
-                >
-                  <div className="grid gap-2">
-                    <label>
-                      Model key
-                      <input
-                        value={loadForm.modelKey}
-                        onChange={(e) =>
-                          setLoadForm((f) => ({
-                            ...f,
-                            modelKey: e.target.value,
-                          }))
-                        }
-                        placeholder="publisher/model-id or absolute path"
-                      />
-                    </label>
-                    <label>
-                      GPU offload (off | max | 0–1)
-                      <input
-                        value={loadForm.gpu}
-                        onChange={(e) =>
-                          setLoadForm((f) => ({ ...f, gpu: e.target.value }))
-                        }
-                        placeholder="max"
-                      />
-                    </label>
-                    <TonedPanel className="space-y-3">
-                      <p className="mb-0 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                        Context (tokens)
+                <div className="grid gap-2">
+                  <label>
+                    Model key
+                    <input
+                      value={loadForm.modelKey}
+                      onChange={(e) =>
+                        setLoadForm((f) => ({
+                          ...f,
+                          modelKey: e.target.value,
+                        }))
+                      }
+                      placeholder="publisher/model-id or absolute path"
+                    />
+                  </label>
+                  <label>
+                    GPU offload (off | max | 0–1)
+                    <input
+                      value={loadForm.gpu}
+                      onChange={(e) =>
+                        setLoadForm((f) => ({ ...f, gpu: e.target.value }))
+                      }
+                      placeholder="max"
+                    />
+                  </label>
+                  <TonedPanel className="space-y-3">
+                    <p className="mb-0 text-xs font-semibold uppercase tracking-wide text-foreground/70">
+                      Context (tokens)
+                    </p>
+                    {resolvedLoadRepo && loadCtxBounds && (
+                      <p className="m-0 text-[0.72rem] text-foreground/72">
+                        HF <code className="text-[0.7rem]">{resolvedLoadRepo}</code>:{" "}
+                        {loadCtxBounds.min.toLocaleString()}–{loadCtxBounds.max.toLocaleString()} tok from config; form <strong>max</strong> can be lower after estimate.
                       </p>
-                      <p className="text-[0.78rem] leading-snug text-muted-foreground">
-                        <code>lms load</code> takes a single{" "}
-                        <code>--context-length</code>. <strong>Target</strong>{" "}
-                        defaults from <code>lms load --estimate-only</code>{" "}
-                        (debounced on this tab). When the key maps to a Hugging
-                        Face repo, <strong>min</strong> and <strong>max</strong>{" "}
-                        start from that repo&apos;s <code>config.json</code>; if
-                        the estimate shows a smaller compiled context (typical
-                        for quantized weights), <strong>max</strong> is brought
-                        down so it matches LM Studio instead of the upstream
-                        brochure figure.
+                    )}
+                    {resolvedLoadRepo && loadCtxBoundsErr && (
+                      <p className="m-0 text-[0.72rem] text-amber-700 dark:text-amber-400">
+                        HF context lookup: {loadCtxBoundsErr}
                       </p>
-                      {resolvedLoadRepo && loadCtxBounds && (
-                        <p className="text-[0.72rem] text-muted-foreground">
-                          HF{" "}
-                          <code className="text-[0.7rem]">
-                            {resolvedLoadRepo}
-                          </code>
-                          : config allows {loadCtxBounds.min.toLocaleString()}–
-                          {loadCtxBounds.max.toLocaleString()} tokens; the form
-                          may show a lower <strong>max</strong> when the load
-                          estimate disagrees (GGUF / runtime cap).
-                        </p>
-                      )}
-                      {resolvedLoadRepo && loadCtxBoundsErr && (
-                        <p className="text-[0.72rem] text-amber-700 dark:text-amber-400">
-                          HF context lookup: {loadCtxBoundsErr}
-                        </p>
-                      )}
-                      <div className="grid gap-2 sm:grid-cols-3">
-                        <label className="text-sm">
-                          Min
-                          <input
-                            value={loadForm.contextMin}
-                            onChange={(e) =>
-                              setLoadForm((f) => ({
-                                ...f,
-                                contextMin: e.target.value,
-                              }))
-                            }
-                            placeholder="e.g. 4096"
-                            className="mt-1 w-full"
-                          />
-                        </label>
-                        <label className="text-sm">
-                          Target
-                          <input
-                            value={loadForm.contextLength}
-                            onChange={(e) =>
-                              setLoadForm((f) => ({
-                                ...f,
-                                contextLength: e.target.value,
-                              }))
-                            }
-                            placeholder="8192"
-                            className="mt-1 w-full"
-                          />
-                        </label>
-                        <label className="text-sm">
-                          Max
-                          <input
-                            value={loadForm.contextMax}
-                            onChange={(e) =>
-                              setLoadForm((f) => ({
-                                ...f,
-                                contextMax: e.target.value,
-                              }))
-                            }
-                            placeholder="131072"
-                            className="mt-1 w-full"
-                          />
-                        </label>
-                      </div>
-                    </TonedPanel>
-                    <TonedPanel className="space-y-2 border border-dashed border-border/40 bg-muted/[0.04]">
-                      <p className="mb-0 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                        Sampling &amp; generation
-                      </p>
-                      <p className="m-0 text-[0.78rem] leading-snug text-muted-foreground">
-                        This form mirrors <code>lms load</code> only (GPU offload,
-                        context window compile size, parallel, TTL, identifier).
-                      </p>
-                      <p className="m-0 text-[0.78rem] leading-snug text-muted-foreground">
-                        <strong>Temperature, seed, max response tokens,</strong>{" "}
-                        top‑p, top‑k, penalties, etc. are{" "}
-                        <strong>not</strong> load flags — set them in LM Studio on
-                        the model&apos;s <strong>Inference</strong> tab and/or per
-                        chat after the model is loaded.
-                      </p>
-                    </TonedPanel>
+                    )}
+                    <div className="grid gap-2 sm:grid-cols-3">
+                      <label className="text-sm">
+                        Min
+                        <input
+                          value={loadForm.contextMin}
+                          onChange={(e) =>
+                            setLoadForm((f) => ({
+                              ...f,
+                              contextMin: e.target.value,
+                            }))
+                          }
+                          placeholder="e.g. 4096"
+                          className="mt-1 w-full"
+                        />
+                      </label>
+                      <label className="text-sm">
+                        Target
+                        <input
+                          value={loadForm.contextLength}
+                          onChange={(e) =>
+                            setLoadForm((f) => ({
+                              ...f,
+                              contextLength: e.target.value,
+                            }))
+                          }
+                          placeholder="8192"
+                          className="mt-1 w-full"
+                        />
+                      </label>
+                      <label className="text-sm">
+                        Max
+                        <input
+                          value={loadForm.contextMax}
+                          onChange={(e) =>
+                            setLoadForm((f) => ({
+                              ...f,
+                              contextMax: e.target.value,
+                            }))
+                          }
+                          placeholder="131072"
+                          className="mt-1 w-full"
+                        />
+                      </label>
+                    </div>
+                  </TonedPanel>
+                  <div className="grid gap-2 sm:grid-cols-2">
                     <label>
                       Parallel predictions
                       <input
@@ -1339,83 +1241,73 @@ export default function Models() {
                         }
                       />
                     </label>
-                    <label>
-                      API identifier
-                      <input
-                        value={loadForm.identifier}
-                        onChange={(e) =>
-                          setLoadForm((f) => ({
-                            ...f,
-                            identifier: e.target.value,
-                          }))
-                        }
-                      />
-                    </label>
-                    <label className="row gap-2">
-                      <input
-                        type="checkbox"
-                        checked={loadForm.estimateOnly}
-                        onChange={(e) =>
-                          setLoadForm((f) => ({
-                            ...f,
-                            estimateOnly: e.target.checked,
-                          }))
-                        }
-                        style={{ width: "auto" }}
-                      />
-                      Estimate only
-                    </label>
-                    <div className="row flex-wrap gap-2">
-                      <button
-                        type="button"
-                        className="primary"
-                        onClick={() => void doLoad()}
-                      >
-                        Load
-                      </button>
-                      <button type="button" onClick={() => void estimate()}>
-                        Estimate
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void fillCapsFromEstimate({ announce: true })
-                        }
-                      >
-                        Fill from estimate
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void saveLoadDefaults()}
-                      >
-                        Save as defaults
-                      </button>
-                    </div>
                   </div>
-                </PageSection>
+                  <label>
+                    API identifier
+                    <input
+                      value={loadForm.identifier}
+                      onChange={(e) =>
+                        setLoadForm((f) => ({
+                          ...f,
+                          identifier: e.target.value,
+                        }))
+                      }
+                    />
+                  </label>
+                  <label className="row gap-2">
+                    <input
+                      type="checkbox"
+                      checked={loadForm.estimateOnly}
+                      onChange={(e) =>
+                        setLoadForm((f) => ({
+                          ...f,
+                          estimateOnly: e.target.checked,
+                        }))
+                      }
+                      style={{ width: "auto" }}
+                    />
+                    Estimate only
+                  </label>
+                  <div className="row flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => void doLoad()}
+                    >
+                      Load
+                    </button>
+                    <button type="button" onClick={() => void estimate()}>
+                      Estimate
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void fillCapsFromEstimate({ announce: true })
+                      }
+                    >
+                      Fill from estimate
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void saveLoadDefaults()}
+                    >
+                      Save as defaults
+                    </button>
+                  </div>
+                </div>
 
-                <PageSection
-                  heading="h3"
-                  title="Raw inventory"
-                  helpContent={invHelp}
-                  helpLabel="About raw JSON"
-                >
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="mt-1"
-                    onClick={() => setShowRaw((v) => !v)}
-                  >
-                    {showRaw ? "Hide" : "Show"} JSON
-                  </Button>
-                  {showRaw && (
-                    <pre className="log mt-3 max-h-[min(60vh,520px)] overflow-auto rounded-xl border border-border/40 bg-muted/10 p-3 font-mono text-[0.72rem] leading-relaxed">
-                      {pretty}
-                    </pre>
-                  )}
-                </PageSection>
-              </>
+                <details className="models-hub-raw-details mt-8 rounded-xl border border-border/40 bg-muted/[0.04]">
+                  <summary className="cursor-pointer select-none list-none px-4 py-3 font-mono text-[0.72rem] font-semibold text-foreground/80 marker:content-none [&::-webkit-details-marker]:hidden">
+                    Raw inventory
+                    <span className="ml-2 font-sans text-[0.65rem] font-normal text-muted-foreground">
+                      ({(rawJsonBytes / 1024).toFixed(1)} KB JSON)
+                    </span>
+                  </summary>
+                  <pre className="log mx-3 mb-3 max-h-[min(60vh,520px)] overflow-auto rounded-lg border border-border/35 bg-background/80 p-3 font-mono text-[0.72rem] leading-relaxed">
+                    {pretty}
+                  </pre>
+                </details>
+              </PageSection>
             </TabsContent>
 
             <TabsContent value="pull" className="mt-0 outline-none">

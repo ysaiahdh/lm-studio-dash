@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { ChevronDown } from "lucide-react";
 import { Link } from "react-router-dom";
 import { apiFetch, authHeaders } from "../lib/api";
 import { toErrMessage } from "../lib/errors";
@@ -21,6 +22,13 @@ import { appendUtf8ChunkEmitCompleteLines, type SseUtf8LineBuffer } from "../lib
 import { PanelHelp } from "../components/PanelHelp";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { transcriptFromTurnSnapshots, type ChatLine } from "../lib/chatTranscriptFromSnapshots.js";
 
@@ -121,14 +129,139 @@ async function consumeSseDataLines(
   if (buf.carry.startsWith("data: ")) onPayload(buf.carry.slice(6).trim());
 }
 
-function StatRow({ label, value }: { label: string; value: ReactNode }) {
+function MetricCell({
+  label,
+  value,
+  wide,
+}: {
+  label: string;
+  value: ReactNode;
+  wide?: boolean;
+}) {
   return (
-    <div className="flex items-baseline justify-between gap-2 border-b border-border/50 py-2 text-sm last:border-b-0 last:pb-0">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="shrink-0 font-mono text-xs font-medium tabular-nums sm:text-sm">
+    <div
+      className={cn(
+        "min-w-0 rounded-md border border-border/25 bg-muted/20 px-2 py-1.5",
+        wide && "col-span-2",
+      )}
+    >
+      <p className="text-[0.6rem] font-semibold uppercase tracking-wider text-muted-foreground">
+        {label}
+      </p>
+      <p className="mt-0.5 truncate font-mono text-[0.75rem] font-medium tabular-nums text-foreground sm:text-sm">
         {value}
-      </span>
+      </p>
     </div>
+  );
+}
+
+type SessionAgg = {
+  turns: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  avgTps: number | null;
+  lastTps: number | null;
+  lastPrompt: number | null;
+  lastCompletion: number | null;
+  sumCached: number;
+  lastCached: number | null;
+  avgTtft: number | null;
+  lastTtft: number | null;
+  lastStreamMs: number | null;
+};
+
+function ThreadMetricsGrid({
+  sessionAgg,
+  showHeading = true,
+}: {
+  sessionAgg: SessionAgg;
+  showHeading?: boolean;
+}) {
+  return (
+    <>
+      {showHeading ? (
+        <p className="mb-2 text-[0.65rem] font-semibold uppercase tracking-wider text-muted-foreground">
+          Live thread metrics
+        </p>
+      ) : null}
+      <div className="grid grid-cols-2 gap-1.5">
+        <MetricCell label="Turns" value={sessionAgg.turns} />
+        <MetricCell
+          label="Σ prompt tok"
+          value={sessionAgg.prompt_tokens.toLocaleString()}
+        />
+        <MetricCell
+          label="Σ completion tok"
+          value={sessionAgg.completion_tokens.toLocaleString()}
+        />
+        <MetricCell
+          label="Σ prompt cache"
+          value={
+            sessionAgg.sumCached > 0
+              ? `${sessionAgg.sumCached.toLocaleString()} tok`
+              : "—"
+          }
+        />
+        <MetricCell
+          label="Last turn in"
+          value={
+            sessionAgg.lastPrompt != null
+              ? sessionAgg.lastPrompt.toLocaleString()
+              : "—"
+          }
+        />
+        <MetricCell
+          label="Last turn out"
+          value={
+            sessionAgg.lastCompletion != null
+              ? sessionAgg.lastCompletion.toLocaleString()
+              : "—"
+          }
+        />
+        <MetricCell
+          label="Last turn cache"
+          value={
+            sessionAgg.lastCached != null
+              ? `${sessionAgg.lastCached.toLocaleString()} tok`
+              : "—"
+          }
+        />
+        <MetricCell label="Last TTFT" value={formatMsDur(sessionAgg.lastTtft)} />
+        <MetricCell
+          label="Avg TTFT"
+          value={
+            sessionAgg.turns > 0 && sessionAgg.avgTtft != null
+              ? formatMsDur(sessionAgg.avgTtft)
+              : "—"
+          }
+        />
+        <MetricCell
+          label="Last stream wall"
+          value={
+            sessionAgg.lastStreamMs != null
+              ? `${(sessionAgg.lastStreamMs / 1000).toFixed(1)} s`
+              : "—"
+          }
+        />
+        <MetricCell
+          label="Last TPS"
+          value={
+            sessionAgg.lastTps != null ? sessionAgg.lastTps.toFixed(1) : "—"
+          }
+        />
+        <MetricCell
+          label="Avg TPS"
+          value={sessionAgg.avgTps != null ? sessionAgg.avgTps.toFixed(1) : "—"}
+        />
+      </div>
+      <p className="mt-2.5 text-[0.65rem] leading-snug text-muted-foreground">
+        Usage + client TTFT from final SSE chunk when present;{" "}
+        <code className="rounded bg-muted/80 px-0.5 font-mono text-[0.6rem]">
+          cached_tokens
+        </code>{" "}
+        only if LM sends it.
+      </p>
+    </>
   );
 }
 
@@ -139,6 +272,10 @@ type ChatSessionRow = {
   turn_count: number;
   model: string | null;
 };
+
+function sessionRowKey(s: ChatSessionRow): string {
+  return `${s.kind}:${s.id}`;
+}
 
 type ChatTurnSnapshot = {
   id: number;
@@ -204,6 +341,7 @@ export default function Chat() {
     null,
   );
   const [sessionDetailPending, setSessionDetailPending] = useState(false);
+  const [metricsSheetOpen, setMetricsSheetOpen] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   /** Coalesce token deltas to at most one React commit per animation frame. */
@@ -317,6 +455,12 @@ export default function Chat() {
     }
     void loadSessionDetail(selectedSession);
   }, [selectedSession, loadSessionDetail]);
+
+  const toggleSessionRow = useCallback((s: ChatSessionRow) => {
+    setSelectedSession((prev) =>
+      prev?.kind === s.kind && prev?.id === s.id ? null : s,
+    );
+  }, []);
 
   const resumeThreadInComposer = useCallback(() => {
     if (
@@ -542,20 +686,46 @@ export default function Chat() {
           "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/45 bg-background text-foreground shadow-none",
         )}
       >
-        <header className="flex shrink-0 flex-wrap items-start justify-between gap-2 border-b border-border/35 bg-muted/10 px-3 py-2.5 sm:px-4">
-          <div className="min-w-0 w-full max-w-full space-y-0.5">
-            <h2 className="font-display text-base font-semibold tracking-tight">
-              Chat
-            </h2>
-            <p className="w-full text-pretty text-xs leading-relaxed text-muted-foreground sm:text-sm">
-              OpenAI-compatible chat through this app. Token counts, TPS, prompt
-              cache hits (when LM reports them), and time-to-first-token below
-              apply to this thread only (
-              <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.65rem]">
-                {conversationId.slice(0, 8)}…
+        <header className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-border/35 bg-gradient-to-br from-muted/25 via-background to-muted/10 px-3 py-2.5 sm:px-4">
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <p className="font-display text-[0.6rem] font-bold uppercase tracking-[0.18em] text-muted-foreground">
+                Composer
+              </p>
+              <h2 className="font-display text-base font-semibold tracking-tight text-foreground">
+                Chat
+              </h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              <span className="whitespace-nowrap">Thread</span>
+              <code
+                className="max-w-[min(100%,20rem)] truncate rounded-md border border-border/40 bg-muted/30 px-1.5 py-0.5 font-mono text-[0.65rem] text-foreground"
+                title={conversationId}
+              >
+                {conversationId}
               </code>
-              ), not the Activity page totals.
-            </p>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-[0.65rem] text-muted-foreground hover:text-foreground"
+                onClick={() => void navigator.clipboard.writeText(conversationId)}
+              >
+                Copy id
+              </Button>
+              <span className="hidden text-border sm:inline" aria-hidden>
+                ·
+              </span>
+              <Link
+                to="/activity"
+                className="font-medium text-primary underline-offset-4 hover:underline"
+              >
+                Activity
+              </Link>
+              <span className="text-[0.65rem] leading-snug sm:text-xs">
+                — scope there is global ingest; metrics rail = this thread only.
+              </span>
+            </div>
           </div>
           <PanelHelp
             label="About chat"
@@ -577,7 +747,7 @@ export default function Chat() {
         </header>
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden lg:flex-row lg:items-stretch">
-          <aside className="flex min-h-0 w-full shrink-0 flex-col border-b border-border/35 bg-muted/5 lg:w-[17.5rem] lg:border-b-0 lg:border-r">
+          <aside className="flex max-h-[min(52dvh,26rem)] min-h-0 w-full shrink-0 flex-col border-b border-border/35 bg-muted/5 lg:max-h-none lg:w-[17.5rem] lg:border-b-0 lg:border-r">
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/30 px-3 py-2">
               <p className="text-[0.65rem] font-semibold uppercase tracking-wider text-muted-foreground">
                 Sessions
@@ -590,200 +760,225 @@ export default function Chat() {
                 disabled={sessionsPending}
                 onClick={() => void loadSessions()}
               >
-                {sessionsPending ? "…" : "Refresh"}
+                {sessionsPending ? "…" : "Sync list"}
               </Button>
             </div>
-            <div className="min-h-0 max-h-[28vh] flex-1 overflow-y-auto p-2 lg:max-h-none lg:flex-[0.85]">
+            <div className="min-h-0 flex-1 overflow-y-auto p-2">
               {sessions.length === 0 && !sessionsPending ? (
                 <p className="px-1 py-4 text-center text-xs text-muted-foreground">
                   No recorded sessions yet.
                 </p>
               ) : (
-                <div className="flex flex-col gap-1">
+                <div className="flex flex-col gap-1.5">
                   {sessions.map((s) => {
-                    const sel =
+                    const expanded =
                       selectedSession?.kind === s.kind &&
                       selectedSession?.id === s.id;
                     return (
-                      <button
-                        key={`${s.kind}:${s.id}`}
-                        type="button"
+                      <div
+                        key={sessionRowKey(s)}
                         className={cn(
-                          "rounded-md border px-2 py-2 text-left text-xs transition-colors",
-                          sel
-                            ? "border-primary/45 bg-primary/10"
-                            : "border-transparent hover:bg-muted/45",
+                          "overflow-hidden rounded-lg border text-left transition-colors",
+                          expanded
+                            ? "border-primary/45 bg-primary/5"
+                            : "border-border/35 bg-muted/5",
                         )}
-                        onClick={() => setSelectedSession(s)}
                       >
-                        <div className="flex items-center gap-1.5">
-                          <span
+                        <button
+                          type="button"
+                          className="flex w-full items-start gap-2 px-2 py-2 text-left text-xs"
+                          aria-expanded={expanded}
+                          onClick={() => toggleSessionRow(s)}
+                        >
+                          <ChevronDown
                             className={cn(
-                              "shrink-0 rounded px-1 py-0.5 font-mono text-[0.6rem] font-medium",
-                              s.kind === "thread"
-                                ? "bg-sky-500/15 text-sky-800 dark:text-sky-200"
-                                : s.kind === "lm"
-                                  ? "bg-amber-500/15 text-amber-900 dark:text-amber-100"
-                                  : "bg-violet-500/15 text-violet-900 dark:text-violet-100",
+                              "mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform",
+                              expanded && "rotate-180",
                             )}
-                          >
-                            {s.kind === "thread" ? "App" : s.kind === "lm" ? "LM" : "Proxy"}
+                            aria-hidden
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={cn(
+                                  "shrink-0 rounded px-1 py-0.5 font-mono text-[0.6rem] font-medium",
+                                  s.kind === "thread"
+                                    ? "bg-sky-500/15 text-sky-800 dark:text-sky-200"
+                                    : s.kind === "lm"
+                                      ? "bg-amber-500/15 text-amber-900 dark:text-amber-100"
+                                      : "bg-violet-500/15 text-violet-900 dark:text-violet-100",
+                                )}
+                              >
+                                {s.kind === "thread"
+                                  ? "App"
+                                  : s.kind === "lm"
+                                    ? "LM"
+                                    : "Proxy"}
+                              </span>
+                              <span className="min-w-0 truncate text-foreground">
+                                {formatChartAxisTime(s.last_ts)}
+                              </span>
+                            </span>
+                            <span className="mt-0.5 block truncate text-[0.65rem] text-muted-foreground">
+                              {(s.model ?? "—").length > 42
+                                ? `${(s.model ?? "—").slice(0, 39)}…`
+                                : (s.model ?? "—")}{" "}
+                              · {s.turn_count}{" "}
+                              {s.kind === "thread" ? "turns" : "calls"}
+                            </span>
                           </span>
-                          <span className="min-w-0 truncate text-foreground">
-                            {formatChartAxisTime(s.last_ts)}
-                          </span>
-                        </div>
-                        <div className="mt-0.5 truncate text-[0.65rem] text-muted-foreground">
-                          {(s.model ?? "—").length > 42
-                            ? `${(s.model ?? "—").slice(0, 39)}…`
-                            : (s.model ?? "—")}{" "}
-                          · {s.turn_count}{" "}
-                          {s.kind === "thread" ? "turns" : "calls"}
-                        </div>
-                      </button>
+                        </button>
+                        {expanded ? (
+                          <div className="border-t border-border/30 bg-background/70 px-2 pb-2 pt-1.5">
+                            {sessionDetailPending ? (
+                              <p className="py-4 text-center text-xs text-muted-foreground">
+                                Loading preview…
+                              </p>
+                            ) : sessionDetail &&
+                              selectedSession?.kind === s.kind &&
+                              selectedSession?.id === s.id ? (
+                              <>
+                                <p className="mb-2 truncate font-mono text-[0.6rem] text-muted-foreground">
+                                  {selectedSession.kind === "thread"
+                                    ? "thread"
+                                    : selectedSession.kind === "proxy"
+                                      ? "proxy thread"
+                                      : "LM session"}
+                                  :
+                                  <span className="text-foreground">
+                                    {" "}
+                                    {selectedSession.id.length > 36
+                                      ? `${selectedSession.id.slice(0, 33)}…`
+                                      : selectedSession.id}
+                                  </span>
+                                </p>
+                                <div className="max-h-[min(40vh,320px)] overflow-y-auto rounded-md border border-border/30 bg-background/60 p-2">
+                                  {selectedSession.kind === "thread" ? (
+                                    threadPreviewLines.length === 0 ? (
+                                      <p className="py-4 text-center text-xs text-muted-foreground">
+                                        No transcript snapshots for this thread.
+                                      </p>
+                                    ) : (
+                                      <div className="flex flex-col gap-2">
+                                        {threadPreviewLines.map((ln, i) => (
+                                          <div
+                                            key={`pv-${i}`}
+                                            className={cn(
+                                              messageBubbleClass(ln.role),
+                                              "max-w-none text-[0.8rem]",
+                                            )}
+                                          >
+                                            <div className="mb-0.5 text-[0.6rem] font-semibold uppercase tracking-wide opacity-70">
+                                              {ln.role}
+                                            </div>
+                                            <div className="whitespace-pre-wrap break-words">
+                                              {ln.content || "…"}
+                                            </div>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )
+                                  ) : sessionDetail.completions.length === 0 ? (
+                                    <p className="py-4 text-center text-xs text-muted-foreground">
+                                      {selectedSession.kind === "proxy"
+                                        ? "No completions for this proxy thread id."
+                                        : "No completions for this LM session id."}
+                                    </p>
+                                  ) : (
+                                    <div className="flex flex-col gap-2">
+                                      {sessionDetail.completions.map((c) => (
+                                        <div
+                                          key={c.id}
+                                          className="rounded border border-border/40 bg-muted/10 px-2 py-1.5 text-[0.7rem] leading-snug"
+                                        >
+                                          <div className="font-mono text-[0.65rem] text-muted-foreground">
+                                            {formatChartAxisTime(c.ts)}
+                                            {c.path ? (
+                                              <span className="text-foreground">
+                                                {" "}
+                                                · {c.path}
+                                              </span>
+                                            ) : null}
+                                          </div>
+                                          <div className="mt-0.5 truncate">
+                                            {c.model ?? "—"}
+                                          </div>
+                                          <div className="mt-0.5 font-mono text-[0.65rem] text-muted-foreground">
+                                            in {c.prompt_tokens ?? "—"} / out{" "}
+                                            {c.completion_tokens ?? "—"}
+                                            {c.tps != null
+                                              ? ` · ${c.tps.toFixed(1)} t/s`
+                                              : ""}
+                                            {c.stream_elapsed_ms != null
+                                              ? ` · stream ${(c.stream_elapsed_ms / 1000).toFixed(1)}s`
+                                              : ""}
+                                            {c.time_to_first_token_ms != null
+                                              ? ` · ttft ${formatMsDur(c.time_to_first_token_ms)}`
+                                              : ""}
+                                            {c.prompt_cached_tokens != null &&
+                                            c.prompt_cached_tokens > 0
+                                              ? ` · cache ${c.prompt_cached_tokens} tok`
+                                              : ""}
+                                          </div>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                                {selectedSession.kind === "thread" ? (
+                                  <Button
+                                    type="button"
+                                    className="mt-2 w-full shrink-0"
+                                    size="sm"
+                                    variant="secondary"
+                                    disabled={!sessionDetail.turns.length}
+                                    onClick={resumeThreadInComposer}
+                                  >
+                                    Open in composer
+                                  </Button>
+                                ) : selectedSession.kind === "proxy" ? (
+                                  <p className="mt-2 text-[0.65rem] leading-snug text-muted-foreground">
+                                    Proxy thread: read-only completion rows (no
+                                    stored transcript). Set{" "}
+                                    <code className="rounded bg-muted px-0.5">
+                                      X-LM-Dash-Conversation-Id
+                                    </code>{" "}
+                                    or{" "}
+                                    <code className="rounded bg-muted px-0.5">
+                                      dash_conversation_id
+                                    </code>{" "}
+                                    on each request to group multi-turn traffic
+                                    here.
+                                  </p>
+                                ) : (
+                                  <p className="mt-2 text-[0.65rem] leading-snug text-muted-foreground">
+                                    LM-only sessions are read-only here (no
+                                    stored transcript). Use the proxy path and{" "}
+                                    <code className="rounded bg-muted px-0.5">
+                                      lm_studio_session_id
+                                    </code>{" "}
+                                    to correlate.
+                                  </p>
+                                )}
+                              </>
+                            ) : (
+                              <p className="py-3 text-center text-xs text-muted-foreground">
+                                No detail loaded.
+                              </p>
+                            )}
+                          </div>
+                        ) : null}
+                      </div>
                     );
                   })}
                 </div>
               )}
             </div>
-            <Separator className="shrink-0 opacity-50" />
-            <div className="flex min-h-0 flex-[1.1] flex-col px-2 py-2">
-              {!selectedSession ? (
-                <p className="py-6 text-center text-[0.7rem] leading-snug text-muted-foreground">
-                  Select a session to preview transcript or proxy traffic.
-                </p>
-              ) : sessionDetailPending ? (
-                <p className="py-8 text-center text-xs text-muted-foreground">
-                  Loading preview…
-                </p>
-              ) : sessionDetail ? (
-                <>
-                  <p className="mb-2 shrink-0 truncate font-mono text-[0.6rem] text-muted-foreground">
-                    {selectedSession.kind === "thread"
-                      ? "thread"
-                      : selectedSession.kind === "proxy"
-                        ? "proxy thread"
-                        : "LM session"}
-                    :
-                    <span className="text-foreground">
-                      {" "}
-                      {selectedSession.id.length > 36
-                        ? `${selectedSession.id.slice(0, 33)}…`
-                        : selectedSession.id}
-                    </span>
-                  </p>
-                  <div className="min-h-0 flex-1 overflow-y-auto rounded-md border border-border/30 bg-background/60 p-2">
-                    {selectedSession.kind === "thread" ? (
-                      threadPreviewLines.length === 0 ? (
-                        <p className="py-4 text-center text-xs text-muted-foreground">
-                          No transcript snapshots for this thread.
-                        </p>
-                      ) : (
-                        <div className="flex flex-col gap-2">
-                          {threadPreviewLines.map((ln, i) => (
-                            <div
-                              key={`pv-${i}`}
-                              className={cn(
-                                messageBubbleClass(ln.role),
-                                "max-w-none text-[0.8rem]",
-                              )}
-                            >
-                              <div className="mb-0.5 text-[0.6rem] font-semibold uppercase tracking-wide opacity-70">
-                                {ln.role}
-                              </div>
-                              <div className="whitespace-pre-wrap break-words">
-                                {ln.content || "…"}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )
-                    ) : sessionDetail.completions.length === 0 ? (
-                      <p className="py-4 text-center text-xs text-muted-foreground">
-                        {selectedSession.kind === "proxy"
-                          ? "No completions for this proxy thread id."
-                          : "No completions for this LM session id."}
-                      </p>
-                    ) : (
-                      <div className="flex flex-col gap-2">
-                        {sessionDetail.completions.map((c) => (
-                          <div
-                            key={c.id}
-                            className="rounded border border-border/40 bg-muted/10 px-2 py-1.5 text-[0.7rem] leading-snug"
-                          >
-                            <div className="font-mono text-[0.65rem] text-muted-foreground">
-                              {formatChartAxisTime(c.ts)}
-                              {c.path ? (
-                                <span className="text-foreground">
-                                  {" "}
-                                  · {c.path}
-                                </span>
-                              ) : null}
-                            </div>
-                            <div className="mt-0.5 truncate">
-                              {c.model ?? "—"}
-                            </div>
-                            <div className="mt-0.5 font-mono text-[0.65rem] text-muted-foreground">
-                              in {c.prompt_tokens ?? "—"} / out{" "}
-                              {c.completion_tokens ?? "—"}
-                              {c.tps != null ? ` · ${c.tps.toFixed(1)} t/s` : ""}
-                              {c.stream_elapsed_ms != null
-                                ? ` · stream ${(c.stream_elapsed_ms / 1000).toFixed(1)}s`
-                                : ""}
-                              {c.time_to_first_token_ms != null
-                                ? ` · ttft ${formatMsDur(c.time_to_first_token_ms)}`
-                                : ""}
-                              {c.prompt_cached_tokens != null &&
-                              c.prompt_cached_tokens > 0
-                                ? ` · cache ${c.prompt_cached_tokens} tok`
-                                : ""}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                  {selectedSession.kind === "thread" ? (
-                    <Button
-                      type="button"
-                      className="mt-2 shrink-0"
-                      size="sm"
-                      variant="secondary"
-                      disabled={!sessionDetail.turns.length}
-                      onClick={resumeThreadInComposer}
-                    >
-                      Open in composer
-                    </Button>
-                  ) : selectedSession.kind === "proxy" ? (
-                    <p className="mt-2 shrink-0 text-[0.65rem] leading-snug text-muted-foreground">
-                      Proxy thread: read-only completion rows (no stored transcript).
-                      Set{" "}
-                      <code className="rounded bg-muted px-0.5">
-                        X-LM-Dash-Conversation-Id
-                      </code>{" "}
-                      or{" "}
-                      <code className="rounded bg-muted px-0.5">
-                        dash_conversation_id
-                      </code>{" "}
-                      on each request to group multi-turn traffic here.
-                    </p>
-                  ) : (
-                    <p className="mt-2 shrink-0 text-[0.65rem] leading-snug text-muted-foreground">
-                      LM-only sessions are read-only here (no stored
-                      transcript). Use the proxy path and{" "}
-                      <code className="rounded bg-muted px-0.5">
-                        lm_studio_session_id
-                      </code>{" "}
-                      to correlate.
-                    </p>
-                  )}
-                </>
-              ) : null}
-            </div>
           </aside>
 
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:flex-row md:items-stretch">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden lg:flex-row lg:items-stretch">
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             <div className="shrink-0 space-y-2 border-b border-border/35 bg-muted/10 px-3 py-2.5 sm:px-4">
               <div className="flex flex-wrap items-end gap-2">
                 <label className="flex min-w-[10rem] flex-1 flex-col gap-1 text-xs sm:text-sm">
@@ -826,7 +1021,7 @@ export default function Chat() {
                   size="sm"
                   onClick={() => void refreshModels()}
                 >
-                  Refresh
+                  Reload models
                 </Button>
                 <Button
                   type="button"
@@ -835,6 +1030,15 @@ export default function Chat() {
                   onClick={startFresh}
                 >
                   New chat
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="lg:hidden"
+                  onClick={() => setMetricsSheetOpen(true)}
+                >
+                  Metrics
                 </Button>
               </div>
               {!loadedKeys.length ? (
@@ -901,89 +1105,35 @@ export default function Chat() {
                 </Button>
               </div>
             </div>
-          </div>
+              </div>
 
-          <aside className="flex w-full shrink-0 flex-col border-t border-border/35 bg-muted/10 px-3 py-3 sm:px-4 md:w-[14.5rem] md:border-l md:border-t-0 lg:w-[15.5rem]">
-            <p className="mb-1 text-[0.65rem] font-semibold uppercase tracking-wider text-muted-foreground">
-              This conversation
-            </p>
-            <p className="mb-3 text-[0.7rem] text-muted-foreground">
-              From completion usage and timing for the current composer thread
-              (cache when LM includes{" "}
-              <code className="rounded bg-muted px-0.5 font-mono text-[0.65rem]">
-                cached_tokens
-              </code>
-              ).
-            </p>
-            <div className="rounded-lg border border-border/40 bg-background/90 px-2.5 py-0.5">
-              <StatRow label="Assistant turns" value={sessionAgg.turns} />
-              <StatRow
-                label="Prompt Σ"
-                value={sessionAgg.prompt_tokens.toLocaleString()}
-              />
-              <StatRow
-                label="Completion Σ"
-                value={sessionAgg.completion_tokens.toLocaleString()}
-              />
-              <StatRow
-                label="Prompt cache Σ"
-                value={
-                  sessionAgg.sumCached > 0
-                    ? `${sessionAgg.sumCached.toLocaleString()} tok`
-                    : "—"
-                }
-              />
-              <StatRow
-                label="Last TTFT"
-                value={formatMsDur(sessionAgg.lastTtft)}
-              />
-              <StatRow
-                label="Avg TTFT"
-                value={
-                  sessionAgg.turns > 0 && sessionAgg.avgTtft != null
-                    ? formatMsDur(sessionAgg.avgTtft)
-                    : "—"
-                }
-              />
-              <StatRow
-                label="Last stream"
-                value={
-                  sessionAgg.lastStreamMs != null
-                    ? `${(sessionAgg.lastStreamMs / 1000).toFixed(1)} s wall`
-                    : "—"
-                }
-              />
-              <StatRow
-                label="Last TPS"
-                value={
-                  sessionAgg.lastTps != null
-                    ? sessionAgg.lastTps.toFixed(1)
-                    : "—"
-                }
-              />
-              <StatRow
-                label="Avg TPS"
-                value={
-                  sessionAgg.avgTps != null ? sessionAgg.avgTps.toFixed(1) : "—"
-                }
-              />
-            </div>
-            <Separator className="my-3 opacity-60" />
-            <p className="text-[0.7rem] leading-snug text-muted-foreground">
-              Last turn: {sessionAgg.lastPrompt ?? "—"} in /{" "}
-              {sessionAgg.lastCompletion ?? "—"} out
-              {sessionAgg.lastCached != null ? (
-                <>
-                  {" "}
-                  · cache{" "}
-                  <span className="tabular-nums">
-                    {sessionAgg.lastCached.toLocaleString()}
-                  </span>{" "}
-                  tok
-                </>
-              ) : null}
-            </p>
+          <aside
+            className="hidden w-[18rem] shrink-0 flex-col border-l border-border/35 bg-muted/10 px-3 py-3 lg:flex"
+            aria-label="Thread metrics from live stream"
+          >
+            <ThreadMetricsGrid sessionAgg={sessionAgg} />
           </aside>
+            </div>
+
+            <Sheet open={metricsSheetOpen} onOpenChange={setMetricsSheetOpen}>
+              <SheetContent
+                side="right"
+                className="w-full overflow-y-auto sm:max-w-md"
+              >
+                <SheetHeader className="pr-8 text-left">
+                  <SheetTitle className="font-display text-lg">
+                    Thread metrics
+                  </SheetTitle>
+                  <SheetDescription>
+                    Current composer thread (SSE). Activity page uses global
+                    ingest — different scope.
+                  </SheetDescription>
+                </SheetHeader>
+                <div className="mt-4">
+                  <ThreadMetricsGrid sessionAgg={sessionAgg} showHeading={false} />
+                </div>
+              </SheetContent>
+            </Sheet>
           </div>
         </div>
       </section>

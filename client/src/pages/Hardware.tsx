@@ -2,7 +2,6 @@ import {
   type CSSProperties,
   useCallback,
   useEffect,
-  useId,
   useMemo,
   useState,
 } from "react";
@@ -19,16 +18,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import {
-  Battery,
-  BatteryCharging,
-  Cpu,
-  Fan,
-  MemoryStick,
-  Layers,
-  type LucideIcon,
-  Zap,
-} from "lucide-react";
+import { Link } from "react-router-dom";
 import { SampleTooltip } from "../components/charts/SampleTooltip";
 import { apiFetch } from "../lib/api";
 import { isAbortError, toErrMessage } from "../lib/errors";
@@ -77,15 +67,6 @@ type ChartRow = {
   batt_power_out_w?: number | null;
 };
 
-type WindowAvgTile = {
-  id: string;
-  label: string;
-  value: string;
-  hint: string;
-  accent: string;
-  Icon: LucideIcon;
-};
-
 type LatestRow = {
   ts: number;
   cpu_percent: number | null;
@@ -104,132 +85,53 @@ type LatestRow = {
   batt_power_out_w: number | null;
 };
 
-/** Upper semicircle speedometer: 0 = left, 1 = right. SVG rotate() is clockwise; use negative sweep to match the upper arc (through 12 o'clock). */
-function SpeedometerGauge(props: {
+type DashboardHealth = {
+  lastSampleTs: number | null;
+  lmApiOk: boolean | null;
+  lastLmPollTs: number | null;
+  lmPollIntervalMs: number | null;
+};
+
+const ACTIVITY_WINDOW_HOURS = [1, 6, 12, 24, 72, 168] as const;
+
+function hardwareHoursForActivityLink(
+  h: number,
+): (typeof ACTIVITY_WINDOW_HOURS)[number] {
+  if ((ACTIVITY_WINDOW_HOURS as readonly number[]).includes(h)) {
+    return h as (typeof ACTIVITY_WINDOW_HOURS)[number];
+  }
+  return ACTIVITY_WINDOW_HOURS.reduce((best, cur) =>
+    Math.abs(cur - h) < Math.abs(best - h) ? cur : best,
+  );
+}
+
+function HwMetricBar(props: {
   label: string;
-  display: string;
-  capLine?: string;
+  value: string;
+  caption?: string;
   fraction: number;
   accent: string;
 }) {
-  const uid = useId().replace(/:/g, "");
-  const { label, display, capLine, fraction, accent } = props;
+  const { label, value, caption, fraction, accent } = props;
   const f = Math.min(1, Math.max(0, Number.isFinite(fraction) ? fraction : 0));
-  const cx = 60;
-  const cy = 74;
-  const R = 46;
-  const rOuter = R - 1;
-  const rInnerMajor = R - 12;
-  const rInnerMinor = R - 8;
-  const needleLen = R - 6;
-  /** Needle base along +x; rotate so tip follows the upper arc (left → top → right). */
-  const rotDeg = -180 * (1 - f);
-  const rimGradId = `hw-rim-${uid}`;
-
-  const tickLines: {
-    x1: number;
-    y1: number;
-    x2: number;
-    y2: number;
-    major: boolean;
-  }[] = [];
-  for (let i = 0; i <= 20; i++) {
-    const t = i / 20;
-    const rad = Math.PI * (1 - t);
-    const major = i % 5 === 0;
-    const r0 = major ? rInnerMajor : rInnerMinor;
-    const c = Math.cos(rad);
-    const s = Math.sin(rad);
-    tickLines.push({
-      x1: cx + r0 * c,
-      y1: cy - r0 * s,
-      x2: cx + rOuter * c,
-      y2: cy - rOuter * s,
-      major,
-    });
-  }
-
   return (
-    <div className="hw-speedo">
-      <div className="hw-speedo-label">{label}</div>
-      <svg className="hw-speedo-svg" viewBox="0 0 120 86" aria-hidden>
-        <defs>
-          <linearGradient id={rimGradId} x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop
-              offset="0%"
-              stopColor="color-mix(in srgb, var(--border) 70%, transparent)"
-            />
-            <stop
-              offset="50%"
-              stopColor="color-mix(in srgb, var(--panel-solid) 55%, transparent)"
-            />
-            <stop
-              offset="100%"
-              stopColor="color-mix(in srgb, var(--border) 70%, transparent)"
-            />
-          </linearGradient>
-        </defs>
-        <path
-          className="hw-speedo-track"
-          d={`M ${cx - R} ${cy} A ${R} ${R} 0 0 0 ${cx + R} ${cy}`}
-          fill="none"
-          stroke="var(--hw-arc-dim)"
-          strokeWidth="10"
-          strokeLinecap="round"
+    <div className="hw-metric">
+      <div className="hw-metric-head">
+        <span className="hw-metric-label">{label}</span>
+        <span className="hw-metric-value">{value}</span>
+      </div>
+      {caption ? <p className="hw-metric-cap">{caption}</p> : null}
+      <div className="hw-metric-track" aria-hidden>
+        <div
+          className="hw-metric-fill"
+          style={
+            {
+              width: `${100 * f}%`,
+              background: accent,
+            } as CSSProperties
+          }
         />
-        <path
-          d={`M ${cx - R} ${cy} A ${R} ${R} 0 0 0 ${cx + R} ${cy}`}
-          fill="none"
-          stroke={`url(#${rimGradId})`}
-          strokeWidth="2"
-          strokeLinecap="round"
-          opacity={0.55}
-        />
-        {tickLines.map((ln, i) => (
-          <line
-            key={i}
-            x1={ln.x1}
-            y1={ln.y1}
-            x2={ln.x2}
-            y2={ln.y2}
-            className={
-              ln.major
-                ? "hw-speedo-tick hw-speedo-tick--major"
-                : "hw-speedo-tick"
-            }
-          />
-        ))}
-        <path
-          d={`M ${cx - R} ${cy} A ${R} ${R} 0 0 0 ${cx + R} ${cy}`}
-          fill="none"
-          stroke={accent}
-          strokeWidth="3"
-          strokeLinecap="round"
-          pathLength={1}
-          strokeDasharray={`${f} ${1 - f}`}
-          style={{ transition: "stroke-dasharray 0.55s var(--ease-out)" }}
-          opacity={0.35}
-        />
-        <g transform={`translate(${cx},${cy}) rotate(${rotDeg})`}>
-          <polygon
-            className="hw-speedo-needle"
-            points={`0,-2.5 ${needleLen},0 0,2.5`}
-            fill={accent}
-          />
-        </g>
-        <circle className="hw-speedo-hub" cx={cx} cy={cy} r={5} />
-        <circle
-          className="hw-speedo-hub-ring"
-          cx={cx}
-          cy={cy}
-          r={5}
-          fill="none"
-          stroke={accent}
-          strokeWidth="1.5"
-        />
-      </svg>
-      <div className="hw-speedo-value">{display}</div>
-      {capLine ? <div className="hw-speedo-cap">{capLine}</div> : null}
+      </div>
     </div>
   );
 }
@@ -263,12 +165,6 @@ function HardwareHistoryTabButton({
   );
 }
 
-function windowMean(values: (number | null | undefined)[]): number | null {
-  const xs = values.filter((x): x is number => x != null && Number.isFinite(x));
-  if (!xs.length) return null;
-  return xs.reduce((a, b) => a + b, 0) / xs.length;
-}
-
 export default function Hardware() {
   const reportError = useReportError();
   const [hours, setHours] = useState(6);
@@ -278,6 +174,7 @@ export default function Hardware() {
   const [rows, setRows] = useState<ChartRow[]>([]);
   const [bucketMs, setBucketMs] = useState(60_000);
   const [latest, setLatest] = useState<LatestRow | null>(null);
+  const [health, setHealth] = useState<DashboardHealth | null>(null);
 
   const range = useMemo(() => {
     const to = Date.now();
@@ -320,7 +217,7 @@ export default function Hardware() {
       hwQ.set("maxPoints", "520");
       if (modelKey.trim()) hwQ.set("modelKey", modelKey.trim());
       try {
-        const [chart, names, live] = await Promise.all([
+        const [chart, names, live, liveHealth] = await Promise.all([
           apiFetch<{ bucketMs: number; rows: ChartRow[] }>(
             `/api/metrics/hardware?${hwQ}`,
             { signal },
@@ -334,11 +231,25 @@ export default function Hardware() {
           }).catch(() => ({
             row: null as LatestRow | null,
           })),
+          apiFetch<{
+            lastSampleTs: number | null;
+            lmApiOk: boolean | null;
+            lastLmPollTs: number | null;
+            lmPollIntervalMs: number | null;
+          }>(`/api/health`, { signal }).catch(() => null),
         ]);
         setRows(chart.rows);
         setBucketMs(chart.bucketMs);
         setModelChoices(names.rows.map((r) => r.model).filter(Boolean));
         setLatest(live.row ?? null);
+        if (liveHealth) {
+          setHealth({
+            lastSampleTs: liveHealth.lastSampleTs,
+            lmApiOk: liveHealth.lmApiOk,
+            lastLmPollTs: liveHealth.lastLmPollTs,
+            lmPollIntervalMs: liveHealth.lmPollIntervalMs,
+          });
+        }
       } catch (e) {
         if (isAbortError(e)) return;
         reportError(toErrMessage(e), { title: "Hardware metrics" });
@@ -355,10 +266,26 @@ export default function Hardware() {
 
   const refreshLatestOnly = useCallback(async (signal: AbortSignal) => {
     try {
-      const live = await apiFetch<{ row: LatestRow | null }>(`/api/metrics/latest`, {
-        signal,
-      });
+      const [live, liveHealth] = await Promise.all([
+        apiFetch<{ row: LatestRow | null }>(`/api/metrics/latest`, {
+          signal,
+        }),
+        apiFetch<{
+          lastSampleTs: number | null;
+          lmApiOk: boolean | null;
+          lastLmPollTs: number | null;
+          lmPollIntervalMs: number | null;
+        }>(`/api/health`, { signal }).catch(() => null),
+      ]);
       setLatest(live.row ?? null);
+      if (liveHealth) {
+        setHealth({
+          lastSampleTs: liveHealth.lastSampleTs,
+          lmApiOk: liveHealth.lmApiOk,
+          lastLmPollTs: liveHealth.lastLmPollTs,
+          lmPollIntervalMs: liveHealth.lmPollIntervalMs,
+        });
+      }
     } catch (e) {
       if (isAbortError(e)) return;
     }
@@ -604,35 +531,6 @@ export default function Hardware() {
     return [Math.max(0, lo - 1), Math.min(120, hi + 2)];
   }, [hardwareSeries]);
 
-  const avgCpu = useMemo(
-    () => windowMean(hardwareSeries.map((d) => d.cpu)),
-    [hardwareSeries],
-  );
-  const avgMemGiB = useMemo(
-    () => windowMean(hardwareSeries.map((d) => d.memGiB)),
-    [hardwareSeries],
-  );
-  const avgVramGiB = useMemo(
-    () => windowMean(hardwareSeries.map((d) => d.vramGiB)),
-    [hardwareSeries],
-  );
-  const avgPlatformW = useMemo(
-    () => windowMean(hardwareSeries.map((d) => d.pPlatform)),
-    [hardwareSeries],
-  );
-  const avgBattIn = useMemo(
-    () => windowMean(hardwareSeries.map((d) => d.battIn)),
-    [hardwareSeries],
-  );
-  const avgBattOut = useMemo(
-    () => windowMean(hardwareSeries.map((d) => d.battOut)),
-    [hardwareSeries],
-  );
-  const avgFan = useMemo(
-    () => windowMean(hardwareSeries.map((d) => d.gpuFan)),
-    [hardwareSeries],
-  );
-
   const latestMemTotal = coerceNumber(latest?.mem_total_bytes);
   const latestMemUsed = coerceNumber(latest?.mem_used_bytes);
   const latestVramTotal = coerceNumber(latest?.gpu_mem_total_bytes);
@@ -678,91 +576,6 @@ export default function Hardware() {
       ? `~${(bucketMs / 3600000).toFixed(1)} h buckets`
       : `~${Math.round(bucketMs / 60000)} min buckets`;
 
-  const windowAvgTiles = useMemo((): WindowAvgTile[] => {
-    const tiles: WindowAvgTile[] = [];
-    if (avgCpu != null) {
-      tiles.push({
-        id: "cpu",
-        label: "CPU load",
-        value: `${avgCpu.toFixed(1)}%`,
-        hint: "Mean across buckets",
-        accent: "var(--accent)",
-        Icon: Cpu,
-      });
-    }
-    if (avgMemGiB != null) {
-      tiles.push({
-        id: "ram",
-        label: "Memory used",
-        value: `${avgMemGiB.toFixed(2)} GiB`,
-        hint: "Mean across buckets",
-        accent: "var(--ok)",
-        Icon: MemoryStick,
-      });
-    }
-    if (avgVramGiB != null) {
-      tiles.push({
-        id: "vram",
-        label: "VRAM used",
-        value: `${avgVramGiB.toFixed(2)} GiB`,
-        hint: "GPU framebuffer (when driver reports it)",
-        accent: "#c084fc",
-        Icon: Layers,
-      });
-    }
-    if (avgPlatformW != null) {
-      tiles.push({
-        id: "sysw",
-        label: "Platform power",
-        value: `${avgPlatformW.toFixed(1)} W`,
-        hint: "Mean IOReport / macmon (not pack draw)",
-        accent: "#f472b6",
-        Icon: Zap,
-      });
-    }
-    if (avgBattIn != null) {
-      tiles.push({
-        id: "batt-in",
-        label: "Pack charge",
-        value: `${avgBattIn.toFixed(2)} W`,
-        hint: "Mean inflow",
-        accent: "#fbbf24",
-        Icon: BatteryCharging,
-      });
-    }
-    if (avgBattOut != null) {
-      tiles.push({
-        id: "batt-out",
-        label: "Pack discharge",
-        value: `${avgBattOut.toFixed(2)} W`,
-        hint: "Mean outflow",
-        accent: "#fb923c",
-        Icon: Battery,
-      });
-    }
-    if (avgFan != null) {
-      const fanUnit = latestFanUnit.trim() || "RPM";
-      tiles.push({
-        id: "fan",
-        label: "SMC fan RPM",
-        value: `${avgFan.toFixed(0)} ${fanUnit}`,
-        hint: "Mean across buckets",
-        accent: "#a78bfa",
-        Icon: Fan,
-      });
-    }
-    return tiles;
-  }, [
-    avgCpu,
-    avgMemGiB,
-    avgVramGiB,
-    avgPlatformW,
-    avgBattIn,
-    avgBattOut,
-    avgFan,
-    latestFanUnit,
-  ]);
-
   const battDisplay =
     latestBattOut != null && latestBattOut > 0
       ? `${latestBattOut.toFixed(1)} W`
@@ -789,162 +602,261 @@ export default function Hardware() {
     if (historyTab === "temp" && !hasDieTemp) setHistoryTab("cpu");
   }, [historyTab, showPowerChart, hasDieTemp]);
 
+  const activityHref = useMemo(() => {
+    const ah = hardwareHoursForActivityLink(hours);
+    const q = new URLSearchParams({ hours: String(ah) });
+    const m = modelKey.trim();
+    if (m) q.set("models", m);
+    return `/activity?${q}`;
+  }, [hours, modelKey]);
+
+  const activeWindowStats = useMemo(() => {
+    if (hardwareSeries.length === 0) return null;
+    type Row = (typeof hardwareSeries)[number];
+    const collect = (fn: (r: Row) => number | null) =>
+      hardwareSeries
+        .map(fn)
+        .filter((x): x is number => x != null && Number.isFinite(x));
+    const span = (xs: number[], fmt: (lo: number, hi: number) => string) => {
+      if (!xs.length) return null;
+      const lo = Math.min(...xs);
+      const hi = Math.max(...xs);
+      return fmt(lo, hi);
+    };
+    switch (historyTab) {
+      case "cpu":
+        return span(collect((d) => d.cpu), (lo, hi) =>
+          lo === hi
+            ? `Flat at ${lo.toFixed(0)}% · ${bucketLabel}`
+            : `Range ${lo.toFixed(0)}–${hi.toFixed(0)}% · ${bucketLabel}`,
+        );
+      case "gpu":
+        return span(collect((d) => d.gpuUtil), (lo, hi) =>
+          lo === hi
+            ? `Flat at ${lo.toFixed(0)}% · ${bucketLabel}`
+            : `Range ${lo.toFixed(0)}–${hi.toFixed(0)}% · ${bucketLabel}`,
+        );
+      case "temp":
+        return span(
+          [...collect((d) => d.hwCpuTemp), ...collect((d) => d.hwGpuTemp)],
+          (lo, hi) =>
+            lo === hi
+              ? `Flat at ${lo.toFixed(0)}°C · ${bucketLabel}`
+              : `Range ${lo.toFixed(0)}–${hi.toFixed(0)}°C · ${bucketLabel}`,
+        );
+      case "memory": {
+        const ram = collect((d) => d.memGiB);
+        if (!ram.length) return bucketLabel;
+        const rLo = Math.min(...ram);
+        const rHi = Math.max(...ram);
+        const vr = collect((d) => d.vramGiB);
+        if (vr.length) {
+          const vLo = Math.min(...vr);
+          const vHi = Math.max(...vr);
+          return `RAM ${rLo.toFixed(2)}–${rHi.toFixed(2)} GiB · VRAM ${vLo.toFixed(2)}–${vHi.toFixed(2)} GiB · ${bucketLabel}`;
+        }
+        return rLo === rHi
+          ? `RAM flat ${rLo.toFixed(2)} GiB · ${bucketLabel}`
+          : `RAM ${rLo.toFixed(2)}–${rHi.toFixed(2)} GiB · ${bucketLabel}`;
+      }
+      case "network": {
+        const comb = hardwareSeries.flatMap((d) => {
+          const a = d.netDown;
+          const b = d.netUp;
+          const out: number[] = [];
+          if (a != null && Number.isFinite(a)) out.push(a);
+          if (b != null && Number.isFinite(b)) out.push(b);
+          return out;
+        });
+        if (!comb.length) return bucketLabel;
+        const lo = Math.min(...comb);
+        const hi = Math.max(...comb);
+        return lo === hi
+          ? `Throughput flat ${lo.toFixed(1)} KiB/s · ${bucketLabel}`
+          : `Throughput ${lo.toFixed(1)}–${hi.toFixed(1)} KiB/s · ${bucketLabel}`;
+      }
+      case "disk":
+        return span(collect((d) => d.diskGiB), (lo, hi) =>
+          lo === hi
+            ? `Free flat ${lo.toFixed(2)} GiB · ${bucketLabel}`
+            : `Free ${lo.toFixed(2)}–${hi.toFixed(2)} GiB · ${bucketLabel}`,
+        );
+      case "power": {
+        const parts: string[] = [];
+        const plat = collect((d) => d.pPlatform);
+        if (plat.length) {
+          const lo = Math.min(...plat);
+          const hi = Math.max(...plat);
+          parts.push(
+            lo === hi
+              ? `Platform ${lo.toFixed(1)} W`
+              : `Platform ${lo.toFixed(1)}–${hi.toFixed(1)} W`,
+          );
+        }
+        const fan = collect((d) => d.gpuFan);
+        if (fan.length) {
+          const lo = Math.min(...fan);
+          const hi = Math.max(...fan);
+          parts.push(
+            lo === hi ? `Fan ${lo.toFixed(0)} RPM` : `Fan ${lo.toFixed(0)}–${hi.toFixed(0)} RPM`,
+          );
+        }
+        if (!parts.length) return bucketLabel;
+        return `${parts.join(" · ")} · ${bucketLabel}`;
+      }
+      default:
+        return bucketLabel;
+    }
+  }, [hardwareSeries, historyTab, bucketLabel]);
+
+  const platformCaption =
+    coerceNumber(latest?.power_cpu_watts) != null ||
+    coerceNumber(latest?.power_gpu_watts) != null
+      ? `Package CPU ${(coerceNumber(latest?.power_cpu_watts) ?? 0).toFixed(1)} W + GPU ${(coerceNumber(latest?.power_gpu_watts) ?? 0).toFixed(1)} W`
+      : latestPlatformW != null && latestPlatformW > 0
+        ? "IOReport — not the same as battery drain"
+        : undefined;
+
   return (
     <div className="hw-console-page">
       <header className="hw-console-hero">
         <div className="hw-console-hero-inner">
           <p className="hw-console-kicker">Live host telemetry</p>
-          <h1 className="hw-console-title">Hardware console</h1>
-          <p className="hw-console-sub">
-            Gauges show the latest sample; <strong>History</strong> charts bucket the same metrics over time. Under History, use{" "}
-            <strong>Window &amp; attribution</strong> for the time span and optional model filter.
-            On Apple Silicon, GPU load and <strong>platform</strong> power (IOReport; not the same as battery drain) usually come from{" "}
-            <code>macmon</code>. Pack charge and discharge use <code>ioreg</code>. SMC fan RPM is sampled via{" "}
-            <code>ismc</code> when installed, or an optional root <code>powermetrics</code> SMC pass.{" "}
-            <strong>VRAM</strong> on Apple Silicon uses IORegistry for usage and system RAM total as the unified-memory cap; discrete GPUs still use the <code>systeminformation</code> graphics probe. The memory chart shares one GiB axis for RAM and VRAM when both appear.
+          <h1 className="hw-console-title">Hardware</h1>
+          <p className="hw-console-lede">
+            Latest sample below; <strong>History</strong> buckets the same signals.{" "}
+            <Link className="hw-inline-link" to={activityHref}>
+              Open Activity
+            </Link>{" "}
+            with this window
+            {modelKey.trim() ? " and model filter" : ""}, or{" "}
+            <Link className="hw-inline-link" to="/logs">
+              Logs
+            </Link>{" "}
+            for stream diagnostics.
           </p>
 
-          <div className="hw-gauge-grid" aria-label="Hardware gauges">
-            <SpeedometerGauge
-              label="CPU"
-              display={latestCpu != null ? `${latestCpu.toFixed(1)}%` : "—"}
-              capLine="vs 100%"
-              fraction={(latestCpu ?? 0) / 100}
-              accent="var(--accent)"
-            />
-            <SpeedometerGauge
-              label="GPU"
-              display={latestGpu != null ? `${latestGpu.toFixed(1)}%` : "—"}
-              capLine="load vs 100% (macmon IOReport)"
-              fraction={(latestGpu ?? 0) / 100}
-              accent="#38bdf8"
-            />
-            <SpeedometerGauge
-              label="Memory"
-              display={
-                latestMemUsed != null && latestMemTotal != null
-                  ? `${(latestMemUsed / 1024 ** 3).toFixed(2)} / ${(latestMemTotal / 1024 ** 3).toFixed(1)} GiB`
-                  : "—"
-              }
-              capLine={
-                latestMemTotal != null
-                  ? `cap ${(latestMemTotal / 1024 ** 3).toFixed(1)} GiB`
-                  : "unknown cap"
-              }
-              fraction={memFrac}
-              accent="var(--ok)"
-            />
-            <SpeedometerGauge
-              label="VRAM"
-              display={
-                latestVramUsed != null && latestVramTotal != null
-                  ? `${(latestVramUsed / 1024 ** 3).toFixed(2)} / ${(latestVramTotal / 1024 ** 3).toFixed(1)} GiB`
-                  : latestVramTotal != null
-                    ? `— / ${(latestVramTotal / 1024 ** 3).toFixed(1)} GiB`
-                    : "—"
-              }
-              capLine={
-                latestVramTotal != null
-                  ? `cap ${(latestVramTotal / 1024 ** 3).toFixed(1)} GiB · sampler`
-                  : "often null on integrated Apple GPU"
-              }
-              fraction={vramFrac}
-              accent="#c084fc"
-            />
-            <SpeedometerGauge
-              label="SMC fans"
-              display={
-                latestFan != null
-                  ? `${Math.round(latestFan)}${latestFanUnit ? ` ${latestFanUnit}` : ""}`
-                  : "—"
-              }
-              capLine={`≤ ${Math.round(fanGaugeCapRpm)}`}
-              fraction={latestFan != null ? latestFan / fanGaugeCapRpm : 0}
-              accent="#a78bfa"
-            />
-            <SpeedometerGauge
-              label="Platform power"
-              display={displayPlatformW}
-              capLine={
-                latestPlatformW != null && latestPlatformW > 0
-                  ? `gauge ≤ ${powerGaugeCapW.toFixed(0)} W · not battery draw`
-                  : latestChipW > 0
-                    ? "chip CPU+GPU (no PSTR)"
-                    : `gauge ≤ ${powerGaugeCapW.toFixed(0)} W`
-              }
-              fraction={platformGaugeFrac}
-              accent="#f472b6"
-            />
-            <SpeedometerGauge
-              label="Battery pack"
-              display={battDisplay}
-              capLine={battCap}
-              fraction={battFrac}
-              accent="#fbbf24"
-            />
-            <SpeedometerGauge
-              label="CPU + GPU W"
-              display={
-                coerceNumber(latest?.power_cpu_watts) != null ||
-                coerceNumber(latest?.power_gpu_watts) != null
-                  ? `${(coerceNumber(latest?.power_cpu_watts) ?? 0).toFixed(1)} + ${(coerceNumber(latest?.power_gpu_watts) ?? 0).toFixed(1)}`
-                  : "—"
-              }
-              capLine="package split"
-              fraction={(() => {
-                const c = coerceNumber(latest?.power_cpu_watts) ?? 0;
-                const g = coerceNumber(latest?.power_gpu_watts) ?? 0;
-                const t = c + g;
-                if (t <= 0) return 0;
-                return Math.min(1, t / Math.max(powerGaugeCapW, t));
-              })()}
-              accent="#34d399"
-            />
-          </div>
-
-          {windowAvgTiles.length > 0 ? (
-            <div
-              className="hw-window-avg"
-              role="region"
-              aria-labelledby="hw-window-avg-title"
-            >
-              <div className="hw-window-avg-head">
-                <p className="hw-window-avg-kicker">Roll-up</p>
-                <h2 id="hw-window-avg-title" className="hw-window-avg-title">
-                  Window averages
-                </h2>
-                <p className="hw-window-avg-sub">
-                  Means over the buckets in your selected time window (same
-                  series as the history charts).
-                </p>
-              </div>
-              <ul className="hw-window-avg-grid">
-                {windowAvgTiles.map((t) => (
-                  <li
-                    key={t.id}
-                    className="hw-window-avg-tile"
-                    style={{ "--hw-tile-accent": t.accent } as CSSProperties}
-                  >
-                    <t.Icon
-                      className="hw-window-avg-tile-icon"
-                      aria-hidden
-                      strokeWidth={1.65}
-                      size={22}
-                    />
-                    <div className="hw-window-avg-tile-body">
-                      <span className="hw-window-avg-tile-label">
-                        {t.label}
-                      </span>
-                      <span className="hw-window-avg-tile-value">
-                        {t.value}
-                      </span>
-                      <span className="hw-window-avg-tile-hint">{t.hint}</span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+          {health ? (
+            <div className="hw-health-bar" role="status" aria-live="polite">
+              <span>
+                Last metric write:{" "}
+                {health.lastSampleTs != null
+                  ? `${Math.max(0, Math.round((Date.now() - health.lastSampleTs) / 1000))}s ago`
+                  : "—"}
+              </span>
+              <span className="hw-health-dot" aria-hidden>
+                ·
+              </span>
+              <span>
+                LM API:{" "}
+                {health.lmApiOk == null
+                  ? "—"
+                  : health.lmApiOk
+                    ? "reachable"
+                    : "down"}
+              </span>
+              {health.lmPollIntervalMs != null ? (
+                <>
+                  <span className="hw-health-dot" aria-hidden>
+                    ·
+                  </span>
+                  <span>LM poll ~{Math.round(health.lmPollIntervalMs / 1000)}s</span>
+                </>
+              ) : null}
             </div>
           ) : null}
+
+          <section className="hw-live" aria-label="Latest hardware sample">
+            <div className="hw-live-grid">
+              <HwMetricBar
+                label="CPU"
+                value={latestCpu != null ? `${latestCpu.toFixed(1)}%` : "—"}
+                caption="vs 100% system"
+                fraction={(latestCpu ?? 0) / 100}
+                accent="var(--accent)"
+              />
+              <HwMetricBar
+                label="GPU load"
+                value={latestGpu != null ? `${latestGpu.toFixed(1)}%` : "—"}
+                caption="macmon IOReport where available"
+                fraction={(latestGpu ?? 0) / 100}
+                accent="#38bdf8"
+              />
+              <HwMetricBar
+                label="RAM"
+                value={
+                  latestMemUsed != null && latestMemTotal != null
+                    ? `${(latestMemUsed / 1024 ** 3).toFixed(2)} / ${(latestMemTotal / 1024 ** 3).toFixed(1)} GiB`
+                    : "—"
+                }
+                caption={
+                  latestMemTotal != null
+                    ? `${(100 * memFrac).toFixed(0)}% of ${(latestMemTotal / 1024 ** 3).toFixed(1)} GiB cap`
+                    : undefined
+                }
+                fraction={memFrac}
+                accent="var(--ok)"
+              />
+              <HwMetricBar
+                label="VRAM"
+                value={
+                  latestVramUsed != null && latestVramTotal != null
+                    ? `${(latestVramUsed / 1024 ** 3).toFixed(2)} / ${(latestVramTotal / 1024 ** 3).toFixed(1)} GiB`
+                    : latestVramTotal != null
+                      ? `— / ${(latestVramTotal / 1024 ** 3).toFixed(1)} GiB`
+                      : "—"
+                }
+                caption={
+                  latestVramTotal != null
+                    ? "Apple: IORegistry + unified cap when reported"
+                    : "often unavailable on integrated GPU"
+                }
+                fraction={vramFrac}
+                accent="#c084fc"
+              />
+              <HwMetricBar
+                label="SMC fan"
+                value={
+                  latestFan != null
+                    ? `${Math.round(latestFan)}${latestFanUnit ? ` ${latestFanUnit}` : ""}`
+                    : "—"
+                }
+                caption={latestFan != null ? `≤ ${Math.round(fanGaugeCapRpm)}` : undefined}
+                fraction={latestFan != null ? latestFan / fanGaugeCapRpm : 0}
+                accent="#a78bfa"
+              />
+              <HwMetricBar
+                label="Battery pack"
+                value={battDisplay}
+                caption={battCap}
+                fraction={battFrac}
+                accent="#fbbf24"
+              />
+            </div>
+            <div className="hw-live-platform">
+              <HwMetricBar
+                label="Platform power"
+                value={displayPlatformW}
+                caption={platformCaption}
+                fraction={platformGaugeFrac}
+                accent="#f472b6"
+              />
+            </div>
+          </section>
+
+          <details className="hw-sources">
+            <summary className="hw-sources-summary">Data sources &amp; sampling</summary>
+            <div className="hw-sources-body">
+              <p>
+                <strong>History</strong> charts bucket the same metrics as this live strip.
+                Use the time window and model controls under <strong>History</strong> for span and optional model filter.
+                On Apple Silicon, GPU load and <strong>platform</strong> power (IOReport; not the same as battery drain) usually come from{" "}
+                <code>macmon</code>. Pack charge and discharge use <code>ioreg</code>. SMC fan RPM is sampled via{" "}
+                <code>ismc</code> when installed, or an optional root <code>powermetrics</code> SMC pass.{" "}
+                <strong>VRAM</strong> on Apple Silicon uses IORegistry for usage and system RAM total as the unified-memory cap; discrete GPUs still use the <code>systeminformation</code> graphics probe. The memory chart shares one GiB axis for RAM and VRAM when both appear.
+              </p>
+            </div>
+          </details>
         </div>
       </header>
 
@@ -978,13 +890,12 @@ export default function Hardware() {
         )}
 
         <section className="hw-history-section" aria-label="History charts">
-          <h2 className="hw-section-label">History</h2>
           <div
             className="hw-history-filters"
             aria-label="Window and attribution"
           >
             <div className="hw-history-filters-head">
-              <h3 className="hw-history-filters-title">Window &amp; attribution</h3>
+              <h2 className="hw-section-label hw-section-label--merged">History</h2>
               <PanelHelp
                 content={help.hardwareCharts}
                 label="Hardware data sources"
@@ -1043,12 +954,6 @@ export default function Hardware() {
                   />
                 )}
               </label>
-              <span
-                className="muted"
-                style={{ alignSelf: "flex-end", fontSize: "0.85rem" }}
-              >
-                {bucketLabel}
-              </span>
             </div>
             {rows.length === 0 && (
               <p className="muted empty-hint" style={{ marginTop: "0.35rem" }}>
@@ -1104,12 +1009,15 @@ export default function Hardware() {
             </div>
           </div>
           {historyTab === "cpu" && (
-            <div className="chart-surface chart-card">
+            <div className="chart-surface hw-chart-panel">
               <div className="chart-head">
                 <h3 style={{ margin: 0 }}>CPU load</h3>
                 <PanelHelp content={help.hardwareCpu} label="About CPU chart" />
               </div>
               <span className="chart-kicker">% · total + clusters</span>
+              {activeWindowStats ? (
+                <p className="hw-chart-range">{activeWindowStats}</p>
+              ) : null}
               <ResponsiveContainer width="100%" height={280}>
                 <LineChart
                   data={hardwareSeries}
@@ -1170,7 +1078,7 @@ export default function Hardware() {
           )}
 
           {historyTab === "power" && showPowerChart && (
-            <div className="chart-surface chart-card">
+            <div className="chart-surface hw-chart-panel">
               <div className="chart-head">
                 <h3 style={{ margin: 0 }}>Power</h3>
                 <PanelHelp
@@ -1183,6 +1091,9 @@ export default function Hardware() {
                 {hasBattFlow ? " · battery in∕out (ioreg)" : ""}
                 {hasFanRpm ? " · SMC fan max RPM (right, iSMC or powermetrics)" : ""}
               </span>
+              {activeWindowStats ? (
+                <p className="hw-chart-range">{activeWindowStats}</p>
+              ) : null}
               <ResponsiveContainer width="100%" height={280}>
                 <ComposedChart
                   data={hardwareSeries}
@@ -1297,7 +1208,7 @@ export default function Hardware() {
           )}
 
           {historyTab === "gpu" && (
-            <div className="chart-surface chart-card">
+            <div className="chart-surface hw-chart-panel">
               <div className="chart-head">
                 <h3 style={{ margin: 0 }}>GPU utilization</h3>
                 <PanelHelp content={help.hardwareGpu} label="About GPU chart" />
@@ -1305,6 +1216,9 @@ export default function Hardware() {
               <span className="chart-kicker">
                 % · macmon gpu_usage (freq load vs max), not driver %
               </span>
+              {activeWindowStats ? (
+                <p className="hw-chart-range">{activeWindowStats}</p>
+              ) : null}
               {!hasGpuUtil && rows.length > 0 && (
                 <p
                   className="muted"
@@ -1354,7 +1268,7 @@ export default function Hardware() {
           )}
 
           {historyTab === "temp" && hasDieTemp && (
-            <div className="chart-surface chart-card">
+            <div className="chart-surface hw-chart-panel">
               <div className="chart-head">
                 <h3 style={{ margin: 0 }}>CPU / GPU temperature</h3>
                 <PanelHelp
@@ -1365,6 +1279,9 @@ export default function Hardware() {
               <span className="chart-kicker">
                 °C · Apple Silicon (macmon SMC / HID averages)
               </span>
+              {activeWindowStats ? (
+                <p className="hw-chart-range">{activeWindowStats}</p>
+              ) : null}
               <ResponsiveContainer width="100%" height={220}>
                 <LineChart
                   data={hardwareSeries}
@@ -1411,7 +1328,7 @@ export default function Hardware() {
           )}
 
           {historyTab === "memory" && (
-            <div className="chart-surface chart-card">
+            <div className="chart-surface hw-chart-panel">
               <div className="chart-head">
                 <h3 style={{ margin: 0 }}>Host RAM &amp; VRAM</h3>
                 <PanelHelp
@@ -1424,6 +1341,9 @@ export default function Hardware() {
                 {vramCapGiB > 0 ? ` and ~${vramCapGiB.toFixed(1)} GiB VRAM` : ""}{" "}
                 (from samples)
               </span>
+              {activeWindowStats ? (
+                <p className="hw-chart-range">{activeWindowStats}</p>
+              ) : null}
               <ResponsiveContainer width="100%" height={260}>
                 <AreaChart
                   data={hardwareSeries}
@@ -1504,7 +1424,7 @@ export default function Hardware() {
           )}
 
           {historyTab === "network" && (
-            <div className="chart-surface chart-card">
+            <div className="chart-surface hw-chart-panel">
               <div className="chart-head">
                 <h3 style={{ margin: 0 }}>Network throughput</h3>
                 <PanelHelp
@@ -1513,6 +1433,9 @@ export default function Hardware() {
                 />
               </div>
               <span className="chart-kicker">KiB/s</span>
+              {activeWindowStats ? (
+                <p className="hw-chart-range">{activeWindowStats}</p>
+              ) : null}
               <ResponsiveContainer width="100%" height={280}>
                 <LineChart
                   data={hardwareSeries}
@@ -1580,7 +1503,7 @@ export default function Hardware() {
           )}
 
           {historyTab === "disk" && (
-            <div className="chart-surface chart-card">
+            <div className="chart-surface hw-chart-panel">
               <div className="chart-head">
                 <h3 style={{ margin: 0 }}>Disk free</h3>
                 <PanelHelp
@@ -1592,6 +1515,9 @@ export default function Hardware() {
                 GiB · Y-axis 0–~{diskCapGiB.toFixed(1)} GiB volume (from
                 samples)
               </span>
+              {activeWindowStats ? (
+                <p className="hw-chart-range">{activeWindowStats}</p>
+              ) : null}
               <ResponsiveContainer width="100%" height={240}>
                 <AreaChart
                   data={hardwareSeries}

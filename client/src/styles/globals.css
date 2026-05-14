@@ -2,11 +2,16 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * Token split (see also top of index.css):
+ * — Tailwind / shadcn HSL tokens below → layout, spacing, borders, surfaces in JSX (`bg-background`, `text-muted-foreground`, `hsl(var(--primary))` in arbitrary values).
+ * — index.css `--text`, `--accent`, `--chart-*`, density → charts (Recharts/SVG), markdown, legacy `.class` rules, atmosphere.
+ * Keep primary hue roughly aligned when changing either side.
+ */
+
 @layer base {
   :root {
-    --font-sans: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
-    --font-display: "Big Shoulders Display", "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
-    --font-mono: "JetBrains Mono", ui-monospace, monospace;
+    /* --font-* live in index.css (loaded after this file) */
     --background: 0 0% 98%;
     --foreground: 240 6% 10%;
     --card: 0 0% 100%;

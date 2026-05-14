@@ -5,10 +5,30 @@ import { help } from "../lib/helpCopy";
 import { streamAuthSse } from "../lib/sse";
 import { isAbortError, toErrMessage } from "../lib/errors";
 import { apiFetch } from "../lib/api";
+import { formatBytesShort } from "../lib/format";
+import { parseLogLine, type LogLevelKey } from "@/lib/parseLogLine";
 import { useReportError } from "../context/ErrorToastContext";
 import { Button } from "@/components/ui/button";
 import { PageSection, TonedPanel } from "../components/page-layout";
 import { cn } from "@/lib/utils";
+
+type DashboardLogStorageStats = {
+  bufferBytes: number;
+  fileBytes: number | null;
+  totalBytes: number;
+  logFileConfigured: boolean;
+};
+
+const DASH_LEVEL_FILTER: Array<"all" | LogLevelKey> = [
+  "all",
+  "trace",
+  "debug",
+  "info",
+  "warn",
+  "error",
+  "fatal",
+  "unknown",
+];
 
 export default function Logs() {
   const reportError = useReportError();
@@ -24,6 +44,11 @@ export default function Logs() {
   const [dashLines, setDashLines] = useState<string[]>([]);
   /** Polling off until user resumes — avoids constant network + noisy JSON tail by default */
   const [dashPaused, setDashPaused] = useState(true);
+  const [logStorage, setLogStorage] = useState<DashboardLogStorageStats | null>(
+    null,
+  );
+  const [dashLevel, setDashLevel] = useState<"all" | LogLevelKey>("all");
+  const [dashSearch, setDashSearch] = useState("");
 
   const query = useMemo(() => {
     const q = new URLSearchParams();
@@ -92,8 +117,12 @@ export default function Logs() {
 
   const refreshDashboardLogs = useCallback(async () => {
     try {
-      const r = await apiFetch<{ lines: string[] }>("/api/dashboard/logs");
+      const [r, s] = await Promise.all([
+        apiFetch<{ lines: string[] }>("/api/dashboard/logs"),
+        apiFetch<DashboardLogStorageStats>("/api/dashboard/log-storage"),
+      ]);
       setDashLines(r.lines ?? []);
+      setLogStorage(s);
     } catch (e) {
       reportError(toErrMessage(e), { title: "Dashboard server logs" });
     }
@@ -106,10 +135,16 @@ export default function Logs() {
       if (document.hidden) return;
       void (async () => {
         try {
-          const r = await apiFetch<{ lines: string[] }>("/api/dashboard/logs", {
-            signal: ac.signal,
-          });
+          const [r, s] = await Promise.all([
+            apiFetch<{ lines: string[] }>("/api/dashboard/logs", {
+              signal: ac.signal,
+            }),
+            apiFetch<DashboardLogStorageStats>("/api/dashboard/log-storage", {
+              signal: ac.signal,
+            }),
+          ]);
           setDashLines(r.lines ?? []);
+          setLogStorage(s);
         } catch (e) {
           if (isAbortError(e)) return;
           reportError(toErrMessage(e), { title: "Dashboard server logs" });
@@ -128,6 +163,23 @@ export default function Logs() {
       ac.abort();
     };
   }, [dashPaused, reportError]);
+
+  useEffect(() => {
+    void refreshDashboardLogs();
+  }, [refreshDashboardLogs]);
+
+  const filteredDashLines = useMemo(() => {
+    let xs = dashLines;
+    const q = dashSearch.trim().toLowerCase();
+    if (q) xs = xs.filter((ln) => ln.toLowerCase().includes(q));
+    if (dashLevel !== "all") {
+      xs = xs.filter((ln) => {
+        const p = parseLogLine(ln);
+        return p.kind === "structured" && p.levelKey === dashLevel;
+      });
+    }
+    return xs;
+  }, [dashLines, dashSearch, dashLevel]);
 
   return (
     <div className="logs-observatory relative mx-auto min-h-0 w-full max-w-[1400px] px-4 py-6 md:px-6">
@@ -269,7 +321,7 @@ export default function Logs() {
         className="mt-8"
         title="Dashboard server"
         emphasis
-        description="Fastify / pino: stdout + in-memory tail here. Optional LOG_FILE env appends same NDJSON to disk. Paused until Resume; Refresh pulls once."
+        description="Fastify / pino: stdout + in-memory tail here. Optional LOG_FILE env appends same NDJSON to disk. Paused until Resume; Refresh pulls buffer and storage stats."
         actions={
           <div className="flex flex-wrap gap-2">
             <Button
@@ -299,6 +351,42 @@ export default function Logs() {
           </div>
         }
       >
+        {logStorage ? (
+          <p className="mb-2 font-mono text-[0.68rem] text-muted-foreground">
+            Tail buffer {formatBytesShort(logStorage.bufferBytes)}
+            {logStorage.logFileConfigured
+              ? ` · on-disk ${logStorage.fileBytes != null ? formatBytesShort(logStorage.fileBytes) : "— (no file yet)"} · tracked ${formatBytesShort(logStorage.totalBytes)}`
+              : null}
+          </p>
+        ) : null}
+        <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end">
+          <label className="grid min-w-0 flex-1 gap-1 text-sm sm:min-w-[200px]">
+            <span className="text-muted-foreground">Search lines</span>
+            <input
+              className="rounded-md border border-input/80 bg-background px-3 py-2 text-sm"
+              value={dashSearch}
+              onChange={(e) => setDashSearch(e.target.value)}
+              placeholder="Substring match"
+              autoComplete="off"
+            />
+          </label>
+          <label className="grid w-full gap-1 text-sm sm:w-44">
+            <span className="text-muted-foreground">Level (parsed JSON)</span>
+            <select
+              className="rounded-md border border-input/80 bg-background px-3 py-2 text-sm"
+              value={dashLevel}
+              onChange={(e) =>
+                setDashLevel(e.target.value as "all" | LogLevelKey)
+              }
+            >
+              {DASH_LEVEL_FILTER.map((lv) => (
+                <option key={lv} value={lv}>
+                  {lv === "all" ? "All levels" : lv}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
         <div className="overflow-hidden rounded-xl border border-border/45">
           <div
             ref={dashPreRef}
@@ -307,10 +395,14 @@ export default function Logs() {
               "space-y-1.5 bg-zinc-950 text-zinc-200 dark:text-emerald-100/90",
             )}
           >
-            {dashLines.length ? (
-              dashLines.map((ln, i) => (
+            {filteredDashLines.length ? (
+              filteredDashLines.map((ln, i) => (
                 <LogLineBlock key={`d-${i}-${ln.slice(0, 24)}`} line={ln} />
               ))
+            ) : dashLines.length ? (
+              <span className="text-muted-foreground">
+                No lines match search or level filter.
+              </span>
             ) : dashPaused ? (
               <span className="text-muted-foreground">
                 — paused — Refresh loads buffer; Resume enables 5s poll —

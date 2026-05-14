@@ -117,18 +117,18 @@ function HfModelSideCard({
     >
       <div className="shrink-0 space-y-1 border-b border-border/35 px-4 pb-3 pt-4">
         <h3 className="text-base font-semibold tracking-tight">Model card</h3>
-        <p className="text-sm text-muted-foreground">
-          From the public{" "}
+        <p className="text-sm text-foreground/70">
+          Public{" "}
           <a className="text-primary underline-offset-2 hover:underline" href="https://huggingface.co/docs/api">
-            Hugging Face Hub API
+            Hub API
           </a>{" "}
-          (<code className="text-xs">/api/models/…</code>), updated as you type a valid <code className="text-xs">org/model</code> id.
+          (<code className="text-xs">/api/models/…</code>), live as you type <code className="text-xs">org/model</code>.
         </p>
       </div>
       <div className="flex min-h-0 flex-1 flex-col space-y-3 px-4 pb-4 pt-3">
         {!modelIdHint && !loading && (
-          <p className="text-sm text-muted-foreground">
-            Type or pick a catalog id like <code className="text-xs">microsoft/phi-2</code> to load the card.
+          <p className="text-sm text-foreground/70">
+            Enter a catalog id (e.g. <code className="text-xs">microsoft/phi-2</code>) to load the card.
           </p>
         )}
         {loading && (
@@ -352,7 +352,7 @@ export function DownloadModelsPanel() {
         <div className="shrink-0 space-y-1 border-b border-border/35 px-4 pb-3 pt-4">
           <div className="flex items-start justify-between gap-2">
             <h3 className="text-base font-semibold tracking-tight">Pull from Hugging Face</h3>
-            <PanelHelp content={help.downloadsStream} label="About downloads" />
+            <PanelHelp content={help.downloadsStream} label="Pull stream" />
           </div>
           <p className="text-sm text-muted-foreground">
             Search picks from the public HF catalog; <code className="text-xs">lms get</code> streams below. The{" "}

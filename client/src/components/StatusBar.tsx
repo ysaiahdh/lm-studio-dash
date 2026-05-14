@@ -108,8 +108,7 @@ export default function StatusBar() {
                   </NavLink>
                 </TooltipTrigger>
                 <TooltipContent side="top" className="max-w-xs text-xs">
-                  Latest host snapshot (GPU VRAM from the sampler’s unified-memory probe when available). Open
-                  Hardware for RAM, history, and charts.
+                  Latest host snapshot. Open Hardware for RAM, charts, and history.
                 </TooltipContent>
               </Tooltip>
               <Separator orientation="vertical" className="h-3" />
@@ -136,23 +135,19 @@ export default function StatusBar() {
                   ) : null}
                 </div>
               </TooltipTrigger>
-              <TooltipContent side="top" className="max-w-xs text-xs">
-                {stripCompact ? (
-                  <>
-                    Mean completion <strong>tokens per second</strong> for the
-                    last hour only. In Look &amp; feel, set the status bar to{" "}
-                    <strong>Full</strong> to also show the 24-hour value.
-                  </>
-                ) : (
-                  <>
-                    Mean completion tokens per second from recorded runs in
-                    `completion_observations`, over <strong>1h</strong> and{" "}
-                    <strong>24h</strong> rolling
-                    windows. When both numbers are close, recent load matches the
-                    longer-window average.
-                  </>
-                )}
-              </TooltipContent>
+                <TooltipContent side="top" className="max-w-xs text-xs">
+                  {stripCompact ? (
+                    <>
+                      Mean completion <strong>tokens/s</strong> (1h). Set status bar to{" "}
+                      <strong>Full</strong> in Look &amp; feel for 24h too.
+                    </>
+                  ) : (
+                    <>
+                      Mean tokens/s from SQLite completions over <strong>1h</strong> and{" "}
+                      <strong>24h</strong>. Close values mean recent load matches the longer window.
+                    </>
+                  )}
+                </TooltipContent>
             </Tooltip>
           ) : null}
           {!stripHidden && loadsShort ? (
@@ -173,8 +168,8 @@ export default function StatusBar() {
                 </TooltipTrigger>
                 <TooltipContent side="top" className="max-w-sm text-xs">
                   {m?.loadedCount === 1
-                    ? "One model in the latest snapshot. See Models for the full list."
-                    : `${m?.loadedCount ?? 0} loaded; text after the dot is the primary model from the snapshot. Open Models for details.`}
+                    ? "One model in the snapshot. Open Models for the full list."
+                    : `${m?.loadedCount ?? 0} loaded; after the dot is the primary model from the snapshot.`}
                 </TooltipContent>
               </Tooltip>
             </>

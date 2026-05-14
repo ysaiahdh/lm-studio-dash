@@ -4,6 +4,7 @@ import { PanelHelp } from "../PanelHelp";
 import { cn } from "@/lib/utils";
 
 type Props = {
+  id?: string;
   title: string;
   kicker?: string;
   description?: ReactNode;
@@ -18,6 +19,7 @@ type Props = {
 };
 
 export function PageSection({
+  id,
   title,
   kicker,
   description,
@@ -31,8 +33,8 @@ export function PageSection({
 }: Props) {
   const titleClass = cn(
     "font-display font-semibold tracking-tight text-foreground",
-    heading === "h2" && "text-lg sm:text-xl",
-    heading === "h3" && "text-base sm:text-[1.05rem]",
+    heading === "h2" && "text-lg sm:text-[1.35rem]",
+    heading === "h3" && "text-base sm:text-lg",
   );
 
   const titleBlock = (
@@ -47,7 +49,7 @@ export function PageSection({
   );
 
   return (
-    <section className={cn("min-w-0 scroll-mt-4", className)}>
+    <section id={id} className={cn("min-w-0 scroll-mt-4", className)}>
       <header
         className={cn(
           "mb-4 flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-4",
@@ -56,7 +58,7 @@ export function PageSection({
       >
         <div className="min-w-0 flex-1 space-y-2">
           {kicker ? (
-            <p className="text-[0.62rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+            <p className="text-[0.65rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground/95">
               {kicker}
             </p>
           ) : null}
@@ -69,7 +71,7 @@ export function PageSection({
             titleBlock
           )}
           {description ? (
-            <div className="w-full min-w-0 max-w-full text-sm leading-relaxed text-muted-foreground">
+            <div className="w-full min-w-0 max-w-full text-sm leading-relaxed text-foreground/72">
               {description}
             </div>
           ) : null}

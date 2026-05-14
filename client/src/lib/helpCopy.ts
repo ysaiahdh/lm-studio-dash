@@ -3,9 +3,9 @@ import type { PanelHelpContent } from "../components/PanelHelp";
 export const help: Record<string, PanelHelpContent> = {
   overviewRuntime: {
     purpose:
-      "LM Studio REST reachability at the last sampler tick, plus bind address and proxy mode.",
+      "LM REST reachability at the last sampler tick, plus bind and proxy mode.",
     dataSource:
-      "Latest `metric_samples.lm_api_ok` row plus `GET /api/overview/dashboard`.",
+      "Latest `metric_samples.lm_api_ok` and `GET /api/overview/dashboard`.",
     underTheHood: [
       "Sampler runs `lms ps` on `LM_POLL_INTERVAL_MS` (≥30s when unset in env vs sample interval). `GET {LM_BASE_URL}/api/v0/models` for stored catalog JSON runs at most once per 5 minutes when the last LM HTTP check succeeded.",
       "Reachability is a point-in-time check, not continuous monitoring.",
@@ -15,7 +15,7 @@ export const help: Record<string, PanelHelpContent> = {
   },
   overviewThroughput: {
     purpose:
-      "Hourly completion-token sparkline for the last 24 hours (same window as the pulse strip).",
+      "Hourly completion-token totals for the last 24h (same window as the pulse strip).",
     dataSource: "SQLite `completion_observations` via `GET /api/overview/dashboard`.",
     underTheHood: [
       "Rows come from `lms log` diagnostics (`ingest_channel=lms_log`) plus any older SQLite rows still in the DB — not from dashboard HTTP or the current HTTP proxy.",
@@ -24,7 +24,7 @@ export const help: Record<string, PanelHelpContent> = {
   },
   overviewPulse: {
     purpose:
-      "Tight KPI strip: recent runs, 24h volume and speed, how many models and LM session ids touched completions, plus a 24h telemetry error total.",
+      "KPI strip: recent runs, 24h volume and speed, model and LM session diversity, plus 24h telemetry errors.",
     dataSource:
       "`GET /api/overview/dashboard` (completion aggregates + `events` count).",
     underTheHood: [
@@ -48,7 +48,7 @@ export const help: Record<string, PanelHelpContent> = {
   },
   overviewLive: {
     purpose:
-      "Live completion activity (privacy-filtered). The buffer is populated only when code calls `noteSseDataLineFromChunk` on parsed SSE chunks (dashboard chat-stream does not wire this today).",
+      "Live completion lines (privacy-filtered). Filled only when something calls `noteSseDataLineFromChunk` (dashboard chat does not wire this today).",
     dataSource:
       "In-memory ring buffer from `GET /api/live/activity`.",
     underTheHood: [
@@ -78,7 +78,7 @@ export const help: Record<string, PanelHelpContent> = {
   },
   activityFilters: {
     purpose:
-      "Time range, models, completion source (`ingestChannel`), and HTTP path prefix. Summary and every tab use the same filtered history.",
+      "Time range, models, ingest channel, and HTTP path prefix. Summary and every tab share this scope.",
     dataSource: "`GET /api/analytics/*` with your scope params.",
     underTheHood: [
       "Token and TPS aggregates read `completion_observations` with your model / `ingest_channel` / `pathPrefix` clauses.",
@@ -371,6 +371,18 @@ export const help: Record<string, PanelHelpContent> = {
       "LAN list uses `os.networkInterfaces()` non-internal IPv4 (e.g. 192.168.x.x).",
     ],
   },
+  /** Info page: merged URLs + bind/LM/proxy/retention (replaces separate Local URL + Snapshot panels). */
+  infoConnection: {
+    purpose:
+      "Reach this dashboard from loopback and LAN, and read live bind address, LM REST base, optional HTTP proxy, and metrics retention from the running server (no secrets).",
+    dataSource:
+      "`GET /api/config` (same payload as Settings; API key presence is boolean only).",
+    underTheHood: [
+      "`dashboardLocalUrl` is bind-aware; when bind is `0.0.0.0` or `::`, loopback URL uses `127.0.0.1` for same-machine use.",
+      "LAN URLs use `os.networkInterfaces()` non-internal IPv4 (e.g. 192.168.x.x).",
+      "Requires read auth when `REQUIRE_API_KEY_FOR_READS` or browser key is used.",
+    ],
+  },
   modelsInventory: {
     purpose: "Disk inventory and VRAM/runtime state from LM Studio CLI.",
     dataSource: "`GET /api/lms/ls` and `GET /api/lms/ps` (`lms ls` / `lms ps` JSON).",
@@ -644,7 +656,7 @@ export const help: Record<string, PanelHelpContent> = {
   },
   bottomBar: {
     purpose:
-      "Left: tokens/s, latest host sample (CPU/GPU/VRAM link), loaded models link; on small screens also sample age, bind, LM URL, reachability. Right: proxy, sampler interval, API key posture. **LMS** process status is in the header.",
+      "Left: tokens/s, host sample link, loaded models; small screens add sample age, bind, LM URL, reachability. Right: proxy, sampler, API lock. **LMS** lives in the header.",
     dataSource:
       "`GET /api/overview/dashboard`; `GET /api/health` and `GET /api/config` for bind, LM URL, proxy, sampler, API lock.",
     underTheHood: [

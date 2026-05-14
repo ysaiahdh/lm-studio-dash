@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { CircleHelp } from "lucide-react";
 
 export type PanelHelpContent = {
   purpose: string;
@@ -102,11 +103,11 @@ export function PanelHelp({ content, label = "About this panel" }: { content: Pa
     >
       <p className="panel-help-purpose">{content.purpose}</p>
       <p className="panel-help-meta">
-        <strong>Data:</strong> {content.dataSource}
+        <strong>Source:</strong> {content.dataSource}
       </p>
       {content.underTheHood.length > 0 ? (
         <div className="panel-help-uth">
-          <strong>How it works</strong>
+          <strong>Details</strong>
           <ul>
             {content.underTheHood.map((line) => (
               <li key={line}>{line}</li>
@@ -116,7 +117,7 @@ export function PanelHelp({ content, label = "About this panel" }: { content: Pa
       ) : null}
       {content.caveats && (
         <p className="panel-help-caveat">
-          <strong>Note:</strong> {content.caveats}
+          <strong>Heads-up:</strong> {content.caveats}
         </p>
       )}
     </div>
@@ -127,7 +128,7 @@ export function PanelHelp({ content, label = "About this panel" }: { content: Pa
       <button
         ref={btnRef}
         type="button"
-        className="panel-help-btn"
+        className="panel-help-btn inline-flex items-center justify-center"
         aria-label={label}
         aria-expanded={open}
         aria-controls={popId}
@@ -145,7 +146,7 @@ export function PanelHelp({ content, label = "About this panel" }: { content: Pa
           if (!popRef.current?.contains(e.relatedTarget as Node)) setOpen(false);
         }}
       >
-        ?
+        <CircleHelp className="size-3.5" strokeWidth={2.25} aria-hidden />
       </button>
       {typeof document !== "undefined" && pop ? createPortal(pop, document.body) : null}
     </span>

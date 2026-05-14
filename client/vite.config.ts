@@ -33,6 +33,9 @@ export default defineConfig(({ mode }) => {
         "/api": {
           target: `http://127.0.0.1:${apiPort}`,
           changeOrigin: true,
+          /** Avoid dev-proxy idle timeouts cutting off long SSE streams (e.g. chat). */
+          timeout: 0,
+          proxyTimeout: 0,
           configure(proxy) {
             proxy.on("proxyReq", (proxyReq) => {
               const key = rootEnv.API_KEY?.trim();

@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { useRuntimeStatus } from "../context/RuntimeContext";
+import { useRuntime, useRuntimeStatus } from "../context/RuntimeContext";
 import { truncateMiddle } from "../lib/truncateMiddle";
 import { PanelHelp } from "./PanelHelp";
 import { help } from "../lib/helpCopy";
-import { LmsStatusPanel } from "./LmsStatusPanel";
+import { LmsLocalServerControls } from "./LmsLocalServerControls";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge";
 export function ConnectionDetailsDialog() {
   const [open, setOpen] = useState(false);
   const rt = useRuntimeStatus();
+  const { refresh: refreshRuntime } = useRuntime();
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -76,8 +77,14 @@ export function ConnectionDetailsDialog() {
               <dd>{rt.sampleAgeLabel}</dd>
             </div>
           </dl>
-          <div className="mt-4 rounded-lg border bg-muted/30 p-3">
-            <LmsStatusPanel summaryLabel="LMS process status (on demand)" className="group" panelClassName="mt-2 max-h-48 overflow-auto rounded-md border bg-background p-2" />
+          <div className="mt-4 space-y-3 rounded-lg border bg-muted/30 p-3">
+            <p className="text-xs font-semibold text-foreground/90">LM local API</p>
+            <LmsLocalServerControls
+              compact
+              active={open}
+              hideHttpBadge
+              onLmsChanged={() => void refreshRuntime()}
+            />
           </div>
         </ScrollArea>
         <DialogFooter className="border-t px-6 py-4">

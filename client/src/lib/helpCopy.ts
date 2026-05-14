@@ -397,6 +397,18 @@ export const help: Record<string, PanelHelpContent> = {
       "Sampling controls (temperature, seed, max tokens, top‑p, etc.) are not `lms load` flags — configure them in LM Studio after load (Inference tab / chat).",
     ],
   },
+  lmsLocalApi: {
+    purpose:
+      "Start or stop LM Studio’s OpenAI-compatible local HTTP API from the dashboard (`lms server start` / `stop`), so you can run `lms` headless without using the LM Studio GUI for the server toggle.",
+    dataSource:
+      "`GET /api/lms/server/status`, `POST /api/lms/server/start`, `POST /api/lms/server/stop` (server runs your configured `lms` binary).",
+    underTheHood: [
+      "`lms ps` can show a loaded model while `lms server status` reports the API off — weights in memory and the REST server are separate.",
+      "“LM HTTP reachable” uses the dashboard sampler’s last check to `LM_BASE_URL` (e.g. `/api/v0/models`), not the CLI status string.",
+    ],
+    caveats:
+      "Start/stop require dashboard write auth when `API_KEY` is set. Port and bind must match `LM_BASE_URL` in the server environment.",
+  },
   modelsRemove: {
     purpose:
       "Remove a downloaded model directory or file from the LM Studio models folder.",

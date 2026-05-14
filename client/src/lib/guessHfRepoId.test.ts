@@ -1,5 +1,45 @@
 import { describe, expect, it } from "vitest";
-import { guessHfRepoIdFromModelKey, guessHfRepoIdFromPath, hfHubModelUrl } from "./guessHfRepoId";
+import {
+  guessHfRepoIdFromLsCatalog,
+  guessHfRepoIdFromModelKey,
+  guessHfRepoIdFromPath,
+  hfHubModelUrl,
+  hfHubSearchUrl,
+  hfRepoLineRedundantWithModelId,
+} from "./guessHfRepoId";
+
+describe("hfRepoLineRedundantWithModelId", () => {
+  it("detects identical org/repo", () => {
+    expect(hfRepoLineRedundantWithModelId("google/gemma-3-4b", "google/gemma-3-4b")).toBe(true);
+  });
+
+  it("detects quant variant vs bare repo id", () => {
+    expect(
+      hfRepoLineRedundantWithModelId("google/gemma-4-e4b@q4_k_m", "google/gemma-4-e4b"),
+    ).toBe(true);
+  });
+
+  it("is false for different repos", () => {
+    expect(hfRepoLineRedundantWithModelId("org/a", "org/b")).toBe(false);
+  });
+});
+
+describe("guessHfRepoIdFromLsCatalog", () => {
+  it("maps bare modelKey to publisher path repo", () => {
+    const ls = {
+      ls: [
+        {
+          modelKey: "quantized-gemma-2b",
+          path: "mlx-community/quantized-gemma-2b",
+          publisher: "mlx-community",
+        },
+      ],
+    };
+    expect(guessHfRepoIdFromLsCatalog("quantized-gemma-2b", ls)).toBe(
+      "mlx-community/quantized-gemma-2b",
+    );
+  });
+});
 
 describe("guessHfRepoIdFromPath", () => {
   it("parses org/model from last two path segments", () => {
@@ -62,7 +102,25 @@ describe("guessHfRepoIdFromModelKey", () => {
 });
 
 describe("hfHubModelUrl", () => {
-  it("encodes repo id for URL path (keeps slash)", () => {
+  it("encodes namespace and repo separately", () => {
     expect(hfHubModelUrl("microsoft/phi-2")).toBe("https://huggingface.co/microsoft/phi-2");
+  });
+
+  it("encodes non-ascii and reserved characters in segments", () => {
+    expect(hfHubModelUrl("caf\u00e9/demo")).toBe(
+      "https://huggingface.co/caf%C3%A9/demo",
+    );
+  });
+});
+
+describe("hfHubSearchUrl", () => {
+  it("builds full-text search URL", () => {
+    expect(hfHubSearchUrl("google/gemma-3-4b")).toBe(
+      "https://huggingface.co/search/full-text?q=google%2Fgemma-3-4b",
+    );
+  });
+
+  it("handles empty query", () => {
+    expect(hfHubSearchUrl("  ")).toBe("https://huggingface.co/search/full-text");
   });
 });

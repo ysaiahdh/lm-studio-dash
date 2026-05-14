@@ -1,3 +1,10 @@
+import { normalizePathSlashes, stripLastSegmentQuantSuffix } from "./dedupeModelPaths";
+import {
+  catalogMatchIds,
+  getLsModelRows,
+  normModelKey,
+} from "./resolveLmsModelKey";
+
 const REPO_PAIR = /^[a-zA-Z0-9][a-zA-Z0-9._-]*\/[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 
 /** One path segment after splitting a `models--…--…` Hub cache folder name on `--`. */
@@ -51,9 +58,24 @@ function repoIdFromHubModelsCacheFolderSegment(seg: string): string | null {
   return parts.join("/");
 }
 
-/** `https://huggingface.co/org/model` with safe encoding (spaces etc.). */
+/** Model page on the Hub (`namespace` / `repo` each passed through `encodeURIComponent`). */
 export function hfHubModelUrl(repoId: string): string {
-  return `https://huggingface.co/${encodeURI(repoId.trim())}`;
+  const raw = repoId.trim().replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!raw) return "https://huggingface.co/";
+  const slash = raw.indexOf("/");
+  if (slash <= 0 || slash >= raw.length - 1) {
+    return `https://huggingface.co/${encodeURIComponent(raw)}`;
+  }
+  const ns = raw.slice(0, slash);
+  const name = raw.slice(slash + 1);
+  return `https://huggingface.co/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`;
+}
+
+/** Full-text search when we do not have a confirmed repo id (HF API error or unknown layout). */
+export function hfHubSearchUrl(query: string): string {
+  const q = query.trim();
+  if (!q) return "https://huggingface.co/search/full-text";
+  return `https://huggingface.co/search/full-text?q=${encodeURIComponent(q)}`;
 }
 
 /**
@@ -106,5 +128,49 @@ export function guessHfRepoIdFromModelKey(mk: string): string | null {
   if (fromPath) return fromPath;
   const bare = t.replace(/@[a-zA-Z0-9._+-]+$/, "");
   if (REPO_PAIR.test(bare) && !isBlockedOrg(bare.split("/")[0] ?? "")) return bare;
+  return null;
+}
+
+/**
+ * True when the Hub repo line would repeat the model id (same org/repo after dropping `@quant`).
+ */
+export function hfRepoLineRedundantWithModelId(
+  modelId: string,
+  hubRepoId: string,
+): boolean {
+  const a = normModelKey(
+    stripLastSegmentQuantSuffix(normalizePathSlashes(modelId.trim())),
+  );
+  const b = normModelKey(
+    stripLastSegmentQuantSuffix(normalizePathSlashes(hubRepoId.trim())),
+  );
+  return a === b;
+}
+
+/**
+ * Resolve HF repo id for bare `lms` keys (e.g. `quantized-gemma-2b`) using structured `lms ls` rows.
+ */
+export function guessHfRepoIdFromLsCatalog(modelId: string, ls: unknown): string | null {
+  const u = normModelKey(modelId);
+  if (!u) return null;
+  for (const row of getLsModelRows(ls)) {
+    const hit = catalogMatchIds(row).some((id) => normModelKey(id) === u);
+    if (!hit) continue;
+    const path = typeof row.path === "string" ? row.path.trim() : "";
+    if (path) {
+      const fromPath = guessHfRepoIdFromPath(path);
+      if (fromPath) return fromPath;
+    }
+    const pub = typeof row.publisher === "string" ? row.publisher.trim() : "";
+    const mk = typeof row.modelKey === "string" ? row.modelKey.trim() : "";
+    if (pub && mk) {
+      const c = guessHfRepoIdFromModelKey(`${pub}/${mk}`);
+      if (c) return c;
+    }
+    if (mk) {
+      const c = guessHfRepoIdFromModelKey(mk);
+      if (c) return c;
+    }
+  }
   return null;
 }

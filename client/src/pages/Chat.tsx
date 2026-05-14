@@ -13,10 +13,10 @@ import { toErrMessage } from "../lib/errors";
 import { formatChartAxisTime } from "../lib/format";
 import { fetchLmsCatalogAndPs, loadedKeysFromLsPs } from "../lib/lmsLsPs";
 import { canonicalLoadedKey } from "../lib/resolveLmsModelKey";
+import { parseTurnMetricFromOpenAiSseChunk } from "../lib/openAiChatTurnMetric";
 import {
-  extractPromptCachedTokensFromUsage,
+  extractPromptCachedTokensFromChunkSurface,
   extractTpsFromOpenAiStyleChunk,
-  readOpenAiNumericField,
 } from "../lib/openAiStreamMetrics";
 import { appendUtf8ChunkEmitCompleteLines, type SseUtf8LineBuffer } from "../lib/sseUtf8LineAccumulator";
 import { PanelHelp } from "../components/PanelHelp";
@@ -36,7 +36,7 @@ type TurnMetric = {
   prompt_tokens: number;
   completion_tokens: number;
   tps: number | null;
-  /** From `usage.prompt_tokens_details.cached_tokens` when LM Studio sends it. */
+  /** From `usage` / `stats` on SSE chunks; merged across chunks when LM drops cache on the final usage. */
   prompt_cached_tokens?: number | null;
   /** Wall ms from stream start to first assistant delta (client-measured). */
   time_to_first_token_ms?: number | null;
@@ -57,49 +57,43 @@ function parseDeltaContent(payload: string): string | null {
     const choices = j.choices as unknown[] | undefined;
     const c0 = choices?.[0] as Record<string, unknown> | undefined;
     const delta = c0?.delta as Record<string, unknown> | undefined;
-    const t = delta?.content;
-    return typeof t === "string" ? t : null;
+    if (!delta) return null;
+    const t = delta.content;
+    if (typeof t === "string" && t.length > 0) return t;
+    if (Array.isArray(t)) {
+      for (const part of t) {
+        if (part && typeof part === "object") {
+          const tx = (part as Record<string, unknown>).text;
+          if (typeof tx === "string" && tx.length > 0) return tx;
+        }
+      }
+    }
+    const rc = delta.reasoning_content;
+    if (typeof rc === "string" && rc.length > 0) return rc;
+    return null;
   } catch {
     return null;
   }
 }
 
-function parseUsage(payload: string): TurnMetric | null {
-  if (!payload || payload === "[DONE]") return null;
-  try {
-    const j = JSON.parse(payload) as Record<string, unknown>;
-    const usage = j.usage as Record<string, unknown> | undefined;
-    if (!usage || typeof usage !== "object") return null;
+function mergePromptCached(
+  prev: number | null | undefined,
+  next: number | null | undefined,
+): number | null {
+  const n = next != null && next > 0 ? next : null;
+  const p = prev != null && prev > 0 ? prev : null;
+  return n ?? p ?? null;
+}
 
-    const pick = (snake: string, camel: string) =>
-      readOpenAiNumericField(usage[snake]) ?? readOpenAiNumericField(usage[camel]);
-
-    const pt = pick("prompt_tokens", "promptTokens") ?? 0;
-    let ct = pick("completion_tokens", "completionTokens");
-    const total = pick("total_tokens", "totalTokens");
-    if (ct == null && total != null) {
-      ct = Math.max(0, total - pt);
-    }
-    if (ct == null) return null;
-
-    const tps = extractTpsFromOpenAiStyleChunk(j);
-    const prompt_cached_tokens =
-      extractPromptCachedTokensFromUsage(usage) ??
-      readOpenAiNumericField(usage.prompt_cached_tokens) ??
-      readOpenAiNumericField(usage.promptCachedTokens);
-
-    return {
-      prompt_tokens: pt,
-      completion_tokens: ct,
-      tps,
-      prompt_cached_tokens:
-        prompt_cached_tokens != null && prompt_cached_tokens > 0
-          ? prompt_cached_tokens
-          : null,
-    };
-  } catch {
-    return null;
-  }
+function mergeTurnUsage(prev: TurnMetric, next: TurnMetric): TurnMetric {
+  return {
+    ...next,
+    prompt_cached_tokens: mergePromptCached(
+      prev.prompt_cached_tokens,
+      next.prompt_cached_tokens,
+    ),
+    tps: next.tps ?? prev.tps ?? null,
+  };
 }
 
 function formatMsDur(ms: number | null | undefined): string {
@@ -107,6 +101,13 @@ function formatMsDur(ms: number | null | undefined): string {
   if (ms < 1000) return `${Math.round(ms)} ms`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
   return `${(ms / 60_000).toFixed(1)} min`;
+}
+
+function formatStreamWall(ms: number | null | undefined): string {
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return "—";
+  if (ms < 1) return "<1 ms";
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  return `${(ms / 1000).toFixed(1)} s`;
 }
 
 /** Match default server `CHAT_STREAM_SSE_LINE_CARRY_MAX_CHARS` to bound browser memory. */
@@ -237,11 +238,7 @@ function ThreadMetricsGrid({
         />
         <MetricCell
           label="Last stream wall"
-          value={
-            sessionAgg.lastStreamMs != null
-              ? `${(sessionAgg.lastStreamMs / 1000).toFixed(1)} s`
-              : "—"
-          }
+          value={formatStreamWall(sessionAgg.lastStreamMs)}
         />
         <MetricCell
           label="Last TPS"
@@ -255,11 +252,18 @@ function ThreadMetricsGrid({
         />
       </div>
       <p className="mt-2.5 text-[0.65rem] leading-snug text-muted-foreground">
-        Usage + client TTFT from final SSE chunk when present;{" "}
+        Usage + client TTFT from SSE when present. Prompt cache scans root /{" "}
+        <code className="rounded bg-muted/80 px-0.5 font-mono text-[0.6rem]">choices[0]</code> / nested{" "}
+        <code className="rounded bg-muted/80 px-0.5 font-mono text-[0.6rem]">response</code> for{" "}
         <code className="rounded bg-muted/80 px-0.5 font-mono text-[0.6rem]">
-          cached_tokens
-        </code>{" "}
-        only if LM sends it.
+          usage.prompt_tokens_details.cached_tokens
+        </code>
+        ,{" "}
+        <code className="rounded bg-muted/80 px-0.5 font-mono text-[0.6rem]">
+          usage.input_tokens_details.cached_tokens
+        </code>
+        , flat cache fields, and <code className="rounded bg-muted/80 px-0.5 font-mono text-[0.6rem]">stats.*</code>{" "}
+        some LMs emit; max is taken per chunk if multiple surfaces disagree. Values are merged across chunks if the final usage omits cache.
       </p>
     </>
   );
@@ -286,6 +290,7 @@ type ChatTurnSnapshot = {
   prompt_tokens: number | null;
   completion_tokens: number | null;
   tps: number | null;
+  prompt_cached_tokens?: number | null;
 };
 
 type ChatCompletionRow = {
@@ -350,19 +355,17 @@ export default function Chat() {
 
   const refreshModels = useCallback(async () => {
     setErr(null);
-    try {
-      const { ls, ps } = await fetchLmsCatalogAndPs();
-      const keys = loadedKeysFromLsPs(ls, ps);
-      setLoadedKeys(keys);
-      setModel((prev) => {
-        if (!keys.length) return "";
-        const c = prev.trim() ? canonicalLoadedKey(prev, ls) : "";
-        if (c && keys.includes(c)) return c;
-        return keys[0] ?? "";
-      });
-    } catch (e) {
-      setErr(toErrMessage(e));
-    }
+    const { ls, ps, lsError, psError } = await fetchLmsCatalogAndPs();
+    const keys = loadedKeysFromLsPs(ls, ps);
+    setLoadedKeys(keys);
+    setModel((prev) => {
+      if (!keys.length) return "";
+      const c = prev.trim() ? canonicalLoadedKey(prev, ls) : "";
+      if (c && keys.includes(c)) return c;
+      return keys[0] ?? "";
+    });
+    const parts = [lsError, psError].filter(Boolean);
+    if (parts.length) setErr(parts.join("\n\n"));
   }, []);
 
   useEffect(() => {
@@ -397,12 +400,26 @@ export default function Chat() {
       }
     }
     const last = turns[turns.length - 1];
+    const lastTpsFromWall =
+      last &&
+      last.completion_tokens > 0 &&
+      last.stream_elapsed_ms != null &&
+      Number.isFinite(last.stream_elapsed_ms) &&
+      last.stream_elapsed_ms >= 0
+        ? last.completion_tokens /
+          (Math.max(last.stream_elapsed_ms, 1) / 1000)
+        : null;
     return {
       turns: turns.length,
       prompt_tokens: pt,
       completion_tokens: ct,
       avgTps: tpsN ? tpsSum / tpsN : null,
-      lastTps: last?.tps ?? null,
+      lastTps:
+        last?.tps != null && Number.isFinite(last.tps)
+          ? last.tps
+          : lastTpsFromWall != null && Number.isFinite(lastTpsFromWall)
+            ? lastTpsFromWall
+            : null,
       lastPrompt: last?.prompt_tokens ?? null,
       lastCompletion: last?.completion_tokens ?? null,
       sumCached: cachedSum,
@@ -483,7 +500,10 @@ export default function Chat() {
         prompt_tokens: t.prompt_tokens ?? 0,
         completion_tokens: t.completion_tokens ?? 0,
         tps: t.tps ?? null,
-        prompt_cached_tokens: null,
+        prompt_cached_tokens:
+          t.prompt_cached_tokens != null && t.prompt_cached_tokens > 0
+            ? t.prompt_cached_tokens
+            : null,
         time_to_first_token_ms: null,
         stream_elapsed_ms: null,
       })),
@@ -570,6 +590,7 @@ export default function Chat() {
       const sseAcc = {
         turnUsage: null as TurnMetric | null,
         lastStreamTps: null as number | null,
+        pendingCache: null as number | null,
       };
       streamPendingRef.current = "";
       if (streamFlushRaf.current != null) {
@@ -588,6 +609,38 @@ export default function Chat() {
         if (chunk) {
           const t = extractTpsFromOpenAiStyleChunk(chunk);
           if (t != null) sseAcc.lastStreamTps = t;
+          const usage = parseTurnMetricFromOpenAiSseChunk(chunk);
+          if (usage) {
+            const mergedTps = usage.tps ?? sseAcc.lastStreamTps ?? null;
+            const mergedCache =
+              usage.prompt_cached_tokens != null && usage.prompt_cached_tokens > 0
+                ? usage.prompt_cached_tokens
+                : sseAcc.pendingCache;
+            sseAcc.pendingCache = null;
+            const u: TurnMetric = {
+              ...usage,
+              tps: mergedTps,
+              prompt_cached_tokens: mergedCache,
+            };
+            sseAcc.turnUsage = sseAcc.turnUsage
+              ? mergeTurnUsage(sseAcc.turnUsage, u)
+              : u;
+          } else {
+            const oc = extractPromptCachedTokensFromChunkSurface(chunk);
+            if (oc != null && oc > 0) {
+              if (sseAcc.turnUsage) {
+                sseAcc.turnUsage = {
+                  ...sseAcc.turnUsage,
+                  prompt_cached_tokens: mergePromptCached(
+                    sseAcc.turnUsage.prompt_cached_tokens,
+                    oc,
+                  ),
+                };
+              } else {
+                sseAcc.pendingCache = mergePromptCached(sseAcc.pendingCache, oc);
+              }
+            }
+          }
         }
         const piece = parseDeltaContent(payload);
         if (piece) {
@@ -603,12 +656,6 @@ export default function Chat() {
             });
           }
         }
-        const usage = parseUsage(payload);
-        if (usage)
-          sseAcc.turnUsage = {
-            ...usage,
-            tps: usage.tps ?? sseAcc.lastStreamTps ?? null,
-          };
       });
       if (streamFlushRaf.current != null) {
         cancelAnimationFrame(streamFlushRaf.current);
@@ -634,12 +681,14 @@ export default function Chat() {
         };
         if (
           (merged.tps == null || !Number.isFinite(merged.tps)) &&
-          merged.completion_tokens > 0
+          merged.completion_tokens > 0 &&
+          streamWallMs >= 0
         ) {
-          const sec = streamWallMs / 1000;
-          if (sec >= 0.05) {
-            merged = { ...merged, tps: merged.completion_tokens / sec };
-          }
+          const sec = Math.max(streamWallMs, 1) / 1000;
+          merged = {
+            ...merged,
+            tps: merged.completion_tokens / sec,
+          };
         }
         setTurns((prev) => [...prev, merged]);
       }
@@ -738,7 +787,7 @@ export default function Chat() {
                 "`POST /api/lm/chat-stream` forwards to LM with `stream_options.include_usage` when supported.",
                 "Transcript rows are stored in `chat_turn_snapshots` when you pass `conversation_id` (token fields come from the same SSE rollup).",
                 "Time-to-first-token is measured in the browser (first non-empty assistant delta vs stream start).",
-                "`prompt_tokens_details.cached_tokens` is shown when the final usage chunk includes it (often absent in LM Studio).",
+                "`prompt_tokens_details` / `input_tokens_details` cached counts, flat cache fields, `stats.*`, and `choices[0].usage` when root omits cache; merged across SSE chunks when the final usage drops cache.",
                 "`GET /api/chat/sessions` lists dashboard transcript threads plus LM `lm_studio_session_id` groups and external `conversation_id` threads from `lms log` completion rows.",
                 "`GET /api/chat/session` returns transcript turns for app threads, or `completion_observations` rows (`ingest_channel=lms_log`) for LM / external sessions.",
               ],

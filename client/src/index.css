@@ -626,16 +626,46 @@ html[data-theme="light"] .card::before {
   gap: 0.45rem;
 }
 
-.activity-scope-row--primary {
+.activity-scope-row--filters-top {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 0.45rem 0.65rem;
+  max-width: min(100%, 64rem);
+}
+
+.activity-scope-row--filters-top .activity-scope-bucket-hint {
+  flex: 1 1 10rem;
+  min-width: 0;
+  margin: 0;
+  padding-bottom: 0.2rem;
+  font-size: 0.68rem;
+  line-height: 1.25;
+  white-space: normal;
+  align-self: flex-end;
+}
+
+.activity-scope-row--filters-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  max-width: min(100%, 64rem);
+}
+
+.activity-scope-row--filters-path .activity-field--scope.activity-field--path {
+  flex: 1 1 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .activity-field--scope.activity-field--time {
   flex: 0 0 auto;
   width: clamp(7.25rem, 16vw, 9.25rem);
+}
+
+.activity-field--scope.activity-field--ingest {
+  flex: 0 0 auto;
+  width: clamp(11rem, 32vw, 15rem);
 }
 
 .activity-field--scope.activity-field--via {
@@ -644,9 +674,9 @@ html[data-theme="light"] .card::before {
 }
 
 .activity-field--scope.activity-field--path {
-  flex: 0 1 auto;
+  flex: 1 1 100%;
   min-width: 0;
-  max-width: min(100%, 32rem);
+  max-width: min(100%, 64rem);
 }
 
 .activity-scope-path-wrap {
@@ -654,6 +684,13 @@ html[data-theme="light"] .card::before {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.3rem 0.45rem;
+}
+
+.activity-scope-row--filters-path .activity-scope-path-wrap > input {
+  flex: 1 1 12rem;
+  min-width: min(100%, 10rem);
+  max-width: min(100%, 26rem);
+  width: auto;
 }
 
 .activity-scope-path-wrap > input {
@@ -685,7 +722,7 @@ html[data-theme="light"] .card::before {
   margin: 0 0 0.2rem;
   font-size: 0.7rem;
   line-height: 1.2;
-  white-space: nowrap;
+  white-space: normal;
   flex: 0 0 auto;
   align-self: center;
   font-variant-numeric: tabular-nums;
@@ -695,16 +732,21 @@ html[data-theme="light"] .card::before {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.4rem 0.65rem;
+  justify-content: flex-start;
+  gap: 0.45rem 0.65rem;
   padding-top: 0.35rem;
   border-top: 1px solid color-mix(in srgb, var(--border) 28%, transparent);
+  max-width: min(100%, 64rem);
 }
 
 .activity-scope-row--presets .activity-preset-chips {
-  flex: 1 1 10rem;
+  flex: 0 1 auto;
   min-width: 0;
   margin: 0;
+}
+
+.activity-preset-save {
+  flex-shrink: 0;
 }
 
 .activity-scope-toolbar .activity-field--scope label {
@@ -889,9 +931,9 @@ html[data-theme="light"] .card::before {
 }
 
 .activity-model-pick--toolbar {
-  flex: 1.15 1 13rem;
+  flex: 0 1 min(18rem, 100%);
   min-width: min(100%, 10.5rem);
-  max-width: 100%;
+  max-width: min(100%, 20rem);
   border-radius: 8px;
   border: 1px solid color-mix(in srgb, var(--border) 40%, transparent);
   background: var(--input-bg);
@@ -910,6 +952,8 @@ html[data-theme="light"] .card::before {
   font-weight: 600;
   color: var(--text-secondary);
   border-bottom: 1px solid transparent;
+  justify-content: flex-start;
+  gap: 0.45rem;
 }
 
 .activity-model-pick--toolbar[open] summary {
@@ -1094,8 +1138,21 @@ html[data-theme="light"] .card::before {
 
 .activity-hero-stat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
   gap: 0.65rem 1rem;
+  /* auto-fill + minmax produced 5+1 on wide viewports; fixed tracks keep rows balanced */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (min-width: 480px) {
+  .activity-hero-stat-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1280px) {
+  .activity-hero-stat-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
 }
 
 .activity-hero-stat {

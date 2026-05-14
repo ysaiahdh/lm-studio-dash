@@ -200,8 +200,9 @@ export default function Logs() {
         </p>
       </header>
 
-      <div className="relative grid gap-8 lg:grid-cols-2 lg:items-start lg:gap-10">
+      <div className="relative grid gap-8 lg:grid-cols-2 lg:items-stretch lg:gap-10">
         <PageSection
+          className="lg:flex lg:h-full lg:min-h-0 lg:flex-col"
           title="LM Studio stream"
           description={
             <>
@@ -212,7 +213,7 @@ export default function Logs() {
           helpContent={help.logsStream}
           helpLabel="About log streaming"
         >
-          <TonedPanel className="space-y-4">
+          <TonedPanel className="space-y-4 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
             <div className="flex flex-wrap gap-2">
               <span className="w-full text-[0.65rem] font-medium uppercase tracking-wider text-muted-foreground/90">
                 Source
@@ -282,18 +283,21 @@ export default function Logs() {
                 Stop
               </Button>
             </div>
+            <div className="hidden min-h-0 flex-1 lg:block" aria-hidden />
           </TonedPanel>
         </PageSection>
 
         <PageSection
+          className="flex min-h-0 flex-col lg:h-full lg:min-h-0"
           title="LM Studio output"
           description="Output from the stream (controls left; newest at bottom)."
         >
-          <div className="overflow-hidden rounded-xl border border-border/45">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/45">
             <div
               ref={preRef}
               className={cn(
-                "m-0 max-h-[min(70vh,720px)] min-h-[200px] overflow-auto p-4 font-mono text-[0.78rem] leading-relaxed",
+                "m-0 min-h-[12rem] flex-1 overflow-auto p-4 font-mono text-[0.78rem] leading-relaxed",
+                "max-h-[min(70vh,720px)] lg:max-h-none",
                 "space-y-1.5 bg-muted/80 text-foreground dark:bg-zinc-950/90 dark:text-emerald-100/90",
               )}
             >

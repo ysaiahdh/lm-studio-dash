@@ -8,12 +8,16 @@ import {
 } from "../lib/dedupeModelPaths";
 import { clampContextTokens } from "../lib/contextClamp";
 import {
+  collectLsCatalogLoadKeys,
   resolveModelKeyFromLsCatalog,
 } from "../lib/resolveLmsModelKey";
 import {
-  guessHfRepoIdFromPath,
+  guessHfRepoIdFromLsCatalog,
   guessHfRepoIdFromModelKey,
+  guessHfRepoIdFromPath,
   hfHubModelUrl,
+  hfHubSearchUrl,
+  hfRepoLineRedundantWithModelId,
 } from "../lib/guessHfRepoId";
 import { parseLoadEstimateText } from "../lib/parseLoadEstimate";
 import { copyToClipboard } from "../lib/clipboard";
@@ -22,6 +26,7 @@ import {
   getLoadedModelRunningConfigFromPs,
 } from "../lib/psLoadedDetails";
 import { DownloadModelsPanel } from "../components/DownloadModelsPanel";
+import { LmsLocalServerControls } from "../components/LmsLocalServerControls";
 import { PageSection, TonedPanel } from "../components/page-layout";
 import { help } from "../lib/helpCopy";
 import { useReportError, useReportSuccess } from "../context/ErrorToastContext";
@@ -113,29 +118,60 @@ function hfCardSummary(meta: unknown): {
   return { title: id, pipeline, likes, downloads };
 }
 
-/** One Hub id + optional stats — avoids nested mini-card + duplicate Hub links */
+/** HF hub strip: prefers canonical `id` from `/api/hf/models/resolve`; search link on HF errors. */
 function HfHubMetaStrip({
   repoFromPath,
   hf,
+  primaryModelId,
 }: {
   repoFromPath: string | null;
   hf: unknown;
+  primaryModelId?: string;
 }) {
   const sum = hfCardSummary(hf);
-  const id = repoFromPath ?? sum?.title ?? null;
-  if (!id) return null;
-  const href = hfHubModelUrl(repoFromPath ?? sum?.title ?? id);
+  const hfRec =
+    hf && typeof hf === "object" ? (hf as Record<string, unknown>) : null;
+  const hfFailed = Boolean(hfRec && "error" in hfRec);
+  const canonicalId =
+    hfRec &&
+    !hfFailed &&
+    typeof hfRec.id === "string" &&
+    hfRec.id.trim()
+      ? hfRec.id.trim()
+      : null;
+
+  const subtitleId = repoFromPath ?? sum?.title ?? canonicalId;
+  if (!subtitleId) return null;
+
+  const redundant =
+    primaryModelId &&
+    hfRepoLineRedundantWithModelId(primaryModelId, subtitleId);
+  const hasChips = Boolean(
+    sum?.pipeline || sum?.likes != null || sum?.downloads,
+  );
+  if (redundant && !hasChips && !hfFailed) return null;
+
+  const searchQuery = (primaryModelId ?? repoFromPath ?? subtitleId).trim();
+  const href = hfFailed
+    ? hfHubSearchUrl(searchQuery)
+    : hfHubModelUrl(canonicalId ?? repoFromPath ?? sum?.title ?? subtitleId);
+  const linkText = hfFailed
+    ? "Search on Hugging Face"
+    : canonicalId ?? repoFromPath ?? sum?.title ?? subtitleId;
+
   return (
     <div className="models-hub-hf-strip">
-      <a
-        className="models-hub-hf-strip-id"
-        href={href}
-        title={id}
-        target="_blank"
-        rel="noreferrer"
-      >
-        {id}
-      </a>
+      {(!redundant || hfFailed) ? (
+        <a
+          className="models-hub-hf-strip-id"
+          href={href}
+          title={hfFailed ? `HF lookup failed — search for "${searchQuery}"` : subtitleId}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {linkText}
+        </a>
+      ) : null}
       {sum ? (
         <span className="models-hub-hf-strip-meta">
           {sum.pipeline ? (
@@ -251,6 +287,8 @@ export default function Models() {
   const [libQuery, setLibQuery] = useState("");
   const [hfById, setHfById] = useState<Record<string, unknown>>({});
   const [hfErr, setHfErr] = useState<string | null>(null);
+  const [lmHttpIds, setLmHttpIds] = useState<string[]>([]);
+  const [lmHttpErr, setLmHttpErr] = useState<string | null>(null);
   const [loadForm, setLoadForm] = useState<LoadForm>({
     modelKey: "",
     gpu: "",
@@ -265,13 +303,32 @@ export default function Models() {
 
   const refresh = useCallback(async () => {
     try {
-      const [{ ls, ps }, c] = await Promise.all([
+      const lmBundlePromise = (async () => {
+        try {
+          const lm = await apiFetch<{ ids?: string[] }>("/api/lm/v0/models");
+          const ids = Array.isArray(lm.ids)
+            ? lm.ids.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+            : [];
+          return { ids, err: null as string | null };
+        } catch (e) {
+          return { ids: [] as string[], err: toErrMessage(e) };
+        }
+      })();
+
+      const [{ ls, ps, lsError, psError }, c, lmBundle] = await Promise.all([
         fetchLmsCatalogAndPs(),
         apiFetch<ServerConfig>("/api/config"),
+        lmBundlePromise,
       ]);
       setLs(ls);
       setPs(ps);
       setCfg(c);
+      setLmHttpIds(lmBundle.ids);
+      setLmHttpErr(lmBundle.err);
+      const lmsParts = [lsError, psError].filter(Boolean);
+      if (lmsParts.length) {
+        reportError(lmsParts.join("\n\n"), { title: "Models (lms)" });
+      }
       setLoadForm((f) => {
         const d = c.defaultLoadOptions;
         if (!d) return f;
@@ -368,23 +425,44 @@ export default function Models() {
     [loadedContextByKey, reportError, reportSuccess],
   );
 
-  const diskPaths = useMemo(() => {
-    const s = new Set<string>();
-    collectPaths(ls, s);
-    return [...s].sort().slice(0, 128);
-  }, [ls]);
+  const lsCatalogHints = useMemo(() => collectLsCatalogLoadKeys(ls), [ls]);
 
-  const diskPathsDeduped = useMemo(
-    () => dedupeQuantVariantPaths(diskPaths),
-    [diskPaths],
-  );
+  const diskPathsDeduped = useMemo(() => {
+    const s = new Set<string>();
+    for (const x of lmHttpIds) {
+      if (x) s.add(x);
+    }
+    for (const x of lsCatalogHints) {
+      if (x) s.add(x);
+    }
+    if (s.size > 0) {
+      return dedupeQuantVariantPaths(
+        [...s].sort((a, b) => a.localeCompare(b)),
+      ).slice(0, 512);
+    }
+    const fallback = new Set<string>();
+    collectPaths(ls, fallback);
+    return dedupeQuantVariantPaths([...fallback].sort()).slice(0, 128);
+  }, [ls, lmHttpIds, lsCatalogHints]);
+
+  const libraryList = useMemo(() => {
+    const base =
+      lmHttpIds.length > 0 ? lmHttpIds : diskPathsDeduped;
+    return dedupeQuantVariantPaths(
+      [...base].sort((a, b) => a.localeCompare(b)),
+    );
+  }, [lmHttpIds, diskPathsDeduped]);
 
   const hfRepoForLoadedKey = useCallback(
     (k: string) => {
-      const disk = resolveBareModelKeyToQuantDiskPath(k.trim(), diskPaths);
-      return guessHfRepoIdFromPath(disk ?? "") ?? guessHfRepoIdFromModelKey(k);
+      const disk = resolveBareModelKeyToQuantDiskPath(k.trim(), diskPathsDeduped);
+      return (
+        guessHfRepoIdFromModelKey(k) ??
+        guessHfRepoIdFromLsCatalog(k, ls) ??
+        guessHfRepoIdFromPath(disk ?? "")
+      );
     },
-    [diskPaths],
+    [diskPathsDeduped, ls],
   );
 
   const effectiveModelKeyForLms = useCallback(
@@ -393,16 +471,19 @@ export default function Models() {
       if (!t) return t;
       const fromCatalog = resolveModelKeyFromLsCatalog(t, ls);
       if (fromCatalog) return fromCatalog;
-      return resolveBareModelKeyToQuantDiskPath(t, diskPaths) ?? t;
+      return resolveBareModelKeyToQuantDiskPath(t, diskPathsDeduped) ?? t;
     },
-    [ls, diskPaths],
+    [ls, diskPathsDeduped],
   );
 
   const resolvedLoadRepo = useMemo(() => {
     const mk = loadForm.modelKey.trim();
     if (mk.length < 2) return null;
-    return guessHfRepoIdFromModelKey(effectiveModelKeyForLms(mk));
-  }, [loadForm.modelKey, effectiveModelKeyForLms]);
+    return (
+      guessHfRepoIdFromModelKey(effectiveModelKeyForLms(mk)) ??
+      guessHfRepoIdFromLsCatalog(effectiveModelKeyForLms(mk), ls)
+    );
+  }, [loadForm.modelKey, effectiveModelKeyForLms, ls]);
 
   const [loadCtxBounds, setLoadCtxBounds] = useState<{
     min: number;
@@ -497,16 +578,21 @@ export default function Models() {
 
   const filteredLibrary = useMemo(() => {
     const q = libQuery.trim().toLowerCase();
-    if (!q) return diskPathsDeduped;
-    return diskPathsDeduped.filter((p) => p.toLowerCase().includes(q));
-  }, [diskPathsDeduped, libQuery]);
+    if (!q) return libraryList;
+    return libraryList.filter((p) => p.toLowerCase().includes(q));
+  }, [libraryList, libQuery]);
 
   useEffect(() => {
     if (tab !== "library" && tab !== "loaded") return;
     const ac = new AbortController();
     const rawIds =
       tab === "library"
-        ? filteredLibrary.map((p) => guessHfRepoIdFromPath(p))
+        ? filteredLibrary.map(
+            (p) =>
+              guessHfRepoIdFromModelKey(p) ??
+              guessHfRepoIdFromLsCatalog(p, ls) ??
+              guessHfRepoIdFromPath(p),
+          )
         : loadedKeys.map((k) => hfRepoForLoadedKey(k));
     const ids = [
       ...new Set(rawIds.filter((x): x is string => Boolean(x))),
@@ -535,7 +621,7 @@ export default function Models() {
       })();
     }
     return () => ac.abort();
-  }, [tab, filteredLibrary, loadedKeys, hfRepoForLoadedKey]);
+  }, [tab, filteredLibrary, loadedKeys, hfRepoForLoadedKey, ls]);
 
   const pretty = useMemo(() => JSON.stringify({ ls, ps }, null, 2), [ls, ps]);
   const rawJsonBytes = useMemo(
@@ -826,6 +912,9 @@ export default function Models() {
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col">
+        <div className="shrink-0 border-b border-border/35 bg-muted/[0.06] px-3 py-2.5 md:px-4">
+          <LmsLocalServerControls onLmsChanged={() => void refresh()} />
+        </div>
         <Tabs
           value={tab}
           onValueChange={(v) => setTab(v as Tab)}
@@ -837,7 +926,7 @@ export default function Models() {
                 Loaded ({loadedKeys.length})
               </TabsTrigger>
               <TabsTrigger value="library" className="text-xs sm:text-sm">
-                On disk ({diskPathsDeduped.length})
+                On disk ({libraryList.length})
               </TabsTrigger>
               <TabsTrigger value="advanced" className="text-xs sm:text-sm">
                 Load
@@ -915,8 +1004,12 @@ export default function Models() {
                                   Context (<LmsPsCmd />): {ctx.toLocaleString()} tok
                                 </p>
                               ) : null}
-                              {repo || hf ? (
-                                <HfHubMetaStrip repoFromPath={repo} hf={hf} />
+                              {repo ? (
+                                <HfHubMetaStrip
+                                  repoFromPath={repo}
+                                  hf={hf}
+                                  primaryModelId={k}
+                                />
                               ) : null}
                               <details className="models-hub-details mt-1 rounded-lg border border-border/30 bg-muted/[0.05] p-2.5 text-left shadow-none">
                                 <summary className="cursor-pointer select-none text-[0.72rem] font-medium text-foreground/75 transition-colors hover:text-foreground">
@@ -1032,8 +1125,19 @@ export default function Models() {
                   </label>
                 </TonedPanel>
                 <p className="muted mt-3 text-[0.78rem] text-foreground/72">
+                  Primary list mirrors LM Studio <code>GET /api/v0/models</code> (same ids the server exposes to clients). When that HTTP call fails, the tab falls back to <code>lms ls</code> load keys.
+                </p>
+                <p className="muted mt-2 text-[0.78rem] text-foreground/72">
+                  Hugging Face chips load after metadata resolves. LM Studio may hide some model types in specific pickers (for example embeddings).
+                </p>
+                <p className="muted mt-2 text-[0.78rem] text-foreground/72">
                   If <code>…/name</code> and <code>…/name@quant</code> both exist, only the <code>@…</code> path is listed (what <code>lms load</code> usually wants).
                 </p>
+                {lmHttpErr && lmHttpIds.length === 0 ? (
+                  <p className="muted mt-2 text-[0.82rem] text-foreground/80">
+                    <code>GET /api/v0/models</code> unavailable ({lmHttpErr}). Showing <code>lms ls</code> fallback keys instead.
+                  </p>
+                ) : null}
                 {hfErr && (
                   <p className="muted mt-2 text-[0.82rem]">
                     Hugging Face metadata: {hfErr}
@@ -1045,7 +1149,10 @@ export default function Models() {
                   <ul className="models-hub-list models-hub-list--library mt-1">
                     {filteredLibrary.map((p) => {
                       const loaded = pathLooksLoaded(p, loadedKeys);
-                      const repo = guessHfRepoIdFromPath(p);
+                      const repo =
+                        guessHfRepoIdFromModelKey(p) ??
+                        guessHfRepoIdFromLsCatalog(p, ls) ??
+                        guessHfRepoIdFromPath(p);
                       const hf = repo ? hfById[repo] : undefined;
                       return (
                         <li key={p} className="models-hub-row models-hub-row--library">
@@ -1060,8 +1167,12 @@ export default function Models() {
                                   : p}
                               </code>
                             </div>
-                            {repo || hf ? (
-                              <HfHubMetaStrip repoFromPath={repo} hf={hf} />
+                            {repo ? (
+                              <HfHubMetaStrip
+                                repoFromPath={repo}
+                                hf={hf}
+                                primaryModelId={p}
+                              />
                             ) : null}
                           </div>
                           <div className="row flex-wrap gap-1.5">

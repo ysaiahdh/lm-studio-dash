@@ -166,7 +166,7 @@ export default function Overview() {
         <p className="mt-2 max-w-2xl text-pretty font-[family-name:var(--font-display)] text-[clamp(1.45rem,4vw,2.15rem)] font-semibold leading-[1.12] tracking-tight text-foreground">
           Live stack, 24h rollups, throughput
         </p>
-        <p className="mt-3 max-w-xl text-pretty text-sm leading-relaxed text-foreground/68 sm:text-[0.95rem]">
+        <p className="mt-3 text-pretty text-sm leading-relaxed text-foreground/68 sm:text-[0.95rem]">
           Host row refreshes with the sampler (~10s). Rollups and chart use SQLite telemetry. LMS quick status stays in the header.
         </p>
       </header>

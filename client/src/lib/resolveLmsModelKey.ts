@@ -53,6 +53,18 @@ export function catalogMatchIds(entry: Record<string, unknown>): string[] {
   return [...s];
 }
 
+/**
+ * One load/unload identifier per structured `lms ls` row (no alias explosion).
+ */
+export function collectLsCatalogLoadKeys(ls: unknown): string[] {
+  const s = new Set<string>();
+  for (const row of getLsModelRows(ls)) {
+    const k = catalogLoadKey(row);
+    if (k) s.add(k);
+  }
+  return [...s];
+}
+
 /** What to pass to `lms load` for this row. */
 export function catalogLoadKey(entry: Record<string, unknown>): string {
   const rawPath = typeof entry.path === "string" ? entry.path.trim() : "";

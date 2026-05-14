@@ -1474,7 +1474,7 @@ export default function Activity() {
           />
         </div>
         <div className="activity-scope-rows">
-          <div className="activity-scope-row activity-scope-row--primary">
+          <div className="activity-scope-row activity-scope-row--filters-top">
             <div className="activity-field activity-field--scope activity-field--time">
               <label htmlFor="activity-window">Time window</label>
               <select
@@ -1501,44 +1501,6 @@ export default function Activity() {
                 <option value="any">All completion rows</option>
                 <option value="lms_log">LM diagnostics log only</option>
               </select>
-            </div>
-            <div className="activity-field activity-field--scope activity-field--path">
-              <label htmlFor="activity-path">API path prefix</label>
-              <div className="activity-scope-path-wrap">
-                <input
-                  id="activity-path"
-                  value={pathPrefix}
-                  onChange={(e) => setPathPrefix(e.target.value)}
-                  placeholder="/v1/chat/completions"
-                  autoComplete="off"
-                  spellCheck={false}
-                  aria-describedby="activity-path-hint"
-                />
-                <div
-                  className="activity-path-quick activity-path-quick--inline"
-                  role="group"
-                  aria-label="Common API path prefixes"
-                >
-                  {PATH_PREFIX_QUICK.map((pfx) => (
-                    <button
-                      key={pfx}
-                      type="button"
-                      className={
-                        "activity-path-pill" +
-                        (pathPrefix === pfx ? " activity-path-pill--on" : "")
-                      }
-                      onClick={() =>
-                        setPathPrefix(pathPrefix === pfx ? "" : pfx)
-                      }
-                    >
-                      {pfx}
-                    </button>
-                  ))}
-                </div>
-                <span className="activity-path-hint muted" id="activity-path-hint">
-                  Quick picks toggle the prefix filter.
-                </span>
-              </div>
             </div>
             <details className="activity-model-pick activity-model-pick--toolbar">
               <summary>
@@ -1592,9 +1554,52 @@ export default function Activity() {
                 </div>
               </div>
             </details>
-            <p className="activity-scope-bucket-hint muted" title="Matches throughput / trends bucket sizing (maxPoints 220).">
+            <p
+              className="activity-scope-bucket-hint muted"
+              title="Matches throughput / trends bucket sizing (maxPoints 220)."
+            >
               {chartBucketHint}
             </p>
+          </div>
+          <div className="activity-scope-row activity-scope-row--filters-path">
+            <div className="activity-field activity-field--scope activity-field--path">
+              <label htmlFor="activity-path">API path prefix</label>
+              <div className="activity-scope-path-wrap">
+                <input
+                  id="activity-path"
+                  value={pathPrefix}
+                  onChange={(e) => setPathPrefix(e.target.value)}
+                  placeholder="/v1/chat/completions"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-describedby="activity-path-hint"
+                />
+                <div
+                  className="activity-path-quick activity-path-quick--inline"
+                  role="group"
+                  aria-label="Common API path prefixes"
+                >
+                  {PATH_PREFIX_QUICK.map((pfx) => (
+                    <button
+                      key={pfx}
+                      type="button"
+                      className={
+                        "activity-path-pill" +
+                        (pathPrefix === pfx ? " activity-path-pill--on" : "")
+                      }
+                      onClick={() =>
+                        setPathPrefix(pathPrefix === pfx ? "" : pfx)
+                      }
+                    >
+                      {pfx}
+                    </button>
+                  ))}
+                </div>
+                <span className="activity-path-hint muted" id="activity-path-hint">
+                  Quick picks toggle the prefix filter.
+                </span>
+              </div>
+            </div>
           </div>
           <div className="activity-scope-row activity-scope-row--presets">
             <div className="activity-preset-chips">
@@ -1621,6 +1626,7 @@ export default function Activity() {
               type="button"
               size="sm"
               variant="outline"
+              className="activity-preset-save"
               onClick={() => {
                 const name = window.prompt("Name for this filter set");
                 if (!name?.trim()) return;

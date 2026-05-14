@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   catalogLoadKey,
+  collectLsCatalogLoadKeys,
   dedupeLoadedModelKeys,
   getLsModelRows,
   resolveModelKeyFromLsCatalog,
@@ -26,6 +27,35 @@ const sampleLs = {
     },
   ],
 };
+
+describe("collectLsCatalogLoadKeys", () => {
+  it("does not harvest gguf paths buried in nested metadata", () => {
+    const ghost =
+      "nomic-ai/nomic-embed-text-v1.5-GGUF/nomic-embed-text-v1.5.Q4_K_M.gguf";
+    const ls = {
+      ls: [
+        {
+          type: "llm",
+          modelKey: "my-model",
+          path: "org/my-model",
+          indexedModelIdentifier: "org/my-model",
+          publisher: "org",
+          extra: { relatedDownload: ghost },
+        },
+      ],
+    };
+    const paths = collectLsCatalogLoadKeys(ls);
+    expect(paths).not.toContain(ghost);
+    expect(paths).toContain("my-model");
+  });
+
+  it("returns one load key per catalog row", () => {
+    const paths = collectLsCatalogLoadKeys(sampleLs).map((p) => p.toLowerCase());
+    expect(paths).toContain("quantized-gemma-2b");
+    expect(paths).toContain("deepseek/deepseek-r1-0528-qwen3-8b");
+    expect(paths).not.toContain("deepseek/deepseek-r1-0528-qwen3-8b@4bit");
+  });
+});
 
 describe("getLsModelRows", () => {
   it("reads .ls wrapper", () => {

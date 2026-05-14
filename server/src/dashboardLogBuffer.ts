@@ -32,3 +32,9 @@ export function getDashboardLogsBufferByteLength(): number {
   }
   return n;
 }
+
+/** Drop queued lines (used when server purges all dashboard "memory"). */
+export function clearDashboardLogBuffer(): void {
+  lines.length = 0;
+  pending = "";
+}

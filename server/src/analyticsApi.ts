@@ -3,7 +3,7 @@ import { z } from "zod";
 import { env } from "./env.js";
 import { assertReadAuth } from "./auth.js";
 import { getDb } from "./db/index.js";
-import { loadServerPrefs, getRuntimeListenHost, getListenHost, getLivePreviewMode } from "./serverPrefs.js";
+import { getRuntimeListenHost, getListenHost, getLivePreviewMode } from "./serverPrefs.js";
 import { effectiveProxyEnabled, effectiveProxyPort } from "./runtimeSettings.js";
 import { effectiveSampleIntervalMs } from "./effectiveTelemetry.js";
 import { getLiveActivitySnapshot } from "./liveActivity.js";

@@ -4,7 +4,12 @@ import { URL } from "node:url";
 import type { FastifyBaseLogger } from "fastify";
 import { env } from "./env.js";
 import { getDb, insertEvent } from "./db/index.js";
-import { getListenHost, getRuntimeListenHost } from "./serverPrefs.js";
+import { getListenHost, getRuntimeListenHost, loadServerPrefs } from "./serverPrefs.js";
+import { effectiveLmApiToken } from "./runtimeSettings.js";
+import {
+  checkProxyInboundAuth,
+  PROXY_INBOUND_KEY_HEADER,
+} from "./proxyInboundAuth.js";
 import { isLmCompletionPath } from "./lmCompletionPath.js";
 import {
   prepareProxyCompletionJsonBody,
@@ -73,6 +78,16 @@ export function startLmProxy(
   const agent = pickAgent(target);
 
   const server = http.createServer((clientReq, clientRes) => {
+    const runtime = loadServerPrefs().runtime;
+    const inbound = checkProxyInboundAuth(clientReq.headers, runtime);
+    if (!inbound.ok) {
+      if (!clientRes.headersSent) {
+        clientRes.writeHead(inbound.status, inbound.headers);
+      }
+      clientRes.end(inbound.body);
+      return;
+    }
+
     const url = new URL(clientReq.url || "/", `http://localhost`);
     const pathWithQuery = url.pathname + (url.search || "");
     const method = clientReq.method || "GET";
@@ -80,6 +95,14 @@ export function startLmProxy(
 
     const baseHeaders = stripHopByHop(clientReq.headers);
     delete baseHeaders["host"];
+    delete baseHeaders[PROXY_INBOUND_KEY_HEADER];
+    if (inbound.stripClientAuthorization) {
+      delete baseHeaders.authorization;
+      const lmTok = effectiveLmApiToken();
+      if (lmTok) {
+        baseHeaders.authorization = `Bearer ${lmTok}`;
+      }
+    }
     baseHeaders.host = target.host;
     const { headers: fwdHeaders } = stripProxyConversationIdHeader(baseHeaders);
 

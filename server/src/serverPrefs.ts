@@ -21,6 +21,12 @@ export type RuntimePrefs = {
   proxyEnabled?: boolean;
   proxyPort?: number;
   lmApiToken?: string;
+  /** When true, LM HTTP proxy requires `Authorization: Basic` (defaults user `root`, password `password` if unset). */
+  proxyBasicAuthEnabled?: boolean;
+  proxyBasicUser?: string;
+  proxyBasicPassword?: string;
+  /** When non-empty: require header `x-lm-dash-proxy-key` on every proxy request (never forwarded to LM). */
+  proxyInboundKey?: string;
 };
 
 /** Optional overrides for dashboard chat SSE / live-activity tuning (merged over process env). */
@@ -104,6 +110,19 @@ function parseRuntime(v: unknown): RuntimePrefs | undefined {
     if (p >= 1 && p <= 65535) out.proxyPort = p;
   }
   if (typeof o.lmApiToken === "string") out.lmApiToken = o.lmApiToken;
+  if (typeof o.proxyBasicAuthEnabled === "boolean") out.proxyBasicAuthEnabled = o.proxyBasicAuthEnabled;
+  if (typeof o.proxyBasicUser === "string") {
+    const u = o.proxyBasicUser.trim();
+    if (u.length > 0 && u.length <= 256) out.proxyBasicUser = u;
+  }
+  if (typeof o.proxyBasicPassword === "string") {
+    const p = o.proxyBasicPassword;
+    if (p.length > 0 && p.length <= 512) out.proxyBasicPassword = p;
+  }
+  if (typeof o.proxyInboundKey === "string") {
+    const k = o.proxyInboundKey.trim();
+    if (k.length > 0 && k.length <= 8192) out.proxyInboundKey = k;
+  }
   return Object.keys(out).length ? out : undefined;
 }
 

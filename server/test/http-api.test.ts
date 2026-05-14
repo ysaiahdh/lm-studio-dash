@@ -338,6 +338,9 @@ describe("GET /api/config", () => {
     expect(body).toHaveProperty("logLevel");
     expect(body).toHaveProperty("advancedEnvDefaults");
     expect(body).toHaveProperty("advancedPrefKeys");
+    expect(body).toHaveProperty("proxyBasicAuthEnabled");
+    expect(body).toHaveProperty("proxyBasicUser");
+    expect(body).toHaveProperty("proxyInboundKeyConfigured");
   });
 });
 
@@ -452,6 +455,33 @@ describe("POST /api/settings/advanced", () => {
       payload: JSON.stringify({ resetToEnvironment: true }),
     });
     expect(reset.statusCode).toBe(200);
+  });
+});
+
+describe("POST /api/settings/clear-application-memory", () => {
+  const headers = {
+    "content-type": "application/json",
+    "x-api-key": "vitest-api-key",
+  };
+
+  it("rejects without API key", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/settings/clear-application-memory",
+      headers: { "content-type": "application/json" },
+      payload: JSON.stringify({ confirm: "DELETE ALL DASHBOARD DATA" }),
+    });
+    expect(res.statusCode).toBe(401);
+  });
+
+  it("rejects wrong confirm phrase", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/settings/clear-application-memory",
+      headers,
+      payload: JSON.stringify({ confirm: "wrong" }),
+    });
+    expect(res.statusCode).toBe(400);
   });
 });
 

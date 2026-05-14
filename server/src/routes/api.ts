@@ -18,12 +18,12 @@ import {
   patchServerPrefs,
   clearTelemetryPrefs,
   clearAdvancedPrefs,
-  mergeAdvancedPrefs,
   getRuntimeListenHost,
   getListenHost,
   networkRestartPending,
   type TelemetryPrefs,
   type AdvancedPrefs,
+  type RuntimePrefs,
 } from "../serverPrefs.js";
 import { formatDashboardLocalUrl } from "../dashboardUrl.js";
 import { httpUrlsForIpv4Port, listLanIpv4Addresses } from "../lanIpv4.js";
@@ -34,7 +34,15 @@ import {
   lmApiTokenOverriddenByPrefs,
   proxyEnabledOverriddenByPrefs,
 } from "../runtimeSettings.js";
+import {
+  effectiveProxyBasicUser,
+  effectiveProxyInboundKey,
+} from "../proxyInboundAuth.js";
 import { restartProxyFromPrefs } from "../proxyRuntime.js";
+import {
+  CLEAR_APPLICATION_MEMORY_CONFIRM,
+  wipeApplicationMemory,
+} from "../clearApplicationMemory.js";
 import {
   LM_POLL_DEFAULT_FLOOR_MS,
   getTelemetrySamplingConfig,
@@ -60,6 +68,8 @@ import {
   getResolvedLmsBinary,
   spawnLmsLogStream,
 } from "../lmsRunner.js";
+import { syncCacheLogIngestWithEffective } from "../lmsCacheLogIngest.js";
+import { syncModelCompletionLogIngestWithEffective } from "../lmsModelCompletionLogIngest.js";
 import { registerAnalyticsApi } from "../analyticsApi.js";
 import { getSamplerLmHealth } from "../metricsSampler.js";
 import { resolveHfModelIds } from "../hfModelCache.js";
@@ -150,6 +160,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     const dbPathResolved = path.isAbsolute(env.DB_PATH)
       ? path.resolve(env.DB_PATH)
       : path.resolve(process.cwd(), env.DB_PATH);
+    const runtime = loadServerPrefs().runtime;
     return {
       lmBaseUrl: env.LM_BASE_URL,
       hasLmToken: Boolean(effectiveLmApiToken()),
@@ -209,6 +220,9 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
         : null,
       proxyEnabled: effectiveProxyEnabled(),
       proxyPort: effectiveProxyEnabled() ? effectiveProxyPort() : null,
+      proxyBasicAuthEnabled: runtime?.proxyBasicAuthEnabled === true,
+      proxyBasicUser: effectiveProxyBasicUser(runtime),
+      proxyInboundKeyConfigured: Boolean(effectiveProxyInboundKey(runtime)),
       envProxyEnabled: env.PROXY_ENABLED,
       envProxyPort: env.PROXY_PORT ?? 8788,
       proxyEnabledOverriddenByPrefs: proxyEnabledOverriddenByPrefs(),
@@ -256,11 +270,12 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     insertEvent(getDb(), "network_pref", {
       serveOnLan: parsed.data.serveOnLan,
     });
+    const restartPending = networkRestartPending();
     return {
       ok: true,
       serveOnLan: parsed.data.serveOnLan,
-      restartRequired: networkRestartPending(),
-      message: networkRestartPending()
+      restartRequired: restartPending,
+      message: restartPending
         ? "Restart the dashboard Node process for the new bind address to take effect."
         : "Network setting matches the running server.",
     };
@@ -270,6 +285,10 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     followEnvironment: z.boolean().optional(),
     proxyEnabled: z.boolean().optional(),
     proxyPort: z.coerce.number().int().min(1024).max(65535).optional(),
+    proxyBasicAuthEnabled: z.boolean().optional(),
+    proxyBasicUser: z.string().max(256).optional(),
+    proxyBasicPassword: z.string().max(512).optional(),
+    proxyInboundKey: z.string().max(8192).optional(),
   });
 
   app.post("/api/settings/proxy", async (req, reply) => {
@@ -280,20 +299,61 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       return { error: parsed.error.flatten() };
     }
     const { followEnvironment, proxyEnabled, proxyPort } = parsed.data;
+    const rawBody = (req.body ?? {}) as Record<string, unknown>;
+
     if (followEnvironment) {
       patchServerPrefs({
-        runtime: { proxyEnabled: undefined, proxyPort: undefined },
+        runtime: {
+          proxyEnabled: undefined,
+          proxyPort: undefined,
+          proxyBasicAuthEnabled: undefined,
+          proxyBasicUser: undefined,
+          proxyBasicPassword: undefined,
+          proxyInboundKey: undefined,
+        },
       });
     } else {
       if (typeof proxyEnabled !== "boolean") {
         reply.code(400);
         return { error: "Missing proxyEnabled (or set followEnvironment: true)" };
       }
+      const runtimePatch: Record<string, unknown> = {
+        proxyEnabled,
+        ...(proxyPort !== undefined ? { proxyPort } : {}),
+      };
+      if ("proxyBasicAuthEnabled" in rawBody) {
+        if (typeof rawBody.proxyBasicAuthEnabled !== "boolean") {
+          reply.code(400);
+          return { error: "proxyBasicAuthEnabled must be boolean when provided" };
+        }
+        runtimePatch.proxyBasicAuthEnabled = rawBody.proxyBasicAuthEnabled;
+      }
+      if ("proxyBasicUser" in rawBody) {
+        if (typeof rawBody.proxyBasicUser !== "string") {
+          reply.code(400);
+          return { error: "proxyBasicUser must be string when provided" };
+        }
+        const u = rawBody.proxyBasicUser.trim();
+        runtimePatch.proxyBasicUser = u.length > 0 ? u : undefined;
+      }
+      if ("proxyBasicPassword" in rawBody) {
+        if (typeof rawBody.proxyBasicPassword !== "string") {
+          reply.code(400);
+          return { error: "proxyBasicPassword must be string when provided" };
+        }
+        const p = rawBody.proxyBasicPassword;
+        runtimePatch.proxyBasicPassword = p.length > 0 ? p : undefined;
+      }
+      if ("proxyInboundKey" in rawBody) {
+        if (typeof rawBody.proxyInboundKey !== "string") {
+          reply.code(400);
+          return { error: "proxyInboundKey must be string when provided" };
+        }
+        const k = rawBody.proxyInboundKey.trim();
+        runtimePatch.proxyInboundKey = k.length > 0 ? k : undefined;
+      }
       patchServerPrefs({
-        runtime: {
-          proxyEnabled,
-          ...(proxyPort !== undefined ? { proxyPort } : {}),
-        },
+        runtime: runtimePatch as Partial<RuntimePrefs>,
       });
     }
     await restartProxyFromPrefs();
@@ -395,10 +455,6 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       clearTelemetryPrefs();
       insertEvent(getDb(), "telemetry_pref", { reset: true });
       const t = getTelemetrySamplingConfig();
-      const { syncCacheLogIngestWithEffective } = await import("../lmsCacheLogIngest.js");
-      const { syncModelCompletionLogIngestWithEffective } = await import(
-        "../lmsModelCompletionLogIngest.js"
-      );
       syncCacheLogIngestWithEffective();
       syncModelCompletionLogIngestWithEffective();
       return {
@@ -445,10 +501,6 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     }
     patchServerPrefs({ telemetry: patch });
     insertEvent(getDb(), "telemetry_pref", patch);
-    const { syncCacheLogIngestWithEffective } = await import("../lmsCacheLogIngest.js");
-    const { syncModelCompletionLogIngestWithEffective } = await import(
-      "../lmsModelCompletionLogIngest.js"
-    );
     syncCacheLogIngestWithEffective();
     syncModelCompletionLogIngestWithEffective();
     const t = getTelemetrySamplingConfig();
@@ -507,6 +559,24 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       chatStreamSseLineCarryMaxChars: effectiveChatStreamSseLineCarryMaxChars(),
       advancedPrefKeys: advancedPrefOverrideKeys(),
     };
+  });
+
+  const clearApplicationMemoryBody = z.object({
+    confirm: z.literal(CLEAR_APPLICATION_MEMORY_CONFIRM),
+  });
+
+  app.post("/api/settings/clear-application-memory", async (req, reply) => {
+    assertWriteAuth(req);
+    const parsed = clearApplicationMemoryBody.safeParse(req.body);
+    if (!parsed.success) {
+      reply.code(400);
+      return {
+        error:
+          'Body must be `{ "confirm": "DELETE ALL DASHBOARD DATA" }` exactly (plus write auth).',
+      };
+    }
+    const { clearedTables } = wipeApplicationMemory();
+    return { ok: true, clearedTables };
   });
 
   app.get("/api/settings/appearance", async () => ({

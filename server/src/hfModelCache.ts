@@ -1,6 +1,10 @@
 const cache = new Map<string, { at: number; body: unknown }>();
 const TTL_MS = 24 * 60 * 60 * 1000;
 
+export function clearHfModelCache(): void {
+  cache.clear();
+}
+
 async function fetchOne(id: string): Promise<unknown> {
   const url = `https://huggingface.co/api/models/${encodeURIComponent(id)}`;
   const res = await fetch(url);

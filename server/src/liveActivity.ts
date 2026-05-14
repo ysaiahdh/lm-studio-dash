@@ -11,6 +11,10 @@ type LiveEntry = {
 
 const byModel = new Map<string, LiveEntry>();
 
+export function clearLiveActivityMemory(): void {
+  byModel.clear();
+}
+
 function upsert(model: string, mode: LivePreviewMode, snippet?: string): void {
   const prev = byModel.get(model);
   const now = Date.now();

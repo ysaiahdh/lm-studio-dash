@@ -1,16 +1,16 @@
 # Architecture
 
-## Context
+## Overview
 
-LM Studio Dash is a **Node.js** service (**Fastify**) that:
+LM Studio Dash is a **Node.js** service built with **Fastify** that:
 
 1. Serves the built **React** SPA from **`client/dist`** when present.
 2. Exposes **REST + SSE** under **`/api/*`**.
 3. Persists time-series and completion telemetry in **SQLite** (`better-sqlite3`).
 4. Samples host and LM Studio state on a timer; optionally merges **Apple Silicon** metrics via subprocesses or HTTP (`macmon`, `powermetrics`).
-5. Optionally runs an **HTTP proxy** in-process so clients can send OpenAI-compatible traffic through this host (forwarding + optional request rewrite). Completion analytics are ingested from **`lms log stream`** and dashboard chat paths, not from the proxy.
+5. Optionally runs an **HTTP proxy** in-process for OpenAI-compatible HTTP (forwarding and optional request rewrite). Completion analytics are ingested from **`lms log stream`** and dashboard chat paths, not from the proxy alone.
 
-The LM Studio application (GUI + local HTTP API) is **external**; the dashboard calls **`LM_BASE_URL`** (default **`http://127.0.0.1:1234`**) and shells out to **`lms`**.
+The LM Studio application (GUI and local HTTP API) runs **outside** this process. The dashboard calls **`LM_BASE_URL`** (default **`http://127.0.0.1:1234`**) and invokes **`lms`** as a subprocess.
 
 ## High-level structure
 

@@ -1,22 +1,22 @@
-# LM Studio Dash — documentation
+# Documentation
 
-Operator and contributor guide. Each page has a single focus; cross-links replace duplicated prose.
+Operator and contributor reference for LM Studio Dash. Each page has a single topic; cross-links avoid repeating the same material.
 
-## Index
+## Contents
 
-| Document | Purpose |
-|----------|---------|
-| [architecture.md](architecture.md) | Runtime layout, request flow, persistence sketch (Mermaid). |
-| [use-cases.md](use-cases.md) | Who does what, which UI routes or APIs are involved, and side effects. |
-| [ui-overview.md](ui-overview.md) | React routes, data sources, **screenshots** per screen. |
-| [configuration.md](configuration.md) | `.env`, `server-prefs.json`, collectors, Makefile process control. |
+| Document | Description |
+|----------|-------------|
+| [architecture.md](architecture.md) | Process layout, request flow, persistence (Mermaid diagrams). |
+| [use-cases.md](use-cases.md) | Actors, goals, UI routes or APIs involved, and side effects. |
+| [ui-overview.md](ui-overview.md) | React routes, data sources, and how each screen talks to the API. |
+| [configuration.md](configuration.md) | Environment variables, `server-prefs.json`, collectors, Makefile. |
 | [api.md](api.md) | HTTP conventions, authentication, errors, SSE; narrative around the spec. |
-| [openapi.yaml](openapi.yaml) | OpenAPI 3 machine-readable surface for `/api/*`. |
-| [BROWSER_QA.md](BROWSER_QA.md) | Ordered manual checklist for UI regression passes. |
+| [openapi.yaml](openapi.yaml) | OpenAPI 3 description of `/api/*` for tooling and contract checks. |
+| [manual-ui-qa.md](manual-ui-qa.md) | Ordered manual checklist for UI regression passes. |
 
 ## GUI screenshots
 
-Captured from a running build (default **http://127.0.0.1:8787**). Paths are relative to this `docs/` folder.
+Assets live under [`docs/images/`](images/). They assume a running server at **http://127.0.0.1:8787** (or your configured `PORT`).
 
 | Screen | File |
 |--------|------|
@@ -30,7 +30,9 @@ Captured from a running build (default **http://127.0.0.1:8787**). Paths are rel
 | Info | [images/info.png](images/info.png) |
 | Settings (sheet) | [images/settings.png](images/settings.png) |
 
-**Regenerating** (after `make build-native && npm start`, or any server serving the built SPA on your `PORT`):
+### Regenerating screenshots
+
+After **`make build-native && npm start`** (or any server serving the built SPA on your port):
 
 ```bash
 npx -y playwright@1.50.1 install chromium   # once per machine / Playwright version
@@ -47,10 +49,12 @@ $PW "$BASE/info" docs/images/info.png
 $PW "$BASE/?settings=1" docs/images/settings.png
 ```
 
-## Maintenance
+## Maintaining docs
 
-When you add or change an HTTP route, update **[openapi.yaml](openapi.yaml)** and, if behavior (auth, streaming, side effects) changes, the short notes in **[api.md](api.md)**.
+When you add or change an HTTP route, update **[openapi.yaml](openapi.yaml)**. If behavior changes (authentication, streaming, side effects, error shapes), update **[api.md](api.md)** as well.
 
-## Governance
+## Community and license
 
-Contributing, security reporting, and community standards live in the repository root: [CONTRIBUTING.md](../CONTRIBUTING.md), [SECURITY.md](../SECURITY.md), [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md), and [LICENSE](../LICENSE) (MIT). Automated checks use [pre-commit](https://pre-commit.com/) and [GitHub Actions](../.github/workflows/ci.yml) (see **Contributing** for local setup).
+Contributing, security reporting, and community standards: [CONTRIBUTING.md](../CONTRIBUTING.md), [SECURITY.md](../SECURITY.md), [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md), [LICENSE](../LICENSE) (MIT).
+
+Local checks use [pre-commit](https://pre-commit.com/) and [GitHub Actions](../.github/workflows/ci.yml); see **Contributing** for setup.

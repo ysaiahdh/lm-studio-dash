@@ -1,8 +1,8 @@
 # Configuration
 
-## Environment variables
+Environment variables are loaded with **`dotenv`** from **`.env`** at the repository root. Defaults and validation live in **`server/src/env.ts`**; invalid combinations fail at startup with Zod error output.
 
-Loaded with **`dotenv`** from **`.env`** at the repo root. Schema and defaults live in **`server/src/env.ts`**; invalid combinations fail fast at startup with Zod errors.
+## Environment variables
 
 ### Server & database
 

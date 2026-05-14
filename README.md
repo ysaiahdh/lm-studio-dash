@@ -3,9 +3,9 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D20-brightgreen)](package.json)
 
-A **single-machine dashboard** for [LM Studio](https://lmstudio.ai/): it samples hardware and LM Studio state into **SQLite**, runs **`lms`** for CLI workflows, serves a **React** UI, and can optionally expose an **HTTP proxy** that forwards OpenAI-compatible traffic (completion analytics come from **`lms log`** model output ingest, not from the proxy).
+A **single-machine dashboard** for [LM Studio](https://lmstudio.ai/). It periodically samples host and LM Studio state into **SQLite**, shells out to the **`lms`** CLI where needed, serves a **React** UI, and can optionally run an in-process **HTTP proxy** for OpenAI-compatible clients. Completion analytics are derived from **`lms log`** ingestion and dashboard chat paths, not from traffic observed only at the proxy.
 
-| [Documentation](docs/README.md) | [Configuration](docs/configuration.md) | [HTTP API](docs/api.md) + [OpenAPI](docs/openapi.yaml) | [Manual UI QA](docs/BROWSER_QA.md) |
+| [Documentation](docs/README.md) | [Configuration](docs/configuration.md) | [HTTP API](docs/api.md) + [OpenAPI](docs/openapi.yaml) | [Manual UI QA](docs/manual-ui-qa.md) |
 |---------------------------------|------------------------------------------|----------------------------------------------------------|--------------------------------------|
 
 ## Community

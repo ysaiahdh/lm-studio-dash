@@ -1,11 +1,11 @@
 # HTTP API
 
-Authoritative route registration lives in:
+Route handlers are registered in:
 
 - **`server/src/routes/api.ts`**
 - **`server/src/analyticsApi.ts`**
 
-**[openapi.yaml](openapi.yaml)** mirrors that surface for codegen, Postman, and contract tests. If spec and code disagree, **treat the TypeScript handlers as authoritative** and update **openapi.yaml** to match.
+**[openapi.yaml](openapi.yaml)** mirrors that surface for clients, codegen, and contract tests. If the spec and code disagree, **trust the TypeScript implementation** and bring **openapi.yaml** back in sync.
 
 ## Base URL
 
@@ -36,7 +36,7 @@ For **`/api`** only, **`maybeInjectTrustedLocalApiKey`** (`server/src/auth.ts`) 
 - **`X-Forwarded-For`** is absent, and
 - the TCP peer is loopback, or (when **`LM_DASH_TRUST_PRIVATE_NETWORK_FOR_API_KEY=true`**) a private/LAN address.
 
-Do **not** expose this server on the public Internet without TLS and a reverse proxy that sets **`X-Forwarded-For`** when you rely on that gate.
+Do **not** put this server on the public Internet without TLS and a reverse proxy that sets **`X-Forwarded-For`** when you rely on that check.
 
 ### Routes without read/write guards
 

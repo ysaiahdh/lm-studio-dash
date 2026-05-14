@@ -1,6 +1,6 @@
 # Use cases
 
-Each row: **actor**, **goal**, **touchpoints** (UI or API), **outcome** or persistence.
+Each row lists an **actor**, a **goal**, **touchpoints** (UI or API), and the **outcome** or persisted data.
 
 ```mermaid
 flowchart TB

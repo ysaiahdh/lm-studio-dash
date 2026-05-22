@@ -79,7 +79,7 @@ npm start
 
 ## Makefile
 
-Run **`make help`** for all targets. Common flows: **`make up`**, **`make up-start`**, **`make logs`**, **`make down`**, **`make restart`**, **`make dev`**, **`make health`**. Background PID and log: **`.lm-dash.pid`**, **`.lm-dash.log`** (gitignored).
+Run **`make help`** for all targets. Common flows: **`make up`**, **`make up-start`**, **`make logs`**, **`make down`**, **`make restart`**, **`make clean`**, **`make dev`**, **`make health`**. Background PID and log: **`.lm-dash.pid`**, **`.lm-dash.log`** (gitignored).
 
 ## Testing
 

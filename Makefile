@@ -16,7 +16,7 @@ endif
 PIDFILE := .lm-dash.pid
 LOGFILE := .lm-dash.log
 
-.PHONY: help env-check install rebuild-sqlite build-native dev typecheck test ci lint pre-commit up up-start run-start logs down restart status health health-pretty clean-logs
+.PHONY: help env-check install rebuild-sqlite build-native dev typecheck test ci lint pre-commit up up-start logs down restart status health health-pretty clean clean-logs
 
 .DEFAULT_GOAL := help
 
@@ -84,8 +84,6 @@ up-start: env-check install build-native ## Build, install, start production ser
 	done; \
 	echo "Note: server did not become healthy in time; check $(LOGFILE) or set PORT=... / .env PORT"
 
-run-start: up-start ## Alias for up-start
-
 up: up-start logs ## Same as up-start then follow logs (Ctrl+C stops tail only; use make down to stop server)
 
 logs: ## Follow $(LOGFILE) (Ctrl+C stops tail only)
@@ -122,3 +120,7 @@ health-pretty: ## GET /api/health with jq when available
 
 clean-logs: ## Remove $(LOGFILE) and $(PIDFILE)
 	@rm -f $(LOGFILE) $(PIDFILE); echo "Removed $(LOGFILE) and $(PIDFILE) if present."
+
+clean: clean-logs ## Remove logs, build output, installed packages, and local data for a fresh checkout
+	@rm -rf node_modules client/node_modules server/node_modules dist client/dist server/dist coverage .vite data server/data
+	@echo "Removed node_modules, build output, coverage, and local data if present."

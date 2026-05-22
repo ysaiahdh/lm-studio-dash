@@ -662,12 +662,11 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
       env.LMSTUDIO_MODELS_ROOT != null && env.LMSTUDIO_MODELS_ROOT.trim().length > 0
         ? path.resolve(env.LMSTUDIO_MODELS_ROOT.replace(/^~\//, `${os.homedir()}/`))
         : path.join(os.homedir(), ".lmstudio", "models");
-    let realRoot: string;
+    let realRoot = root;
     try {
       realRoot = fs.realpathSync.native(root);
     } catch {
-      reply.code(500);
-      return { error: "Models directory root not found — check LMSTUDIO_MODELS_ROOT" };
+      // Fall back to the configured root path so safety checks still reject outside paths.
     }
     const candidates = enumerateModelRemoveCandidates(realRoot, parsed.data.absolutePath);
     const prefix = realRoot.endsWith(path.sep) ? realRoot : `${realRoot}${path.sep}`;
@@ -1071,11 +1070,11 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
          FROM completion_observations WHERE ts >= ? AND ts <= ? AND ingest_channel = 'lms_log'`
       )
       .get(from, to) as {
-      n: number;
-      prompt_tokens: number;
-      completion_tokens: number;
-      avg_tps: number;
-    };
+        n: number;
+        prompt_tokens: number;
+        completion_tokens: number;
+        avg_tps: number;
+      };
     const errors = db
       .prepare(
         `SELECT COUNT(*) AS c FROM events WHERE ts >= ? AND ts <= ? AND type = 'http_error'`
@@ -1279,12 +1278,12 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
          GROUP BY conversation_id`
       )
       .all() as {
-      kind: string;
-      id: string;
-      last_ts: number;
-      turn_count: number;
-      model: string | null;
-    }[];
+        kind: string;
+        id: string;
+        last_ts: number;
+        turn_count: number;
+        model: string | null;
+      }[];
     const lm = db
       .prepare(
         `SELECT
@@ -1312,12 +1311,12 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
          GROUP BY TRIM(lm_studio_session_id)`
       )
       .all() as {
-      kind: string;
-      id: string;
-      last_ts: number;
-      turn_count: number;
-      model: string | null;
-    }[];
+        kind: string;
+        id: string;
+        last_ts: number;
+        turn_count: number;
+        model: string | null;
+      }[];
     const proxyThreads = db
       .prepare(
         `SELECT
@@ -1341,12 +1340,12 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
          GROUP BY TRIM(conversation_id)`
       )
       .all() as {
-      kind: string;
-      id: string;
-      last_ts: number;
-      turn_count: number;
-      model: string | null;
-    }[];
+        kind: string;
+        id: string;
+        last_ts: number;
+        turn_count: number;
+        model: string | null;
+      }[];
     const sessions = [...threads, ...lm, ...proxyThreads]
       .sort((a, b) => Number(b.last_ts) - Number(a.last_ts))
       .slice(0, limit);
@@ -1374,16 +1373,16 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
            FROM chat_turn_snapshots WHERE conversation_id = ? ORDER BY ts ASC`
         )
         .all(id.trim()) as {
-        id: number;
-        ts: number;
-        model: string | null;
-        messages_json: string;
-        assistant_text: string;
-        prompt_tokens: number | null;
-        completion_tokens: number | null;
-        tps: number | null;
-        prompt_cached_tokens: number | null;
-      }[];
+          id: number;
+          ts: number;
+          model: string | null;
+          messages_json: string;
+          assistant_text: string;
+          prompt_tokens: number | null;
+          completion_tokens: number | null;
+          tps: number | null;
+          prompt_cached_tokens: number | null;
+        }[];
       return { kind, id: id.trim(), turns, completions: [] };
     }
     if (kind === "proxy") {
@@ -1540,7 +1539,7 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
           const merged = pu ? withFallbackStreamTps(pu, elapsed) : null;
           const promptCached =
             merged?.prompt_cached_tokens != null &&
-            Number.isFinite(merged.prompt_cached_tokens)
+              Number.isFinite(merged.prompt_cached_tokens)
               ? Math.max(0, Math.floor(merged.prompt_cached_tokens))
               : null;
           insertChatTurnSnapshot(getDb(), {

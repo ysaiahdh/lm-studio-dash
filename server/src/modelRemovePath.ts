@@ -49,7 +49,9 @@ export function resolveModelRemoveCandidate(modelsRoot: string, absoluteOrCatalo
   if (!trimmed) {
     throw new Error("empty path");
   }
-  if (path.isAbsolute(trimmed)) {
+  // On Windows, "\org\model\file.gguf" is drive-relative but catalog-relative in our input.
+  const winRootedRelative = /^\\[^\\]/u.test(trimmed);
+  if (path.isAbsolute(trimmed) && !winRootedRelative) {
     return path.resolve(trimmed);
   }
   const rel = trimmed.replace(/^[/\\]+/u, "");

@@ -47,6 +47,18 @@ export function formatSampleAgeMs(lastSampleTs: number | null | undefined, now =
   return `${s}s ago`;
 }
 
+export function formatTps(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return "—";
+  if (v === 0) return "0";
+  return v >= 100 ? v.toFixed(0) : v.toFixed(1);
+}
+
+export function formatMs(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return "—";
+  if (v >= 1000) return `${(v / 1000).toFixed(2)} s`;
+  return `${Math.round(v)} ms`;
+}
+
 /** Short relative age for activity rows (e.g. "42s ago", "3m ago"). */
 export function formatRelativeShort(ts: number, now = Date.now()): string {
   const sec = Math.max(0, Math.floor((now - ts) / 1000));

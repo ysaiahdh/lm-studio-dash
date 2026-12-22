@@ -10,7 +10,8 @@ loadDotenv({ path: path.join(__envDir, "../.env") });
 const envSchema = z
   .object({
     PORT: z.coerce.number().default(8787),
-    HOST: z.string().default("0.0.0.0"),
+    /** Bind address for dashboard API + static UI. Default 0.0.0.0 = LAN + Tailscale reachable. */
+    HOST: z.string().trim().min(1).default("0.0.0.0"),
     LM_BASE_URL: z.string().url().default("http://127.0.0.1:1234"),
     LM_API_TOKEN: z.string().optional(),
     LMS_PATH: z.string().optional(),
@@ -54,6 +55,7 @@ const envSchema = z
       .enum(["true", "false"])
       .default("false")
       .transform((v) => v === "true"),
+    /** Comma-separated allowed origins, or "*" to reflect any origin (LAN/Tailscale browser). */
     CORS_ORIGIN: z.string().default("*"),
     LMSTUDIO_MODELS_ROOT: z.string().optional(),
     /**

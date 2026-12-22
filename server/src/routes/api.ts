@@ -5,6 +5,7 @@ import { env } from "../env.js";
 import { toErrMessage, upstreamLmConnectionHint } from "../errorMessage.js";
 import { assertReadAuth, assertWriteAuth } from "../auth.js";
 import { getDb, insertEvent, insertChatTurnSnapshot } from "../db/index.js";
+import { attachGpuFields } from "../gpuApiShape.js";
 import {
   consumeSseUtf8ForFirstStreamedToken,
   parsedUsageFromRollup,
@@ -673,6 +674,10 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
     let realTarget: string | undefined;
     let sawResolvedOutsideRoot = false;
     for (const candidate of candidates) {
+      const normalizedCandidate = path.resolve(candidate);
+      const lexicallyInside =
+        normalizedCandidate === realRoot || normalizedCandidate.startsWith(prefix);
+      if (!lexicallyInside) sawResolvedOutsideRoot = true;
       let resolved: string;
       try {
         resolved = fs.realpathSync.native(candidate);
@@ -897,12 +902,14 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
                 power_platform_watts, power_cpu_watts, power_gpu_watts,
                 hw_cpu_temp_c, hw_gpu_temp_c,
                 gpu_mem_used_bytes, gpu_mem_total_bytes,
+                gpus_json, gpu_count, total_gpu_vram_used_bytes, total_gpu_vram_total_bytes,
+                total_gpu_power_watts, avg_gpu_temp_c, gpu_controllers_json,
                 batt_power_in_w, batt_power_out_w,
                 primary_loaded_model, loaded_model_count, active_models_json, lm_api_ok
          FROM metric_samples ORDER BY ts DESC LIMIT 1`
       )
-      .get();
-    return { row: row ?? null };
+      .get() as Record<string, unknown> | undefined;
+    return { row: row ? attachGpuFields(row) : null };
   });
 
   app.get("/api/metrics/samples", async (req, reply) => {
@@ -927,12 +934,14 @@ export async function registerApiRoutes(app: FastifyInstance): Promise<void> {
                 power_platform_watts, power_cpu_watts, power_gpu_watts,
                 hw_cpu_temp_c, hw_gpu_temp_c,
                 gpu_mem_used_bytes, gpu_mem_total_bytes,
+                gpus_json, gpu_count, total_gpu_vram_used_bytes, total_gpu_vram_total_bytes,
+                total_gpu_power_watts, avg_gpu_temp_c, gpu_controllers_json,
                 batt_power_in_w, batt_power_out_w,
                 primary_loaded_model, loaded_model_count, active_models_json, lm_api_ok
          FROM metric_samples WHERE ts >= ? AND ts <= ? ORDER BY ts ASC LIMIT ?`
       )
-      .all(from, to, limit);
-    return { rows };
+      .all(from, to, limit) as Record<string, unknown>[];
+    return { rows: rows.map(attachGpuFields) };
   });
 
   app.get("/api/metrics/chart", async (req, reply) => {

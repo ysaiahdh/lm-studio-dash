@@ -7,6 +7,8 @@ import { getRuntimeListenHost, getListenHost, getLivePreviewMode } from "./serve
 import { effectiveProxyEnabled, effectiveProxyPort } from "./runtimeSettings.js";
 import { effectiveSampleIntervalMs } from "./effectiveTelemetry.js";
 import { getLiveActivitySnapshot } from "./liveActivity.js";
+import { attachGpuFields } from "./gpuApiShape.js";
+import { buildActiveModelsSnapshot } from "./activeModelsApi.js";
 
 const rangeQuery = z.object({
   from: z.coerce.number(),
@@ -277,6 +279,7 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
            COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
            AVG(CASE WHEN tps IS NOT NULL AND tps >= 0 THEN tps END) AS avg_tps,
            AVG(CASE WHEN time_to_first_token_ms IS NOT NULL THEN time_to_first_token_ms END) AS avg_ttft_ms,
+           AVG(CASE WHEN stream_elapsed_ms IS NOT NULL THEN stream_elapsed_ms END) AS avg_latency_ms,
            COUNT(CASE WHEN time_to_first_token_ms IS NOT NULL THEN 1 END) AS ttft_samples
          FROM completion_observations
          WHERE ts >= ? AND ts <= ?
@@ -354,7 +357,8 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
            AVG(CASE WHEN time_to_first_token_ms IS NOT NULL THEN time_to_first_token_ms END) AS avg_ttft_ms,
            COUNT(CASE WHEN time_to_first_token_ms IS NOT NULL THEN 1 END) AS ttft_samples,
            COUNT(CASE WHEN prompt_cached_tokens IS NOT NULL THEN 1 END) AS n_with_api_cached,
-           COALESCE(SUM(CASE WHEN prompt_cached_tokens IS NOT NULL THEN prompt_cached_tokens END), 0) AS sum_api_cached_tokens
+           COALESCE(SUM(CASE WHEN prompt_cached_tokens IS NOT NULL THEN prompt_cached_tokens END), 0) AS sum_api_cached_tokens,
+           AVG(CASE WHEN stream_elapsed_ms IS NOT NULL THEN stream_elapsed_ms END) AS avg_latency_ms
          FROM completion_observations
          WHERE ts >= ? AND ts <= ? AND model IS NOT NULL AND TRIM(model) != ''${icf.sql}${pf.sql}
          GROUP BY model
@@ -651,6 +655,11 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
            AVG(hw_gpu_temp_c) AS hw_gpu_temp_c,
            AVG(gpu_mem_used_bytes) AS gpu_mem_used_bytes,
            AVG(gpu_mem_total_bytes) AS gpu_mem_total_bytes,
+           AVG(total_gpu_vram_used_bytes) AS total_gpu_vram_used_bytes,
+           AVG(total_gpu_vram_total_bytes) AS total_gpu_vram_total_bytes,
+           AVG(total_gpu_power_watts) AS total_gpu_power_watts,
+           AVG(avg_gpu_temp_c) AS avg_gpu_temp_c,
+           MAX(gpu_count) AS gpu_count,
            AVG(batt_power_in_w) AS batt_power_in_w,
            AVG(batt_power_out_w) AS batt_power_out_w,
            MIN(lm_api_ok) AS lm_api_ok
@@ -660,6 +669,20 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
          ORDER BY bucket_ts ASC`;
     const rows = db.prepare(sql).all(...args);
     return { bucketMs, rows, modelKey: modelKey?.trim() ?? null };
+  });
+
+  app.get("/api/models/active", async (req, reply) => {
+    assertReadAuth(req);
+    const q = z
+      .object({ windowMinutes: z.coerce.number().min(1).max(1440).optional() })
+      .safeParse(req.query);
+    if (!q.success) {
+      reply.code(400);
+      return { error: q.error.flatten() };
+    }
+    const windowMs =
+      q.data.windowMinutes != null ? q.data.windowMinutes * 60_000 : undefined;
+    return buildActiveModelsSnapshot(getDb(), { windowMs });
   });
 
   app.get("/api/overview/dashboard", async (req) => {
@@ -676,11 +699,13 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
                 power_platform_watts, power_cpu_watts, power_gpu_watts,
                 hw_cpu_temp_c, hw_gpu_temp_c,
                 gpu_mem_used_bytes, gpu_mem_total_bytes,
+                gpus_json, gpu_count, total_gpu_vram_used_bytes, total_gpu_vram_total_bytes,
+                total_gpu_power_watts, avg_gpu_temp_c, gpu_controllers_json,
                 batt_power_in_w, batt_power_out_w,
                 primary_loaded_model, loaded_model_count, active_models_json, lm_api_ok
          FROM metric_samples ORDER BY ts DESC LIMIT 1`
       )
-      .get();
+      .get() as Record<string, unknown> | undefined;
 
     const sum1h = db
       .prepare(
@@ -745,7 +770,8 @@ export function registerAnalyticsApi(app: FastifyInstance): void {
       .all(h24, 3600000, 3600000, h24, h24, now);
 
     return {
-      latest,
+      latest: latest ? attachGpuFields(latest) : null,
+      activeModels: buildActiveModelsSnapshot(db, { now }).models,
       completions1h: sum1h,
       completions24h: sum24h,
       errorEvents24h: errorEvents24h.c,

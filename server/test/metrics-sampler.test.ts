@@ -58,6 +58,10 @@ vi.mock("../src/ismcFan.js", () => ({
   sampleDarwinIsmcFanRpmMax: sampleIsmcFanMock,
 }));
 
+vi.mock("../src/nvidiaSmiProbe.js", () => ({
+  sampleNvidiaSmiGpus: vi.fn().mockResolvedValue([]),
+}));
+
 describe("collectSample LM polling + truncation", () => {
   beforeEach(() => {
     sampleAppleSiliconPowermetricsMock.mockReset();

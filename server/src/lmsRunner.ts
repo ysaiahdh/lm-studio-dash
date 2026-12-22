@@ -21,8 +21,15 @@ const LMS_HOME_REL = [
   [".cache", "lm-studio", "bin", "lms"],
 ] as const;
 
+function lmsBinaryNames(): string[] {
+  if (process.platform !== "win32") return ["lms"];
+  return ["lms.exe", "lms.cmd", "lms.bat", "lms"];
+}
+
 function resolveMaybeHome(p: string): string {
-  if (p.startsWith("~/")) return path.join(os.homedir(), p.slice(2));
+  if (p.startsWith("~/") || p.startsWith("~\\")) {
+    return path.join(os.homedir(), p.slice(2));
+  }
   return p;
 }
 
@@ -34,10 +41,72 @@ function isExistingFile(p: string): boolean {
   }
 }
 
+function lmsCandidateDirs(): string[] {
+  const home = os.homedir();
+  const dirs: string[] = [];
+  for (const parts of LMS_HOME_REL) dirs.push(path.join(home, ...parts.slice(0, -1)));
+  if (process.platform === "win32") {
+    const local = process.env.LOCALAPPDATA?.trim();
+    if (local) {
+      dirs.push(path.join(local, "LM-Studio", "bin"));
+      dirs.push(path.join(local, "LM-Studio", "resources", "bin"));
+      dirs.push(path.join(local, "Programs", "LM Studio", "bin"));
+    }
+    const appData = process.env.APPDATA?.trim();
+    if (appData) dirs.push(path.join(appData, "LM Studio", "bin"));
+  }
+  const pathEnv = process.env.PATH ?? "";
+  for (const entry of pathEnv.split(path.delimiter)) {
+    if (entry.trim()) dirs.push(entry.trim());
+  }
+  return [...new Set(dirs)];
+}
+
+function needsWindowsShell(bin: string): boolean {
+  return process.platform === "win32" && /\.(cmd|bat)$/i.test(bin);
+}
+
+function spawnLmsProcess(bin: string, args: string[], extra?: { cwd?: string }) {
+  const useShell = needsWindowsShell(bin);
+  return spawn(bin, args, {
+    cwd: extra?.cwd,
+    env: { ...process.env },
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+    shell: useShell,
+  });
+}
+
+/** Kill child process tree (Windows `.cmd` shims spawn node as a grandchild). */
+function killChildTree(child: ChildProcess): void {
+  try {
+    if (process.platform === "win32" && child.pid) {
+      const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
+      killer.on("error", () => {
+        try {
+          child.kill();
+        } catch {
+          /* ignore */
+        }
+      });
+      return;
+    }
+    child.kill("SIGTERM");
+  } catch {
+    /* ignore */
+  }
+}
+
 function spawnLmsError(bin: string, err: NodeJS.ErrnoException): Error {
   if (err.code === "ENOENT") {
     const home = os.homedir();
-    const hint = `Install LM Studio and the CLI, then set LMS_PATH to a real file (try ${path.join(home, ".lmstudio", "bin", "lms")} or ${path.join(home, ".cache", "lm-studio", "bin", "lms")}) or run "lms bootstrap" so your shell PATH includes lms. GUI launches often have a minimal PATH.`;
+    const hint =
+      process.platform === "win32"
+        ? `Install LM Studio and the CLI, then set LMS_PATH to a real file (try ${path.join(home, ".lmstudio", "bin", "lms.exe")} or ${path.join(home, ".cache", "lm-studio", "bin", "lms.exe")}) or run "lms bootstrap" so your PowerShell PATH includes lms. GUI launches often have a minimal PATH.`
+        : `Install LM Studio and the CLI, then set LMS_PATH to a real file (try ${path.join(home, ".lmstudio", "bin", "lms")} or ${path.join(home, ".cache", "lm-studio", "bin", "lms")}) or run "lms bootstrap" so your shell PATH includes lms. GUI launches often have a minimal PATH.`;
     return new Error(`Cannot run lms (ENOENT): nothing found at "${bin}". ${hint}`);
   }
   return err;
@@ -45,18 +114,21 @@ function spawnLmsError(bin: string, err: NodeJS.ErrnoException): Error {
 
 /**
  * Resolved path or `lms` for PATH lookup. If `LMS_PATH` is unset, scans common
- * LM Studio install locations under the current user's home directory.
+ * LM Studio install locations under the current user's home directory (and on
+ * Windows also `%LOCALAPPDATA%` plus `PATH` entries with `.exe`/`.cmd` names).
  */
 export function getResolvedLmsBinary(): string {
   const raw = env.LMS_PATH?.trim();
   if (raw) return resolveMaybeHome(raw);
 
-  const home = os.homedir();
-  for (const parts of LMS_HOME_REL) {
-    const p = path.join(home, ...parts);
-    if (isExistingFile(p)) return p;
+  const names = lmsBinaryNames();
+  for (const dir of lmsCandidateDirs()) {
+    for (const name of names) {
+      const p = path.join(dir, name);
+      if (isExistingFile(p)) return p;
+    }
   }
-  return "lms";
+  return process.platform === "win32" ? "lms.exe" : "lms";
 }
 
 function lmsBinary(): string {
@@ -71,16 +143,12 @@ export function runLms(
   const bin = lmsBinary();
 
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, {
-      cwd: options?.cwd,
-      env: { ...process.env },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const child = spawnLmsProcess(bin, args, { cwd: options?.cwd });
 
     let stdout = "";
     let stderr = "";
     const timer = setTimeout(() => {
-      child.kill("SIGTERM");
+      killChildTree(child);
       reject(new Error(`lms timed out after ${timeoutMs}ms: ${bin} ${args.join(" ")}`));
     }, timeoutMs);
 
@@ -210,16 +278,13 @@ export function streamLmsGet(
 
   const bin = lmsBinary();
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, {
-      env: { ...process.env },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const child = spawnLmsProcess(bin, args);
 
     let stdout = "";
     let stderr = "";
 
     const timer = setTimeout(() => {
-      child.kill("SIGTERM");
+      killChildTree(child);
       reject(new Error(`lms get timed out: ${args.join(" ")}`));
     }, 3_600_000);
 
@@ -263,8 +328,5 @@ export function spawnLmsLogStream(opts: LmsLogStreamOpts): ChildProcess {
   if (opts.stats) args.push("--stats");
   if (opts.jsonLines) args.push("--json");
   const bin = lmsBinary();
-  return spawn(bin, args, {
-    env: { ...process.env },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  return spawnLmsProcess(bin, args);
 }

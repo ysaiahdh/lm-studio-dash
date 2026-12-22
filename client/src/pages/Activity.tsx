@@ -22,6 +22,8 @@ import {
 import { apiFetch } from "../lib/api";
 import { isAbortError, toErrMessage } from "../lib/errors";
 import { formatChartAxisTime } from "../lib/format";
+import type { ActiveModelsSnapshot } from "../lib/activeModels";
+import { modelAccent } from "../lib/gpu";
 import { ActivityTrendsPanel } from "../components/ActivityTrendsPanel";
 import { PanelHelp } from "../components/PanelHelp";
 import type { PanelHelpContent } from "../components/PanelHelp";
@@ -682,6 +684,7 @@ export default function Activity() {
   const [sessionsSub, setSessionsSub] = useState<SessionsSub>("threads");
   const [loadPending, setLoadPending] = useState(true);
   const [catalog, setCatalog] = useState<string[]>([]);
+  const [activeModelNames, setActiveModelNames] = useState<string[]>([]);
   const [filterPresets, setFilterPresets] = useState<ActivityFilterPreset[]>(
     prefs.filterPresets,
   );
@@ -1116,6 +1119,27 @@ export default function Activity() {
     return () => ac.abort();
   }, []);
 
+  useEffect(() => {
+    const ac = new AbortController();
+    const loadActive = () => {
+      void apiFetch<ActiveModelsSnapshot>("/api/models/active", {
+        signal: ac.signal,
+      })
+        .then((r) =>
+          setActiveModelNames(
+            (r.models ?? []).map((m) => m.model).filter(Boolean),
+          ),
+        )
+        .catch(() => {});
+    };
+    loadActive();
+    const id = window.setInterval(loadActive, 12_000);
+    return () => {
+      ac.abort();
+      window.clearInterval(id);
+    };
+  }, []);
+
   const selectedModelSet = useMemo(() => {
     const s = new Set<string>();
     for (const part of modelsCsv.split(",")) {
@@ -1129,9 +1153,10 @@ export default function Activity() {
     const s = new Set<string>();
     for (const row of models) s.add(row.model);
     for (const m of catalog) s.add(m);
+    for (const m of activeModelNames) s.add(m);
     for (const m of selectedModelSet) s.add(m);
     return [...s].sort((a, b) => a.localeCompare(b));
-  }, [models, catalog, selectedModelSet]);
+  }, [models, catalog, activeModelNames, selectedModelSet]);
 
   const applyPreset = useCallback((p: ActivityFilterPreset) => {
     setHours(p.hours);
@@ -1502,6 +1527,45 @@ export default function Activity() {
                 <option value="lms_log">LM diagnostics log only</option>
               </select>
             </div>
+            {activeModelNames.length > 0 ? (
+              <div
+                className="activity-active-models"
+                role="group"
+                aria-label="Quick filter to loaded models"
+              >
+                <span className="activity-active-models-label">Loaded</span>
+                {activeModelNames.map((name) => {
+                  const on = selectedModelSet.has(name);
+                  return (
+                    <button
+                      key={name}
+                      type="button"
+                      className={
+                        "activity-model-quick" + (on ? " activity-model-quick--on" : "")
+                      }
+                      title={name}
+                      onClick={() => toggleModel(name)}
+                    >
+                      <span
+                        className="inline-block size-1.5 shrink-0 rounded-full"
+                        style={{ background: modelAccent(name) }}
+                        aria-hidden
+                      />
+                      {name}
+                    </button>
+                  );
+                })}
+                {selectedModelSet.size > 0 ? (
+                  <button
+                    type="button"
+                    className="activity-model-quick activity-model-quick--clear"
+                    onClick={() => setModelsCsv("")}
+                  >
+                    All models
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
             <details className="activity-model-pick activity-model-pick--toolbar">
               <summary>
                 <span className="activity-model-pick-title">

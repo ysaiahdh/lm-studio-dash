@@ -8,6 +8,7 @@ import {
 } from "react";
 import { useLocation } from "react-router-dom";
 import { apiFetch } from "../lib/api";
+import type { ActiveModelInfo } from "../lib/activeModels";
 import { useVisibilityIntervalPoll } from "../lib/useVisibilityIntervalPoll";
 import { useUiPrefsOptional } from "./UiPrefsContext";
 
@@ -29,6 +30,7 @@ export type OverviewDashboard = {
   completions24h: OverviewCompletionRollup;
   errorEvents24h?: number;
   topModels24h: { model: string; ct: number; n: number }[];
+  activeModels?: ActiveModelInfo[];
   recentErrors: { id: number; ts: number; type: string; payload: unknown }[];
   spark24h: { bucket_ts: number; completion_tokens: number }[];
   psSummary: unknown;

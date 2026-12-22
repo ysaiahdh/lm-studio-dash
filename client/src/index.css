@@ -2477,3 +2477,537 @@ html[data-theme="light"] .chart-surface {
     animation: none;
   }
 }
+
+/* ==========================================================================
+   Modern observability layer — Dual-GPU, Multi-Model, refined dark chrome
+   ========================================================================== */
+
+html[data-theme="dark"] {
+  --panel: rgba(18, 18, 25, 0.86);
+  --panel-solid: #13131a;
+  --bg-soft: #101015;
+  --bg-elevated: #17171f;
+  --border: rgba(255, 255, 255, 0.075);
+  --border-strong: rgba(255, 255, 255, 0.13);
+  --border-subtle: rgba(255, 255, 255, 0.045);
+  --shadow-card:
+    0 0 0 1px rgba(255, 255, 255, 0.05),
+    0 18px 48px -24px rgba(0, 0, 0, 0.7);
+}
+
+.card {
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-radius: 14px;
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+.card:hover {
+  border-color: var(--border-strong);
+}
+
+/* App chrome */
+.app-header {
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+  background: color-mix(in srgb, var(--bg0) 78%, transparent);
+  box-shadow: 0 10px 30px -22px rgba(0, 0, 0, 0.75);
+}
+.app-topnav a[aria-current="page"],
+.app-topnav a.active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.app-topnav a {
+  border-radius: 8px;
+  letter-spacing: 0.01em;
+}
+
+/* Overview hero */
+.overview-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 18px;
+  border: 1px solid var(--border);
+  background:
+    radial-gradient(90% 140% at 100% 0%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 55%),
+    linear-gradient(155deg, color-mix(in srgb, var(--panel-solid) 85%, transparent), var(--bg-soft));
+  padding: 1.6rem 1.5rem 1.7rem;
+}
+@media (min-width: 640px) {
+  .overview-hero { padding: 1.9rem 2rem 2rem; }
+}
+.overview-hero-glow {
+  position: absolute;
+  right: -4rem;
+  top: -6rem;
+  height: 12rem;
+  width: 12rem;
+  border-radius: 999px;
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 22%, transparent), transparent 68%);
+  pointer-events: none;
+}
+.overview-hero-kicker {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.overview-hero-title {
+  margin: 0.55rem 0 0;
+  max-width: 46rem;
+  font-family: var(--font-display);
+  font-size: clamp(1.55rem, 3.8vw, 2.3rem);
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: 0.015em;
+  background: var(--accent-line);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.overview-hero-lede {
+  margin: 0.7rem 0 0;
+  max-width: 46rem;
+  font-size: 0.9rem;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+.overview-host-card {
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--panel-solid) 70%, transparent), transparent 40%),
+    var(--panel);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* GPU fleet + per-GPU cards */
+.gpu-fleet {
+  --gpu-gap: 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  min-width: 0;
+}
+.gpu-fleet-head {
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 5%, transparent), transparent 45%),
+    color-mix(in srgb, var(--bg) 55%, transparent);
+  padding: 0.8rem 0.95rem;
+}
+.gpu-fleet-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+.gpu-fleet-kicker {
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  font-weight: 650;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.gpu-fleet-totals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.9rem 1.4rem;
+}
+.gpu-fleet-total {
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  min-width: 8.5rem;
+  flex: 1 1 9rem;
+}
+.gpu-fleet-total--wide { flex: 1.4 1 12rem; }
+.gpu-fleet-total-value {
+  font-family: var(--font-mono);
+  font-size: 1.02rem;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.15;
+}
+.gpu-fleet-total-unit {
+  font-weight: 500;
+  color: var(--muted);
+}
+.gpu-fleet-mini {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 4.5rem;
+}
+.gpu-fleet-mini-value {
+  font-family: var(--font-mono);
+  font-size: 0.95rem;
+  font-weight: 650;
+  color: var(--text);
+}
+.gpu-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--gpu-gap);
+}
+@media (min-width: 700px) {
+  .gpu-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  }
+}
+.gpu-card {
+  --gpu-accent: #2dd4bf;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  min-width: 0;
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  border-top: 2px solid var(--gpu-accent);
+  background:
+    radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, var(--gpu-accent) 8%, transparent), transparent 55%),
+    color-mix(in srgb, var(--bg) 68%, var(--panel-solid) 32%);
+  padding: 0.8rem 0.9rem 0.85rem;
+  transition: border-color 0.18s ease, transform 0.18s var(--ease-out);
+}
+.gpu-card:hover {
+  border-color: color-mix(in srgb, var(--gpu-accent) 40%, var(--border));
+  transform: translateY(-1px);
+}
+.gpu-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.gpu-index-badge {
+  border-radius: 999px;
+  padding: 0.14rem 0.5rem;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--gpu-accent);
+  border: 1px solid color-mix(in srgb, var(--gpu-accent) 38%, transparent);
+  background: color-mix(in srgb, var(--gpu-accent) 10%, transparent);
+}
+.gpu-source-chip {
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  text-transform: lowercase;
+}
+.gpu-name {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.08rem;
+  font-weight: 650;
+  letter-spacing: 0.015em;
+  line-height: 1.15;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gpu-card-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+}
+.gpu-card-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.gpu-card-value {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 650;
+  color: var(--text);
+}
+.gpu-gauge {
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--chart-axis) 20%, transparent);
+}
+.gpu-gauge--thin { height: 3px; }
+.gpu-gauge-fill {
+  height: 100%;
+  border-radius: inherit;
+  max-width: 100%;
+  transition: width 0.45s var(--ease-out);
+}
+.gpu-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem 0.65rem;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  padding-top: 0.6rem;
+}
+.gpu-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+.gpu-stat-label {
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  font-weight: 600;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.gpu-stat-value {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.25;
+}
+.gpu-stat-sub {
+  font-size: 0.6rem;
+  color: var(--muted);
+  line-height: 1.2;
+}
+.gpu-power-track { margin-top: 0.1rem; }
+
+/* Active / loaded model cards */
+.amc-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+}
+@media (min-width: 760px) {
+  .amc-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  }
+}
+.amc-grid--compact {
+  gap: 0.65rem;
+}
+@media (min-width: 760px) {
+  .amc-grid--compact {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  }
+}
+.amc-card {
+  --model-accent: #2dd4bf;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  min-width: 0;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--model-accent);
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--model-accent) 6%, transparent), transparent 50%),
+    color-mix(in srgb, var(--bg) 62%, var(--panel-solid) 38%);
+  padding: 0.75rem 0.85rem;
+}
+.amc-card--active {
+  border-color: color-mix(in srgb, var(--model-accent) 34%, var(--border));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--model-accent) 12%, transparent);
+}
+.amc-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+.amc-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+.amc-status {
+  border-radius: 999px;
+  padding: 0.1rem 0.42rem;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+.amc-status--active {
+  color: var(--ok);
+  border: 1px solid color-mix(in srgb, var(--ok) 40%, transparent);
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
+}
+.amc-status--idle {
+  color: var(--muted);
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 50%, transparent);
+}
+.amc-quant,
+.amc-gpu {
+  border-radius: 999px;
+  padding: 0.1rem 0.42rem;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 45%, transparent);
+}
+.amc-model {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.amc-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+.amc-chips span {
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg) 45%, transparent);
+  padding: 0.08rem 0.38rem;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  color: var(--muted);
+}
+.amc-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.38rem 0.5rem;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  padding-top: 0.48rem;
+}
+.amc-grid--compact .amc-metrics {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.amc-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 0.08rem;
+  min-width: 0;
+}
+.amc-metric-label {
+  font-family: var(--font-mono);
+  font-size: 0.54rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.amc-metric-value {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.amc-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.3rem 0.75rem;
+  border-top: 1px dashed color-mix(in srgb, var(--border) 70%, transparent);
+  padding-top: 0.4rem;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  color: var(--muted);
+}
+
+/* Status bar model dots */
+.statusbar-models { gap: 4px; }
+.statusbar-model-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--bg0) 70%, transparent);
+}
+
+/* Activity loaded-model quick chips */
+.activity-active-models {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.15rem 0 0.45rem;
+}
+.activity-active-models-label {
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-right: 0.15rem;
+}
+.activity-model-quick {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+  color: var(--text-secondary);
+  padding: 0.18rem 0.55rem;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+.activity-model-quick:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.activity-model-quick--on {
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text);
+}
+.activity-model-quick--clear {
+  border-style: dashed;
+  color: var(--muted);
+}
+
+/* Loaded model row accent */
+.models-hub-row--loaded {
+  border-left: 3px solid transparent;
+  backdrop-filter: blur(6px);
+}
+.models-hub-row--loaded[data-model-active="true"] {
+  background: color-mix(in srgb, var(--panel-solid) 68%, var(--bg-soft));
+}
+
+/* Hardware page GPU fleet placement */
+.hw-gpu-fleet {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px dashed color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+/* Light theme refinements */
+html[data-theme="light"] .gpu-card,
+html[data-theme="light"] .amc-card {
+  background: color-mix(in srgb, var(--panel-solid) 80%, var(--bg-soft));
+}
+html[data-theme="light"] .activity-model-quick {
+  background: var(--panel-solid);
+}

@@ -13,24 +13,10 @@ import {
 import { apiFetch } from "../lib/api";
 import { isAbortError, toErrMessage } from "../lib/errors";
 import { formatChartAxisTime } from "../lib/format";
+import { modelAccent } from "../lib/gpu";
 import { help } from "../lib/helpCopy";
 import { useReportError } from "../context/ErrorToastContext";
 import { PanelHelp } from "./PanelHelp";
-
-const MODEL_LINE_COLORS = [
-  "#2dd4bf",
-  "#38bdf8",
-  "#c084fc",
-  "#f472b6",
-  "#fbbf24",
-  "#4ade80",
-  "#fb923c",
-  "#94a3b8",
-  "#a78bfa",
-  "#22d3ee",
-  "#fcd34d",
-  "#f87171",
-];
 
 type TsByModelRow = {
   bucket_ts: number;
@@ -40,6 +26,7 @@ type TsByModelRow = {
   completion_tokens: number;
   avg_tps: number | null;
   avg_ttft_ms: number | null;
+  avg_latency_ms?: number | null;
   ttft_samples: number | null;
 };
 
@@ -59,7 +46,8 @@ export type TrendsModelMetric =
   | "completion_tokens"
   | "prompt_tokens"
   | "observation_n"
-  | "avg_ttft_ms";
+  | "avg_ttft_ms"
+  | "avg_latency_ms";
 
 function modelSeriesKey(i: number): string {
   return `m${i}`;
@@ -75,6 +63,10 @@ function metricValue(r: TsByModelRow, m: TrendsModelMetric): number | null {
       const n = Number(r.ttft_samples) || 0;
       if (n <= 0) return null;
       const v = r.avg_ttft_ms;
+      return v != null && Number.isFinite(Number(v)) ? Number(v) : null;
+    }
+    case "avg_latency_ms": {
+      const v = r.avg_latency_ms;
       return v != null && Number.isFinite(Number(v)) ? Number(v) : null;
     }
     case "completion_tokens":
@@ -127,6 +119,7 @@ const MODEL_METRIC_OPTIONS: {
   { value: "prompt_tokens", label: "Prompt tokens / bucket", axis: "Tokens" },
   { value: "observation_n", label: "Rows / bucket", axis: "Rows" },
   { value: "avg_ttft_ms", label: "Avg TTFT", axis: "ms" },
+  { value: "avg_latency_ms", label: "Avg latency", axis: "ms" },
 ];
 
 export function ActivityTrendsPanel({
@@ -332,10 +325,10 @@ export function ActivityTrendsPanel({
               />
               <YAxis
                 tick={{ fill: "var(--chart-axis)", fontSize: 11 }}
-                width={modelMetric === "avg_ttft_ms" ? 44 : 48}
+                width={modelMetric === "avg_ttft_ms" || modelMetric === "avg_latency_ms" ? 44 : 48}
                 domain={modelMetric === "avg_tps" ? [0, "auto"] : undefined}
                 tickFormatter={(v) =>
-                  modelMetric === "avg_ttft_ms"
+                  modelMetric === "avg_ttft_ms" || modelMetric === "avg_latency_ms"
                     ? `${Math.round(Number(v))}`
                     : String(v)
                 }
@@ -348,7 +341,7 @@ export function ActivityTrendsPanel({
                 }}
                 formatter={(value: number | string, label: string) => {
                   if (value == null || value === "") return ["—", label];
-                  if (modelMetric === "avg_ttft_ms") {
+                  if (modelMetric === "avg_ttft_ms" || modelMetric === "avg_latency_ms") {
                     return [`${Number(value).toFixed(0)} ms`, label];
                   }
                   if (modelMetric === "avg_tps") {
@@ -364,7 +357,7 @@ export function ActivityTrendsPanel({
                   type="monotone"
                   dataKey={k}
                   name={models[i] ?? k}
-                  stroke={MODEL_LINE_COLORS[i % MODEL_LINE_COLORS.length]}
+                  stroke={modelAccent(models[i] ?? k)}
                   strokeWidth={2}
                   dot={false}
                   isAnimationActive={false}
@@ -383,7 +376,9 @@ export function ActivityTrendsPanel({
           Y-axis: {modelMetricMeta.axis}
           {modelMetric === "avg_ttft_ms"
             ? " (gaps where no TTFT samples in that bucket)."
-            : "."}
+            : modelMetric === "avg_latency_ms"
+              ? " (mean stream elapsed time per model and bucket)."
+              : "."}
         </p>
       </section>
 

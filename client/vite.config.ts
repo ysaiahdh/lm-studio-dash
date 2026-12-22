@@ -28,11 +28,17 @@ export default defineConfig(({ mode }) => {
       },
     },
     server: {
+      /** Expose the dev server on all interfaces (LAN + Tailscale). */
+      host: true,
+      /** Allow access via LAN/Tailscale IPs and MagicDNS hostnames. */
+      allowedHosts: true,
       port: 5173,
       proxy: {
         "/api": {
+          /** Relative /api calls are proxied server-side to the local backend. */
           target: `http://127.0.0.1:${apiPort}`,
           changeOrigin: true,
+          ws: true,
           /** Avoid dev-proxy idle timeouts cutting off long SSE streams (e.g. chat). */
           timeout: 0,
           proxyTimeout: 0,

@@ -150,6 +150,12 @@ function ensureMetricSampleColumns(db: Database.Database): void {
   add("primary_loaded_model", "TEXT");
   add("loaded_model_count", "INTEGER");
   add("gpu_controllers_json", "TEXT");
+  add("gpus_json", "TEXT");
+  add("gpu_count", "INTEGER");
+  add("total_gpu_vram_used_bytes", "REAL");
+  add("total_gpu_vram_total_bytes", "REAL");
+  add("total_gpu_power_watts", "REAL");
+  add("avg_gpu_temp_c", "REAL");
   add("hw_cpu_temp_c", "REAL");
   add("hw_gpu_temp_c", "REAL");
   add("batt_power_in_w", "REAL");
@@ -157,6 +163,7 @@ function ensureMetricSampleColumns(db: Database.Database): void {
   add("disk_total_bytes", "INTEGER");
   add("gpu_mem_used_bytes", "INTEGER");
   add("gpu_mem_total_bytes", "INTEGER");
+  add("ls_json", "TEXT");
 }
 
 function completionColumnNames(db: Database.Database): Set<string> {

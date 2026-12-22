@@ -41,8 +41,11 @@ async function main(): Promise<void> {
     disableRequestLogging: false,
   });
 
+  const corsOrigins = env.CORS_ORIGIN.split(",")
+    .map((o) => o.trim())
+    .filter((o) => o.length > 0);
   await app.register(cors, {
-    origin: env.CORS_ORIGIN === "*" ? true : env.CORS_ORIGIN.split(","),
+    origin: env.CORS_ORIGIN === "*" ? true : corsOrigins,
   });
 
   app.addHook("onRequest", async (req) => {

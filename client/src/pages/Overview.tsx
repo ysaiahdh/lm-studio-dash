@@ -19,6 +19,9 @@ import { apiFetch } from "../lib/api";
 import { toErrMessage } from "../lib/errors";
 import { parseActiveModelsJson } from "../lib/activeModels";
 import { coerceNumber, formatBytesGiB, formatBps } from "../lib/format";
+import { computeGpuTotals, parseGpusFromLatest } from "../lib/gpu";
+import { GpuCards } from "../components/GpuCards";
+import { ActiveModelCards } from "../components/ActiveModelCards";
 import { ConnectionDetailsDialog } from "../components/ConnectionDetailsDialog";
 import { PanelHelp } from "../components/PanelHelp";
 import { help } from "../lib/helpCopy";
@@ -125,6 +128,15 @@ export default function Overview() {
     () => parseActiveModelsJson(latest?.active_models_json),
     [latest?.active_models_json],
   );
+  const activeModelInfos = dash?.activeModels ?? [];
+  const latestGpus = useMemo(
+    () => parseGpusFromLatest(latest),
+    [latest],
+  );
+  const latestGpuTotals = useMemo(
+    () => computeGpuTotals(latestGpus, latest),
+    [latestGpus, latest],
+  );
   const lmOk = latest?.lm_api_ok;
   const primaryModel =
     typeof latest?.primary_loaded_model === "string" &&
@@ -158,16 +170,13 @@ export default function Overview() {
 
   return (
     <div className="overview-bento flex flex-col gap-10 md:gap-12">
-      <header className="relative overflow-hidden rounded-2xl border border-border/40 bg-gradient-to-br from-muted/[0.08] via-transparent to-transparent px-5 py-7 sm:px-8 sm:py-8">
-        <div className="pointer-events-none absolute -right-16 -top-24 h-48 w-48 rounded-full bg-[radial-gradient(circle,hsl(var(--primary)/0.12),transparent_68%)]" aria-hidden />
-        <p className="text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-          Overview
-        </p>
-        <p className="mt-2 max-w-2xl text-pretty font-[family-name:var(--font-display)] text-[clamp(1.45rem,4vw,2.15rem)] font-semibold leading-[1.12] tracking-tight text-foreground">
-          Live stack, 24h rollups, throughput
-        </p>
-        <p className="mt-3 text-pretty text-sm leading-relaxed text-foreground/68 sm:text-[0.95rem]">
-          Host row refreshes with the sampler (~10s). Rollups and chart use SQLite telemetry. LMS quick status stays in the header.
+      <header className="overview-hero">
+        <div className="overview-hero-glow" aria-hidden />
+        <p className="overview-hero-kicker">Overview · Windows multi-GPU observability</p>
+        <h1 className="overview-hero-title">Live stack, dual-GPU and multi-model telemetry</h1>
+        <p className="overview-hero-lede">
+          Host, per-GPU and loaded-model telemetry refresh with the sampler (~10s).
+          Rollups and charts persist in SQLite; LMS quick status stays in the header.
         </p>
       </header>
 
@@ -183,7 +192,7 @@ export default function Overview() {
             No host samples yet — start the sampler.
           </p>
         ) : (
-          <div className="relative overflow-hidden rounded-2xl border border-border/45 bg-muted/[0.02] shadow-[var(--shadow-sm)]">
+          <div className="overview-host-card relative overflow-hidden rounded-2xl border border-border/45 bg-muted/[0.02] shadow-[var(--shadow-sm)]">
             <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[hsl(var(--primary)/0.25)] to-transparent" aria-hidden />
             <div className="border-b border-border/50 bg-gradient-to-b from-muted/[0.06] to-transparent px-5 py-6 sm:px-7">
               <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between lg:gap-10">
@@ -251,6 +260,20 @@ export default function Overview() {
               </div>
             </div>
 
+            {activeModelInfos.length > 0 ? (
+              <div className="border-t border-border/40 px-5 py-5 sm:px-7">
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <p className="text-[0.62rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                    Loaded models · running in parallel ({activeModelInfos.length})
+                  </p>
+                  <span className="font-mono text-[0.64rem] text-muted-foreground">
+                    {activeModelInfos.filter((m) => m.active).length} active · {activeModelInfos.filter((m) => !m.active).length} idle
+                  </span>
+                </div>
+                <ActiveModelCards models={activeModelInfos} compact />
+              </div>
+            ) : null}
+
             <div className="grid grid-cols-2 border-t border-border/40 lg:grid-cols-4">
               <div className="flex flex-col gap-2 border-b border-r border-border/40 p-4 transition-colors hover:bg-muted/[0.08] sm:p-5 lg:border-b-0">
                 <div className="flex items-center gap-1.5 text-[0.65rem] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -300,6 +323,22 @@ export default function Overview() {
                 </div>
               </div>
             </div>
+
+            {latestGpus.length > 0 ? (
+              <div className="border-t border-border/45 bg-muted/[0.03] px-5 py-5 sm:px-7">
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <p className="text-[0.62rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                    {latestGpus.length > 1
+                      ? `Dual-GPU / ${latestGpus.length}-GPU telemetry`
+                      : "GPU telemetry"}
+                  </p>
+                  <span className="font-mono text-[0.64rem] text-muted-foreground">
+                    {latestGpus.some((g) => g.source === "nvidia-smi") ? "nvidia-smi" : "systeminformation"}
+                  </span>
+                </div>
+                <GpuCards gpus={latestGpus} totals={latestGpuTotals} />
+              </div>
+            ) : null}
 
             {pw ? (
               <div className="flex flex-col gap-2 border-t border-border/45 bg-muted/[0.04] px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-7">

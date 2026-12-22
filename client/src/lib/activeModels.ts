@@ -8,3 +8,35 @@ export function parseActiveModelsJson(raw: unknown): string[] {
     return [];
   }
 }
+
+export type ActiveModelStatus = "active" | "idle";
+
+/** Enriched per-model telemetry returned by `/api/models/active` and `/api/overview/dashboard`. */
+export type ActiveModelInfo = {
+  model: string;
+  loaded: boolean;
+  active: boolean;
+  status: ActiveModelStatus;
+  quantization: string | null;
+  sizeBytes: number | null;
+  contextLength: number | null;
+  maxContextLength: number | null;
+  publisher: string | null;
+  architecture: string | null;
+  gpu: string | null;
+  recentRequests: number;
+  recentPromptTokens: number;
+  recentCompletionTokens: number;
+  tokensPerSecond: number | null;
+  avgTtftMs: number | null;
+  avgLatencyMs: number | null;
+  lastRequestTs: number | null;
+  requests24h: number;
+  completionTokens24h: number;
+};
+
+export type ActiveModelsSnapshot = {
+  at: number;
+  windowMs: number;
+  models: ActiveModelInfo[];
+};

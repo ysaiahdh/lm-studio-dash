@@ -104,7 +104,7 @@ export default function Layout() {
           : "min-h-screen",
       )}
     >
-      <header className="sticky top-0 z-50 border-b bg-background/85 backdrop-blur-md supports-[backdrop-filter]:bg-background/70">
+      <header className="app-header sticky top-0 z-50 border-b bg-background/85 backdrop-blur-md supports-[backdrop-filter]:bg-background/70">
         <div className="mx-auto max-w-[1400px]">
           <div className="mx-auto flex h-14 items-center gap-2 px-3 sm:px-4">
             <div className="flex shrink-0 items-center gap-1">
@@ -167,7 +167,7 @@ export default function Layout() {
             </div>
 
             <nav
-              className="topnav-links-desktop hidden min-w-0 flex-1 items-center gap-0.5 overflow-x-auto lg:flex"
+              className="app-topnav topnav-links-desktop hidden min-w-0 flex-1 items-center gap-0.5 overflow-x-auto lg:flex"
               aria-label="Primary"
             >
               {PRIMARY_NAV_TABS.map((item) => (

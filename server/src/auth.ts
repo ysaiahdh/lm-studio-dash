@@ -28,9 +28,15 @@ function isRfc1918OrIpv4LinkLocal(octets: [number, number, number, number]): boo
   return false;
 }
 
+/** Tailscale / CGNAT range 100.64.0.0/10 (100.64.0.0 – 100.127.255.255). */
+function isTailscaleCgnat(octets: [number, number, number, number]): boolean {
+  return octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127;
+}
+
 /**
- * True when the TCP peer is loopback, RFC1918, IPv4 link-local, IPv6 link-local (fe80::/10),
- * or IPv6 ULA (fc00::/7) — typical same-building LAN. Used only when `X-Forwarded-For` is absent.
+ * True when the TCP peer is loopback, RFC1918, IPv4 link-local, Tailscale/CNAT (100.64.0.0/10),
+ * IPv6 link-local (fe80::/10), or IPv6 ULA (fc00::/7) — typical LAN or tailnet peer.
+ * Used only when `X-Forwarded-For` is absent.
  */
 export function isTrustedLocalNetworkPeer(addr: string | undefined): boolean {
   if (!addr) return false;
@@ -38,7 +44,7 @@ export function isTrustedLocalNetworkPeer(addr: string | undefined): boolean {
   if (isLoopbackTcpPeer(a)) return true;
 
   const v4 = parseIpv4Octets(a);
-  if (v4) return isRfc1918OrIpv4LinkLocal(v4);
+  if (v4) return isRfc1918OrIpv4LinkLocal(v4) || isTailscaleCgnat(v4);
 
   const lower = a.toLowerCase();
   if (lower.startsWith("fe80:")) return true;

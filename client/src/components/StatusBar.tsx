@@ -4,6 +4,7 @@ import { useRuntimeStatus } from "../context/RuntimeContext";
 import { useShellMetricSnapshot } from "../context/DashboardStripContext";
 import { useUiPrefsOptional } from "../context/UiPrefsContext";
 import { truncateMiddle } from "../lib/truncateMiddle";
+import { formatGiB, formatPct as fmtGpuPct, modelAccent } from "../lib/gpu";
 import { PanelHelp } from "./PanelHelp";
 import { help } from "../lib/helpCopy";
 import { Badge } from "@/components/ui/badge";
@@ -26,6 +27,19 @@ function fmtPct(v: number | null, digits = 0): string {
   return v.toFixed(digits);
 }
 
+function useMemoModelNames(m: ReturnType<typeof useShellMetricSnapshot>) {
+  const info = m?.activeModelInfo ?? [];
+  const names =
+    info.length > 0
+      ? info.map((x) => x.model)
+      : (m?.activeModels ?? []).length > 0
+        ? m!.activeModels
+        : m?.primaryModel
+          ? [m.primaryModel]
+          : [];
+  return [...new Set(names)];
+}
+
 export default function StatusBar() {
   const rt = useRuntimeStatus();
   const m = useShellMetricSnapshot();
@@ -35,6 +49,8 @@ export default function StatusBar() {
   const stripCompact = stripMode === "compact";
 
   const lmOk = m?.lmApiOk ?? rt.lmApiOk;
+  const modelNames = useMemoModelNames(m);
+  const gpus = m?.gpus ?? [];
   const loadsShort =
     m?.loadedCount != null
       ? stripCompact
@@ -43,11 +59,22 @@ export default function StatusBar() {
           ? m.primaryModel
             ? truncateMiddle(m.primaryModel, 28)
             : "1 model"
-          : `${m.loadedCount} models${m.primaryModel ? ` · ${truncateMiddle(m.primaryModel, 20)}` : ""}`
+          : `${m.loadedCount} models`
       : null;
   const hwShort =
     m != null && !stripHidden
-      ? `CPU ${fmtPct(m.cpuPct, 0)}% · GPU ${fmtPct(m.gpuPct, 0)}% · VRAM ${m.vramUsedGiB ?? "—"}/${m.vramTotalGiB ?? "—"}G`
+      ? gpus.length > 1
+        ? stripCompact
+          ? `CPU ${fmtPct(m.cpuPct, 0)}% · ${gpus.length} GPUs · VRAM ${m.vramUsedGiB ?? "—"}/${m.vramTotalGiB ?? "—"}G`
+          : `CPU ${fmtPct(m.cpuPct, 0)}% · ${gpus
+              .map(
+                (g) =>
+                  `G${g.index} ${fmtGpuPct(g.utilizationGpu)} ${formatGiB(g.memoryUsedBytes, 0)}/${formatGiB(g.memoryTotalBytes, 0)}`,
+              )
+              .join(" · ")} · Σ ${m.vramUsedGiB ?? "—"}/${m.vramTotalGiB ?? "—"}G`
+        : gpus.length === 1 && !stripCompact
+          ? `CPU ${fmtPct(m.cpuPct, 0)}% · GPU ${fmtGpuPct(gpus[0]!.utilizationGpu)} · VRAM ${formatGiB(gpus[0]!.memoryUsedBytes, 1)}/${formatGiB(gpus[0]!.memoryTotalBytes, 1)}`
+          : `CPU ${fmtPct(m.cpuPct, 0)}% · GPU ${fmtPct(m.gpuPct, 0)}% · VRAM ${m.vramUsedGiB ?? "—"}/${m.vramTotalGiB ?? "—"}G`
       : null;
 
   return (
@@ -163,13 +190,44 @@ export default function StatusBar() {
                       className="h-3 w-3 shrink-0 text-primary"
                       aria-hidden
                     />
-                    {loadsShort}
+                    <span className="truncate">{loadsShort}</span>
+                    {modelNames.length > 0 && !stripCompact ? (
+                      <span className="statusbar-models inline-flex shrink-0 items-center gap-1">
+                        {modelNames.slice(0, 3).map((name) => (
+                          <span
+                            key={name}
+                            className="statusbar-model-dot"
+                            style={{ background: modelAccent(name) }}
+                            title={name}
+                            aria-hidden
+                          />
+                        ))}
+                        {modelNames.length > 3 ? (
+                          <span className="text-[0.58rem] text-muted-foreground">
+                            +{modelNames.length - 3}
+                          </span>
+                        ) : null}
+                      </span>
+                    ) : null}
                   </NavLink>
                 </TooltipTrigger>
                 <TooltipContent side="top" className="max-w-sm text-xs">
-                  {m?.loadedCount === 1
-                    ? "One model in the snapshot. Open Models for the full list."
-                    : `${m?.loadedCount ?? 0} loaded; after the dot is the primary model from the snapshot.`}
+                  {modelNames.length > 0 ? (
+                    <ul className="space-y-1">
+                      {modelNames.map((name) => (
+                        <li key={name} className="flex items-center gap-1.5 font-mono text-[0.68rem]">
+                          <span
+                            className="inline-block size-1.5 shrink-0 rounded-full"
+                            style={{ background: modelAccent(name) }}
+                            aria-hidden
+                          />
+                          <span className="break-all">{name}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    "No loaded model in the latest snapshot. Open Models for the full list."
+                  )}
                 </TooltipContent>
               </Tooltip>
             </>

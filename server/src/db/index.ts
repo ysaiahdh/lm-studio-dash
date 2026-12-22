@@ -273,6 +273,13 @@ export type MetricSampleRow = {
   primary_loaded_model?: string | null;
   loaded_model_count?: number | null;
   gpu_controllers_json?: string | null;
+  /** JSON array of per-GPU metrics (`GpuMetric[]`). */
+  gpus_json?: string | null;
+  gpu_count?: number | null;
+  total_gpu_vram_used_bytes?: number | null;
+  total_gpu_vram_total_bytes?: number | null;
+  total_gpu_power_watts?: number | null;
+  avg_gpu_temp_c?: number | null;
   /** Package / die CPU temp (°C) from macmon-style telemetry when available. */
   hw_cpu_temp_c?: number | null;
   /** GPU die temp (°C) from macmon-style telemetry when available. */
@@ -286,6 +293,7 @@ export type MetricSampleRow = {
   /** Estimated power drawn from the battery pack (W), when current telemetry is valid. */
   batt_power_out_w?: number | null;
   ps_json: string | null;
+  ls_json?: string | null;
   models_json: string | null;
   lm_api_ok: boolean;
 };
@@ -297,11 +305,13 @@ export function insertMetricSample(db: Database.Database, row: MetricSampleRow):
       disk_free_bytes, disk_total_bytes, disk_path, net_rx_bps, net_tx_bps, gpu_util, gpu_fan_speed, gpu_fan_unit,
       power_platform_watts, power_cpu_watts, power_gpu_watts,
       active_models_json, primary_loaded_model, loaded_model_count, gpu_controllers_json,
+      gpus_json, gpu_count, total_gpu_vram_used_bytes, total_gpu_vram_total_bytes,
+      total_gpu_power_watts, avg_gpu_temp_c,
       hw_cpu_temp_c, hw_gpu_temp_c,
       gpu_mem_used_bytes, gpu_mem_total_bytes,
       batt_power_in_w, batt_power_out_w,
-      ps_json, models_json, lm_api_ok)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ps_json, ls_json, models_json, lm_api_ok)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     Date.now(),
     row.cpu_percent,
@@ -324,6 +334,12 @@ export function insertMetricSample(db: Database.Database, row: MetricSampleRow):
     row.primary_loaded_model ?? null,
     row.loaded_model_count ?? null,
     row.gpu_controllers_json ?? null,
+    row.gpus_json ?? null,
+    row.gpu_count ?? null,
+    row.total_gpu_vram_used_bytes ?? null,
+    row.total_gpu_vram_total_bytes ?? null,
+    row.total_gpu_power_watts ?? null,
+    row.avg_gpu_temp_c ?? null,
     row.hw_cpu_temp_c ?? null,
     row.hw_gpu_temp_c ?? null,
     row.gpu_mem_used_bytes ?? null,
@@ -331,6 +347,7 @@ export function insertMetricSample(db: Database.Database, row: MetricSampleRow):
     row.batt_power_in_w ?? null,
     row.batt_power_out_w ?? null,
     row.ps_json,
+    row.ls_json ?? null,
     row.models_json,
     row.lm_api_ok ? 1 : 0
   );

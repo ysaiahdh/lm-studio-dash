@@ -24,6 +24,8 @@ import { apiFetch } from "../lib/api";
 import { isAbortError, toErrMessage } from "../lib/errors";
 import { formatBps, formatChartAxisTime, coerceNumber } from "../lib/format";
 import { dataExtent } from "../lib/chartDomain";
+import { computeGpuTotals, formatGiB, parseGpusFromLatest } from "../lib/gpu";
+import { GpuCards } from "../components/GpuCards";
 import { PanelHelp } from "../components/PanelHelp";
 import { help } from "../lib/helpCopy";
 import { useReportError } from "../context/ErrorToastContext";
@@ -83,6 +85,12 @@ type LatestRow = {
   power_gpu_watts: number | null;
   batt_power_in_w: number | null;
   batt_power_out_w: number | null;
+  gpus?: unknown;
+  total_gpu_vram_used_bytes?: number | null;
+  total_gpu_vram_total_bytes?: number | null;
+  total_gpu_power_watts?: number | null;
+  avg_gpu_temp_c?: number | null;
+  gpu_count?: number | null;
 };
 
 type DashboardHealth = {
@@ -531,6 +539,14 @@ export default function Hardware() {
     return [Math.max(0, lo - 1), Math.min(120, hi + 2)];
   }, [hardwareSeries]);
 
+  const latestGpus = useMemo(
+    () => parseGpusFromLatest(latest as Record<string, unknown> | null),
+    [latest],
+  );
+  const latestGpuTotals = useMemo(
+    () => computeGpuTotals(latestGpus, latest as Record<string, unknown> | null),
+    [latestGpus, latest],
+  );
   const latestMemTotal = coerceNumber(latest?.mem_total_bytes);
   const latestMemUsed = coerceNumber(latest?.mem_used_bytes);
   const latestVramTotal = coerceNumber(latest?.gpu_mem_total_bytes);
@@ -776,9 +792,15 @@ export default function Hardware() {
                 accent="var(--accent)"
               />
               <HwMetricBar
-                label="GPU load"
+                label={latestGpus.length > 1 ? "GPU load (avg)" : "GPU load"}
                 value={latestGpu != null ? `${latestGpu.toFixed(1)}%` : "—"}
-                caption="macmon IOReport where available"
+                caption={
+                  latestGpus.length > 1
+                    ? `${latestGpus.length} GPUs · ${latestGpus.map((g) => `G${g.index} ${(g.utilizationGpu ?? 0).toFixed(0)}%`).join(" · ")}`
+                    : latestGpus.length === 1
+                      ? "nvidia-smi utilization"
+                      : "systeminformation graphics probe"
+                }
                 fraction={(latestGpu ?? 0) / 100}
                 accent="#38bdf8"
               />
@@ -807,22 +829,36 @@ export default function Hardware() {
                       : "—"
                 }
                 caption={
-                  latestVramTotal != null
-                    ? "Apple: IORegistry + unified cap when reported"
-                    : "often unavailable on integrated GPU"
+                  latestGpus.length > 1
+                    ? `${latestGpus.length} GPUs combined · ${formatGiB(latestGpuTotals.totalVramUsedBytes, 1)} / ${formatGiB(latestGpuTotals.totalVramTotalBytes, 1)}`
+                    : latestVramTotal != null
+                      ? "VRAM probe (nvidia-smi / graphics)"
+                      : "often unavailable on integrated GPU"
                 }
                 fraction={vramFrac}
                 accent="#c084fc"
               />
               <HwMetricBar
-                label="SMC fan"
+                label={latestFanUnit === "%" ? "GPU fan" : "Fan"}
                 value={
                   latestFan != null
                     ? `${Math.round(latestFan)}${latestFanUnit ? ` ${latestFanUnit}` : ""}`
                     : "—"
                 }
-                caption={latestFan != null ? `≤ ${Math.round(fanGaugeCapRpm)}` : undefined}
-                fraction={latestFan != null ? latestFan / fanGaugeCapRpm : 0}
+                caption={
+                  latestFan != null
+                    ? latestFanUnit === "%"
+                      ? "percent of max fan speed"
+                      : `≤ ${Math.round(fanGaugeCapRpm)}`
+                    : undefined
+                }
+                fraction={
+                  latestFan != null
+                    ? latestFanUnit === "%"
+                      ? latestFan / 100
+                      : latestFan / fanGaugeCapRpm
+                    : 0
+                }
                 accent="#a78bfa"
               />
               <HwMetricBar
@@ -833,6 +869,13 @@ export default function Hardware() {
                 accent="#fbbf24"
               />
             </div>
+            {latestGpus.length > 0 ? (
+              <GpuCards
+                gpus={latestGpus}
+                totals={latestGpuTotals}
+                className="hw-gpu-fleet"
+              />
+            ) : null}
             <div className="hw-live-platform">
               <HwMetricBar
                 label="Platform power"
@@ -849,11 +892,16 @@ export default function Hardware() {
             <div className="hw-sources-body">
               <p>
                 <strong>History</strong> charts bucket the same metrics as this live strip.
-                Use the time window and model controls under <strong>History</strong> for span and optional model filter.
-                On Apple Silicon, GPU load and <strong>platform</strong> power (IOReport; not the same as battery drain) usually come from{" "}
-                <code>macmon</code>. Pack charge and discharge use <code>ioreg</code>. SMC fan RPM is sampled via{" "}
-                <code>ismc</code> when installed, or an optional root <code>powermetrics</code> SMC pass.{" "}
-                <strong>VRAM</strong> on Apple Silicon uses IORegistry for usage and system RAM total as the unified-memory cap; discrete GPUs still use the <code>systeminformation</code> graphics probe. The memory chart shares one GiB axis for RAM and VRAM when both appear.
+                Use the time window and model controls under <strong>History</strong> for span and optional model filter.{" "}
+                <strong>Windows / Linux</strong>: each NVIDIA GPU is sampled with{" "}
+                <code>nvidia-smi --query-gpu=... --format=csv,noheader,nounits</code>{" "}
+                (VRAM, utilization, temperature, power draw/limit, SM/memory clocks, fan %). Set{" "}
+                <code>LM_DASH_NVIDIA_SMI_PATH</code> if <code>nvidia-smi</code> is not on PATH. Multi-GPU
+                hosts show one card per GPU plus a combined Dual-GPU view. When <code>nvidia-smi</code> is
+                unavailable, the sampler falls back to <code>systeminformation</code> graphics fields.{" "}
+                <strong>Apple Silicon</strong>: GPU load/platform power use <code>macmon</code> (IOReport),
+                VRAM uses IORegistry, battery flow uses <code>ioreg</code>, and fan RPM uses <code>ismc</code>{" "}
+                or root <code>powermetrics</code>. The memory chart shares one GiB axis for RAM and VRAM when both appear.
               </p>
             </div>
           </details>
@@ -874,17 +922,16 @@ export default function Hardware() {
               className="muted"
               style={{ marginTop: "0.5rem", fontSize: "0.86rem" }}
             >
-              No platform / CPU / GPU power or SMC fan RPM samples in this window. On
-              Apple Silicon install{" "}
+              No platform / CPU / GPU power or GPU fan samples in this window. On
+              Windows/Linux, verify <code>nvidia-smi</code> is installed and on{" "}
+              <code>PATH</code> (or set <code>LM_DASH_NVIDIA_SMI_PATH</code>); it
+              reports per-GPU power draw and fan percent. On Apple Silicon install{" "}
               <a href="https://github.com/vladkens/macmon">macmon</a> (
               <code>brew install macmon</code>) for watts without sudo; for fan RPM
               install{" "}
               <a href="https://github.com/dkorunic/iSMC">iSMC</a> (
-              <code>brew install ismc</code>) so <code>ismc fans -o json</code> can
-              run (set <code>LM_DASH_ISMC_PATH</code> if the binary is not on{" "}
-              <code>PATH</code>). Some hosts still need a privileged process for SMC
-              reads. As a fallback you can enable <code>LM_DASH_POWERMETRICS_FAN</code>{" "}
-              when root <code>powermetrics -s smc</code> exists on your OS build.
+              <code>brew install ismc</code>) and set <code>LM_DASH_ISMC_PATH</code>{" "}
+              if needed.
             </p>
           </div>
         )}

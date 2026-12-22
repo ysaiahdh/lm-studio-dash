@@ -25,6 +25,10 @@ import {
   getLoadedModelContextFromPs,
   getLoadedModelRunningConfigFromPs,
 } from "../lib/psLoadedDetails";
+import type { ActiveModelInfo, ActiveModelsSnapshot } from "../lib/activeModels";
+import { modelAccent } from "../lib/gpu";
+import { ActiveModelCards } from "../components/ActiveModelCards";
+import { useVisibilityIntervalPoll } from "../lib/useVisibilityIntervalPoll";
 import { DownloadModelsPanel } from "../components/DownloadModelsPanel";
 import { LmsLocalServerControls } from "../components/LmsLocalServerControls";
 import { PageSection, TonedPanel } from "../components/page-layout";
@@ -289,6 +293,7 @@ export default function Models() {
   const [hfErr, setHfErr] = useState<string | null>(null);
   const [lmHttpIds, setLmHttpIds] = useState<string[]>([]);
   const [lmHttpErr, setLmHttpErr] = useState<string | null>(null);
+  const [activeModels, setActiveModels] = useState<ActiveModelInfo[]>([]);
   const [loadForm, setLoadForm] = useState<LoadForm>({
     modelKey: "",
     gpu: "",
@@ -315,16 +320,21 @@ export default function Models() {
         }
       })();
 
-      const [{ ls, ps, lsError, psError }, c, lmBundle] = await Promise.all([
+      const activePromise = apiFetch<ActiveModelsSnapshot>("/api/models/active").catch(
+        () => ({ at: Date.now(), windowMs: 0, models: [] as ActiveModelInfo[] }),
+      );
+      const [{ ls, ps, lsError, psError }, c, lmBundle, activeSnap] = await Promise.all([
         fetchLmsCatalogAndPs(),
         apiFetch<ServerConfig>("/api/config"),
         lmBundlePromise,
+        activePromise,
       ]);
       setLs(ls);
       setPs(ps);
       setCfg(c);
       setLmHttpIds(lmBundle.ids);
       setLmHttpErr(lmBundle.err);
+      setActiveModels(activeSnap.models ?? []);
       const lmsParts = [lsError, psError].filter(Boolean);
       if (lmsParts.length) {
         reportError(lmsParts.join("\n\n"), { title: "Models (lms)" });
@@ -360,7 +370,25 @@ export default function Models() {
     void refresh();
   }, [refresh]);
 
+  useVisibilityIntervalPoll(
+    true,
+    useCallback(async (signal?: AbortSignal) => {
+      try {
+        const snap = await apiFetch<ActiveModelsSnapshot>("/api/models/active", { signal });
+        if (!signal?.aborted) setActiveModels(snap.models ?? []);
+      } catch {
+        /* keep last snapshot */
+      }
+    }, []),
+    12_000,
+  );
+
   const loadedKeys = useMemo(() => loadedKeysFromLsPs(ls, ps), [ls, ps]);
+  const activeByKey = useMemo(() => {
+    const m = new Map<string, ActiveModelInfo>();
+    for (const a of activeModels) m.set(a.model, a);
+    return m;
+  }, [activeModels]);
 
   const loadedContextByKey = useMemo(() => {
     const m = new Map<string, number | null>();
@@ -970,17 +998,48 @@ export default function Models() {
                       <LmsPsCmd /> when present; otherwise context copy stays off. HF repo id is guessed from key/path.
                     </p>
                   ) : null}
-                  {loadedKeys.length === 0 ? (
+                  {activeModels.length > 0 ? (
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="muted m-0 text-[0.78rem] text-foreground/72">
+                          Parallel loaded models:{" "}
+                          <strong>{activeModels.length}</strong> loaded ·{" "}
+                          <strong>{activeModels.filter((m) => m.active).length}</strong> active (last 15 min window stats)
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {activeModels.map((m) => (
+                            <span
+                              key={m.model}
+                              className="inline-flex items-center gap-1.5 rounded-full border border-border/50 bg-muted/25 px-2 py-0.5 font-mono text-[0.62rem]"
+                              title={m.model}
+                            >
+                              <span
+                                className="inline-block size-1.5 rounded-full"
+                                style={{ background: modelAccent(m.model) }}
+                                aria-hidden
+                              />
+                              {m.active ? "active" : "idle"}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                      <ActiveModelCards models={activeModels} />
+                    </div>
+                  ) : null}
+                  {loadedKeys.length === 0 && activeModels.length === 0 ? (
                     <p className="muted text-sm text-foreground/72">
                       Nothing from <LmsPsCmd />. Load from <strong>On disk</strong> or <strong>Load</strong>.
                     </p>
-                  ) : (
+                  ) : null}
+                  {loadedKeys.length > 0 ? (
                     <ul className="models-hub-list models-hub-list--loaded-models">
                       {loadedKeys.map((k) => {
                         const ctx = loadedContextByKey.get(k) ?? null;
                         const repo = hfRepoForLoadedKey(k);
                         const hf = repo ? hfById[repo] : undefined;
                         const running = loadedRunningByKey.get(k) ?? null;
+                        const live = activeByKey.get(k);
+                        const accent = modelAccent(k);
                         let runningJson = "";
                         if (running) {
                           try {
@@ -990,15 +1049,43 @@ export default function Models() {
                           }
                         }
                         return (
-                          <li key={k} className="models-hub-row models-hub-row--loaded">
+                          <li
+                            key={k}
+                            className="models-hub-row models-hub-row--loaded"
+                            style={{ borderLeftColor: accent }}
+                            data-model-active={live?.active ? "true" : "false"}
+                          >
                             <div className="models-hub-row-body">
                               <div className="models-hub-row-stack">
-                              <code
-                                className="models-hub-key min-w-0"
-                                title={k}
-                              >
-                                {k}
-                              </code>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className="inline-block size-2 shrink-0 rounded-full"
+                                  style={{ background: accent }}
+                                  aria-hidden
+                                />
+                                <code
+                                  className="models-hub-key min-w-0"
+                                  title={k}
+                                >
+                                  {k}
+                                </code>
+                                {live ? (
+                                  <span
+                                    className={
+                                      "rounded-full border px-2 py-0.5 text-[0.62rem] font-mono " +
+                                      (live.active
+                                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+                                        : "border-border/60 bg-muted/30 text-muted-foreground")
+                                    }
+                                  >
+                                    {live.active ? "active" : "idle"}
+                                    {live.tokensPerSecond != null
+                                      ? ` · ${live.tokensPerSecond.toFixed(1)} tok/s`
+                                      : ""}
+                                    {live.quantization ? ` · ${live.quantization}` : ""}
+                                  </span>
+                                ) : null}
+                              </div>
                               {ctx != null ? (
                                 <p className="muted m-0 text-[0.72rem] leading-snug text-foreground/72">
                                   Context (<LmsPsCmd />): {ctx.toLocaleString()} tok
@@ -1101,7 +1188,7 @@ export default function Models() {
                         );
                       })}
                     </ul>
-                  )}
+                  ) : null}
                 </div>
               </PageSection>
             </TabsContent>

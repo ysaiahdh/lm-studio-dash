@@ -4,8 +4,9 @@ import {
   useMemo,
   type ReactNode,
 } from "react";
-import { parseActiveModelsJson } from "../lib/activeModels";
+import { parseActiveModelsJson, type ActiveModelInfo } from "../lib/activeModels";
 import { coerceNumber } from "../lib/format";
+import { parseGpusFromLatest, computeGpuTotals, type GpuMetric, type GpuTotals } from "../lib/gpu";
 import { useUiPrefsOptional } from "./UiPrefsContext";
 import { useDashboardOverview } from "./DashboardOverviewContext";
 
@@ -15,6 +16,7 @@ export type DashboardStripPayload = {
   latest: DashboardStripLatest;
   completions1h: { n: number; pt: number; ct: number; avg_tps: number };
   completions24h: { n: number; pt: number; ct: number; avg_tps: number };
+  activeModels?: ActiveModelInfo[];
 };
 
 type Ctx = {
@@ -36,6 +38,7 @@ export function DashboardStripProvider({ children }: { children: ReactNode }) {
       latest: dashboard.latest,
       completions1h: dashboard.completions1h,
       completions24h: dashboard.completions24h,
+      activeModels: dashboard.activeModels,
     };
   }, [stripHidden, dashboard]);
 
@@ -63,6 +66,9 @@ export type ShellMetricSnapshot = {
   loadedCount: number | null;
   primaryModel: string | null;
   activeModels: string[];
+  activeModelInfo: ActiveModelInfo[];
+  gpus: GpuMetric[];
+  gpuTotals: GpuTotals;
   lmApiOk: boolean | null;
   avgTps1h: number | null;
   avgTps24h: number | null;
@@ -73,6 +79,7 @@ export function deriveShellMetrics(
   latest: DashboardStripLatest,
   completions1h: DashboardStripPayload["completions1h"] | null,
   completions24h: DashboardStripPayload["completions24h"] | null,
+  activeModelInfo: ActiveModelInfo[] = [],
 ): ShellMetricSnapshot {
   const vramU = coerceNumber(latest?.gpu_mem_used_bytes);
   const vramT = coerceNumber(latest?.gpu_mem_total_bytes);
@@ -97,6 +104,9 @@ export function deriveShellMetrics(
         ? latest.primary_loaded_model.trim()
         : null,
     activeModels: parseActiveModelsJson(latest?.active_models_json),
+    activeModelInfo,
+    gpus: parseGpusFromLatest(latest),
+    gpuTotals: computeGpuTotals(parseGpusFromLatest(latest), latest),
     lmApiOk,
     avgTps1h,
     avgTps24h,
@@ -108,6 +118,6 @@ export function useShellMetricSnapshot(): ShellMetricSnapshot | null {
   const { data } = useDashboardStrip();
   return useMemo(() => {
     if (!data?.latest) return null;
-    return deriveShellMetrics(data.latest, data.completions1h, data.completions24h);
+    return deriveShellMetrics(data.latest, data.completions1h, data.completions24h, data.activeModels ?? []);
   }, [data]);
 }

@@ -79,11 +79,11 @@ export default function StatusBar() {
 
   return (
     <footer
-      className="fixed bottom-[52px] left-0 right-0 z-[60] border-t bg-background/90 pb-[env(safe-area-inset-bottom)] text-xs text-muted-foreground backdrop-blur-md lg:bottom-0"
+      className="fixed bottom-[52px] left-0 right-0 z-[60] border-t border-border/65 bg-background/85 pb-[env(safe-area-inset-bottom)] text-xs text-muted-foreground backdrop-blur-xl lg:bottom-0"
       aria-label="Runtime telemetry"
     >
-      <div className="mx-auto flex min-h-[2.375rem] max-w-[1400px] flex-nowrap items-center gap-x-2 gap-y-1 px-3 py-0.5 sm:px-4">
-        <div className="telemetry-strip flex min-w-0 flex-1 items-center gap-x-1.5 overflow-x-auto">
+      <div className="mx-auto flex min-h-[2.5rem] max-w-[1400px] flex-nowrap items-center gap-x-2.5 gap-y-1 px-3 py-1 sm:px-5">
+        <div className="telemetry-strip flex min-w-0 flex-1 items-center gap-x-2 overflow-x-auto">
           <div className="flex shrink-0 items-center gap-x-1.5 lg:hidden">
             <span className="shrink-0 whitespace-nowrap">
               <span className="font-semibold text-muted-foreground/90">
@@ -128,9 +128,9 @@ export default function StatusBar() {
                 <TooltipTrigger asChild>
                   <NavLink
                     to="/hardware"
-                    className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1 py-0.5 font-mono text-[0.62rem] text-foreground/85 hover:bg-muted"
+                    className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-border/50 bg-card/60 px-2 py-0.5 font-mono text-[11px] text-foreground/90 transition-colors hover:border-primary/40 hover:bg-muted/70"
                   >
-                    <Cpu className="h-3 w-3 text-primary" aria-hidden />
+                    <Cpu className="h-3.5 w-3.5 text-primary" aria-hidden />
                     {hwShort}
                   </NavLink>
                 </TooltipTrigger>
@@ -138,24 +138,23 @@ export default function StatusBar() {
                   Latest host snapshot. Open Hardware for RAM, charts, and history.
                 </TooltipContent>
               </Tooltip>
-              <Separator orientation="vertical" className="h-3" />
             </>
           ) : null}
           {!stripHidden ? (
             <Tooltip>
               <TooltipTrigger asChild>
-                <div className="flex shrink-0 cursor-default items-center gap-1 whitespace-nowrap font-mono text-[0.62rem]">
-                  <Gauge className="h-3 w-3 text-primary" aria-hidden />
-                  <span className="font-semibold text-muted-foreground/90">
-                    Avg tokens/s
+                <div className="flex shrink-0 cursor-default items-center gap-1.5 whitespace-nowrap rounded-md border border-border/40 bg-muted/30 px-2 py-0.5 font-mono text-[11px]">
+                  <Gauge className="h-3.5 w-3.5 text-primary" aria-hidden />
+                  <span className="font-semibold text-muted-foreground">
+                    Avg tok/s
                   </span>{" "}
-                  <span className="tabular-nums text-foreground/90">
+                  <span className="tabular-nums text-foreground/95">
                     1h {fmtTps(m?.avgTps1h ?? null)}
                   </span>
                   {!stripCompact ? (
                     <>
                       <span className="text-border">·</span>
-                      <span className="tabular-nums text-foreground/90">
+                      <span className="tabular-nums text-foreground/95">
                         24h {fmtTps(m?.avgTps24h ?? null)}
                       </span>
                     </>
@@ -179,15 +178,14 @@ export default function StatusBar() {
           ) : null}
           {!stripHidden && loadsShort ? (
             <>
-              <Separator orientation="vertical" className="h-3" />
               <Tooltip>
                 <TooltipTrigger asChild>
                   <NavLink
                     to="/models"
-                    className="flex max-w-[min(200px,40vw)] shrink-0 items-center gap-1 truncate rounded px-1 py-0.5 font-mono text-[0.62rem] text-foreground/85 hover:bg-muted"
+                    className="flex max-w-[min(220px,40vw)] shrink-0 items-center gap-1.5 truncate rounded-md border border-border/50 bg-card/60 px-2 py-0.5 font-mono text-[11px] text-foreground/90 transition-colors hover:border-primary/40 hover:bg-muted/70"
                   >
                     <Layers
-                      className="h-3 w-3 shrink-0 text-primary"
+                      className="h-3.5 w-3.5 shrink-0 text-primary"
                       aria-hidden
                     />
                     <span className="truncate">{loadsShort}</span>

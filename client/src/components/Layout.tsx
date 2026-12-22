@@ -104,17 +104,17 @@ export default function Layout() {
           : "min-h-screen",
       )}
     >
-      <header className="app-header sticky top-0 z-50 border-b bg-background/85 backdrop-blur-md supports-[backdrop-filter]:bg-background/70">
+      <header className="app-header sticky top-0 z-50 border-b border-border/60 bg-background/80 backdrop-blur-xl supports-[backdrop-filter]:bg-background/70">
         <div className="mx-auto max-w-[1400px]">
-          <div className="mx-auto flex h-14 items-center gap-2 px-3 sm:px-4">
+          <div className="mx-auto flex h-14 items-center gap-3 px-3 sm:px-5">
             <div className="flex shrink-0 items-center gap-1">
               <NavLink
                 to="/"
                 end
-                className="flex items-center gap-2 rounded-lg p-1 pr-2 hover:bg-muted"
+                className="group flex items-center gap-2.5 rounded-xl p-1 pr-2.5 transition-colors hover:bg-muted/60"
                 aria-label="LM Studio Dash home"
               >
-                <span className="flex h-8 w-8 shrink-0" aria-hidden>
+                <span className="flex h-8 w-8 shrink-0 shadow-sm transition-transform duration-200 group-hover:scale-[1.03]" aria-hidden>
                   <svg
                     viewBox="0 0 32 32"
                     fill="none"
@@ -167,7 +167,7 @@ export default function Layout() {
             </div>
 
             <nav
-              className="app-topnav topnav-links-desktop hidden min-w-0 flex-1 items-center gap-0.5 overflow-x-auto lg:flex"
+              className="app-topnav topnav-links-desktop hidden min-w-0 flex-1 items-center gap-1 overflow-x-auto lg:flex"
               aria-label="Primary"
             >
               {PRIMARY_NAV_TABS.map((item) => (
@@ -177,10 +177,10 @@ export default function Layout() {
                   end={item.end}
                   className={({ isActive }) =>
                     cn(
-                      "flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-sm font-medium transition-colors",
+                      "flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-all duration-150",
                       isActive
-                        ? "bg-accent text-accent-foreground shadow-sm"
-                        : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                        ? "bg-primary/12 text-primary shadow-[inset_0_0_0_1px_hsl(var(--primary)/0.25)]"
+                        : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
                     )
                   }
                   aria-label={item.label}
@@ -195,8 +195,8 @@ export default function Layout() {
               <LmsStatusPanel
                 summaryLabel="LMS"
                 inheritSummarySize
-                className="group relative shrink-0 rounded-md px-1.5 py-1 text-xs font-semibold text-primary hover:bg-muted/80 hover:text-primary [&_summary]:px-0.5 [&_summary]:leading-none"
-                panelClassName="absolute right-0 top-full z-[90] mt-1.5 max-h-[min(40vh,280px)] w-[min(420px,min(92vw,calc(100vw-2rem)))] overflow-auto rounded-lg border border-border bg-popover p-2 text-[0.72rem] text-popover-foreground shadow-lg"
+                className="group relative shrink-0 rounded-lg border border-border/60 bg-card/60 px-2 py-1 text-xs font-semibold text-primary transition-colors hover:border-primary/40 hover:bg-muted/80 [&_summary]:px-0.5 [&_summary]:leading-none"
+                panelClassName="absolute right-0 top-full z-[90] mt-2 max-h-[min(42vh,300px)] w-[min(420px,min(92vw,calc(100vw-2rem)))] overflow-auto rounded-xl border border-border bg-popover p-2.5 text-xs text-popover-foreground shadow-xl"
               />
               <Button
                 variant={
@@ -206,7 +206,7 @@ export default function Layout() {
                     : "outline"
                 }
                 size="icon"
-                className="h-9 w-9 shrink-0"
+                className="h-8 w-8 shrink-0 rounded-lg border-border/70 bg-card/50"
                 asChild
               >
                 <NavLink
@@ -221,7 +221,7 @@ export default function Layout() {
                 type="button"
                 variant={isOpen ? "secondary" : "outline"}
                 size="icon"
-                className="h-9 w-9 shrink-0"
+                className="h-8 w-8 shrink-0 rounded-lg border-border/70 bg-card/50"
                 aria-label="Settings"
                 title="Settings"
                 aria-expanded={isOpen}

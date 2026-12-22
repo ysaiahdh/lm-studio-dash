@@ -12,53 +12,74 @@
 @layer base {
   :root {
     /* --font-* live in index.css (loaded after this file) */
-    --background: 0 0% 98%;
-    --foreground: 240 6% 10%;
+    --background: 210 25% 98%;
+    --foreground: 222 47% 11%;
     --card: 0 0% 100%;
-    --card-foreground: 240 6% 10%;
+    --card-foreground: 222 47% 11%;
     --popover: 0 0% 100%;
-    --popover-foreground: 240 6% 10%;
-    --primary: 173 58% 32%;
-    --primary-foreground: 0 0% 98%;
-    --secondary: 240 5% 92%;
-    --secondary-foreground: 240 6% 15%;
-    --muted: 240 5% 92%;
-    --muted-foreground: 240 4% 40%;
-    --accent: 173 45% 94%;
-    --accent-foreground: 173 58% 22%;
-    --destructive: 0 72% 45%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 240 6% 88%;
-    --input: 240 6% 88%;
-    --ring: 173 58% 40%;
+    --popover-foreground: 222 47% 11%;
+    --primary: 171 77% 32%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 214 20% 94%;
+    --secondary-foreground: 222 47% 15%;
+    --muted: 214 20% 94%;
+    --muted-foreground: 215 16% 44%;
+    --accent: 171 45% 92%;
+    --accent-foreground: 171 77% 22%;
+    --destructive: 350 76% 48%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 214 20% 88%;
+    --input: 214 20% 86%;
+    --ring: 171 77% 36%;
     --radius: 0.75rem;
   }
 
   .dark {
-    --background: 240 7% 6%;
-    --foreground: 0 0% 96%;
-    --card: 240 6% 9%;
-    --card-foreground: 0 0% 96%;
-    --popover: 240 6% 9%;
-    --popover-foreground: 0 0% 96%;
-    --primary: 168 72% 42%;
-    --primary-foreground: 180 20% 6%;
-    --secondary: 240 4% 16%;
-    --secondary-foreground: 0 0% 96%;
-    --muted: 240 4% 16%;
-    --muted-foreground: 240 5% 58%;
-    --accent: 168 35% 14%;
-    --accent-foreground: 166 80% 78%;
-    --destructive: 350 70% 50%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 240 4% 16%;
-    --input: 240 4% 16%;
-    --ring: 168 72% 42%;
+    --background: 225 25% 4.5%;
+    --foreground: 210 20% 96%;
+    --card: 226 22% 8%;
+    --card-foreground: 210 20% 96%;
+    --popover: 226 22% 9%;
+    --popover-foreground: 210 20% 96%;
+    --primary: 168 78% 44%;
+    --primary-foreground: 174 50% 6%;
+    --secondary: 225 16% 14%;
+    --secondary-foreground: 210 20% 94%;
+    --muted: 225 16% 13%;
+    --muted-foreground: 218 14% 58%;
+    --accent: 168 42% 14%;
+    --accent-foreground: 166 85% 76%;
+    --destructive: 350 78% 55%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 224 16% 16%;
+    --input: 224 16% 17%;
+    --ring: 168 78% 44%;
   }
 
   * {
     @apply border-border;
   }
+
+  ::selection {
+    background: hsl(var(--primary) / 0.24);
+    color: hsl(var(--foreground));
+  }
+}
+
+/* Crisp custom scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--muted-foreground) / 0.24);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--muted-foreground) / 0.42);
 }
 
 @layer components {

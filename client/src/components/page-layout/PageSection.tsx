@@ -52,26 +52,19 @@ export function PageSection({
     <section id={id} className={cn("min-w-0 scroll-mt-4", className)}>
       <header
         className={cn(
-          "mb-4 flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-4",
-          emphasis && "border-b border-border/55 pb-4",
+          "mb-4 flex flex-col gap-1.5 sm:flex-row sm:items-end sm:justify-between sm:gap-4",
+          emphasis && "border-b border-border/60 pb-3.5",
         )}
       >
-        <div className="min-w-0 flex-1 space-y-2">
+        <div className="min-w-0 flex-1 space-y-1">
           {kicker ? (
-            <p className="text-[0.65rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground/95">
+            <p className="font-mono text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-primary/90">
               {kicker}
             </p>
           ) : null}
-          {emphasis ? (
-            <div className="space-y-2">
-              {titleBlock}
-              <span className="block h-0.5 w-12 max-w-full rounded-full bg-primary/75 sm:w-16" aria-hidden />
-            </div>
-          ) : (
-            titleBlock
-          )}
+          {titleBlock}
           {description ? (
-            <div className="w-full min-w-0 max-w-full text-sm leading-relaxed text-foreground/72">
+            <div className="w-full min-w-0 max-w-full pt-0.5 text-sm leading-relaxed text-muted-foreground">
               {description}
             </div>
           ) : null}

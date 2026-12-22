@@ -21,7 +21,7 @@ export function TonedPanel({
   return (
     <div
       className={cn(
-        "rounded-xl border border-border/50 bg-muted/[0.06] shadow-none backdrop-blur-[1px]",
+        "rounded-2xl border border-border/60 bg-card/70 shadow-sm backdrop-blur-sm",
         pad,
         className,
       )}
